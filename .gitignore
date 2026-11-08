@@ -1,0 +1,19 @@
+node_modules/
+data/
+*.db
+*.db-*
+.env
+.env.*
+!.env.example
+config.json
+!config.example.json
+
+# Raw captures can hold private prompts/output. Commit only reviewed fixtures.
+fixtures/raw/
+captures/
+
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/

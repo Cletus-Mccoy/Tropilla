@@ -1,0 +1,19 @@
+{
+  "name": "agent-hub",
+  "version": "0.0.1",
+  "description": "Lightweight web UI to chat with multiple AI agents, with per-agent connectors that surface live progress (tool calls, steps, reasoning).",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node src/server/index.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "capture": "node tools/capture.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

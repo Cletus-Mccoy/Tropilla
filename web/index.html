@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-hub</title>
+<style>
+  :root { --bg:#fff; --fg:#1a1a1a; --mut:#6b7280; --line:#e5e7eb; --acc:#2563eb; --card:#f6f7f9; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161a; --fg:#e8e8e8; --mut:#9aa1ad; --line:#2a2e35; --acc:#6ea0ff; --card:#1d2026; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; display:flex; flex-direction:column; height:100dvh; }
+  header { display:flex; gap:8px; padding:10px 16px; border-bottom:1px solid var(--line); align-items:center; }
+  header strong { margin-right:auto; }
+  select, button, textarea { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
+  button { cursor:pointer; } button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  main { flex:1; overflow:auto; padding:16px; max-width:820px; width:100%; margin:0 auto; }
+  .msg { margin:0 0 14px; white-space:pre-wrap; word-break:break-word; }
+  .user { background:var(--card); border-radius:10px; padding:8px 12px; margin-left:auto; max-width:85%; width:fit-content; }
+  .reason { color:var(--mut); font-style:italic; font-size:13px; border-left:3px solid var(--line); padding-left:10px; }
+  details.tool { border:1px solid var(--line); border-radius:8px; padding:4px 10px; margin:0 0 14px; background:var(--card); }
+  details.tool summary { cursor:pointer; color:var(--mut); font-size:13px; }
+  details.tool pre { margin:6px 0; white-space:pre-wrap; font-size:12px; }
+  .err { color:#dc2626; } .step, .raw { color:var(--mut); font-size:12px; margin:0 0 8px; }
+  footer { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); max-width:820px; width:100%; margin:0 auto; }
+  textarea { flex:1; resize:none; height:44px; }
+</style>
+</head>
+<body>
+<header>
+  <strong>agent-hub</strong>
+  <select id="agent"></select>
+  <button id="new">New chat</button>
+</header>
+<main id="log"></main>
+<footer>
+  <textarea id="input" placeholder="Message the agent (Enter to send)"></textarea>
+  <button id="send" class="primary">Send</button>
+  <button id="stop" hidden>Stop</button>
+</footer>
+<script>
+const $ = (id) => document.getElementById(id);
+const token = new URLSearchParams(location.search).get('token') || '';
+const hdr = token ? { authorization: 'Bearer ' + token } : {};
+let threadId = null, pending = null;
+const els = {}; // per-run element map
+
+const api = (path, init = {}) => fetch(path, { ...init, headers: { 'content-type': 'application/json', ...hdr, ...(init.headers || {}) } });
+const add = (cls, text, tag = 'div') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; $('log').append(e); $('log').scrollTop = 1e9; return e; };
+
+function render(e) {
+  switch (e.type) {
+    case 'USER_MESSAGE': add('msg user', e.text); break;
+    case 'RUN_STARTED': $('stop').hidden = false; $('send').hidden = true; break;
+    case 'RUN_FINISHED': case 'RUN_ERROR':
+      if (e.type === 'RUN_ERROR') add('msg err', 'Error: ' + e.message);
+      $('stop').hidden = true; $('send').hidden = false; break;
+    case 'STEP_STARTED': add('step', '▸ ' + e.name); break;
+    case 'TEXT_MESSAGE_START': els[e.messageId] = add('msg', ''); break;
+    case 'TEXT_MESSAGE_CONTENT': (els[e.messageId] ||= add('msg', '')).textContent += e.delta; $('log').scrollTop = 1e9; break;
+    case 'REASONING_CONTENT': (els['r' + e.messageId] ||= add('msg reason', '')).textContent += e.delta; break;
+    case 'TOOL_CALL_START': {
+      const d = document.createElement('details'); d.className = 'tool';
+      d.innerHTML = '<summary></summary><pre class="args"></pre><pre class="res"></pre>';
+      d.querySelector('summary').textContent = '🔧 ' + e.name; els[e.toolCallId] = d; $('log').append(d); break; }
+    case 'TOOL_CALL_ARGS': els[e.toolCallId].querySelector('.args').textContent += e.delta; break;
+    case 'TOOL_CALL_RESULT': els[e.toolCallId].querySelector('.res').textContent = e.content; break;
+    case 'ACTIVITY': add('step', '… ' + e.activity); break;
+    case 'RAW': case 'CUSTOM': add('raw', JSON.stringify(e.data ?? e.value).slice(0, 300)); break;
+  }
+}
+
+async function follow(id) {
+  const res = await fetch(`/api/threads/${id}/events`, { headers: hdr });
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read(); if (done) break;
+    buf += value;
+    let i; while ((i = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, i); buf = buf.slice(i + 2);
+      const line = block.split('\n').find((l) => l.startsWith('data: '));
+      if (line) render(JSON.parse(line.slice(6)));
+    }
+  }
+}
+
+async function send() {
+  const message = $('input').value.trim(); if (!message) return;
+  $('input').value = '';
+  const r = await api('/api/runs', { method: 'POST', body: JSON.stringify({ agentId: $('agent').value, threadId, message }) });
+  const out = await r.json();
+  if (!r.ok) return add('msg err', out.error);
+  if (!threadId) { threadId = out.threadId; follow(threadId); }
+}
+
+$('send').onclick = send;
+$('stop').onclick = () => threadId && api(`/api/threads/${threadId}/cancel`, { method: 'POST' });
+$('new').onclick = () => location.reload();
+$('input').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+api('/api/agents').then((r) => r.json()).then((list) => {
+  for (const a of list) $('agent').append(new Option(a.name, a.id));
+});
+</script>
+</body>
+</html>

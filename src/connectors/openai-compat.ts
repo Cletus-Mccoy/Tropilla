@@ -1,0 +1,102 @@
+import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
+import { secret } from '../core/config.ts';
+import type { HubEventBody } from '../core/events.ts';
+import { readSse, type SseMessage } from '../core/sse.ts';
+
+/**
+ * Any OpenAI-compatible /chat/completions stream (Hermes API server, OpenClaw
+ * gateway, LiteLLM, vLLM, ...). Maps text, reasoning and structured tool_calls.
+ * Agents that report progress inline in the text stream will show it as text
+ * until a dedicated connector parses their markers.
+ *
+ * options: baseUrl (…/v1), model, apiKey | apiKeyEnv, headers?
+ */
+/** Maps a named SSE event (event: <name>) to hub events; return undefined to fall back to RAW. */
+export type NamedEventHandler = (msg: SseMessage) => HubEventBody[] | undefined;
+
+export const openaiCompat: ConnectorFactory = (agent: AgentConfig): Connector => makeOpenaiCompat(agent);
+
+export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHandler): Connector {
+  const o = agent.options;
+  const baseUrl = String(o.baseUrl ?? '').replace(/\/$/, '');
+  const model = String(o.model ?? agent.id);
+  if (!baseUrl) throw new Error(`agent ${agent.id}: options.baseUrl is required`);
+  const apiKey = secret(o, 'apiKey');
+
+  return {
+    async *run(input: RunInput): AsyncGenerator<HubEventBody> {
+      const messages = [
+        ...input.history.map((t) => ({ role: t.role, content: t.text })),
+        { role: 'user', content: input.message },
+      ];
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        signal: input.signal,
+        headers: {
+          'content-type': 'application/json',
+          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+          ...((o.headers as Record<string, string> | undefined) ?? {}),
+        },
+        body: JSON.stringify({ model, messages, stream: true }),
+      });
+      if (!res.ok || !res.body) {
+        throw new Error(`upstream ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      }
+
+      const messageId = `${input.runId}-m`;
+      let textOpen = false;
+      const openTools = new Map<number, string>(); // index -> toolCallId
+
+      for await (const msg of readSse(res.body)) {
+        if (msg.data === '[DONE]') break;
+        if (msg.event) {
+          const mapped = onNamedEvent?.(msg);
+          if (mapped) yield* mapped;
+          else yield { type: 'RAW', source: `openai-compat:${msg.event}`, data: msg.data };
+          continue;
+        }
+        let chunk: any;
+        try {
+          chunk = JSON.parse(msg.data);
+        } catch {
+          yield { type: 'RAW', source: 'openai-compat', data: msg.data };
+          continue;
+        }
+        const delta = chunk.choices?.[0]?.delta;
+        if (!delta) {
+          if (chunk.usage) yield { type: 'CUSTOM', name: 'usage', value: chunk.usage };
+          else yield { type: 'RAW', source: 'openai-compat', data: chunk };
+          continue;
+        }
+        const reasoning = delta.reasoning_content ?? delta.reasoning;
+        if (typeof reasoning === 'string' && reasoning) {
+          yield { type: 'REASONING_CONTENT', messageId, delta: reasoning };
+        }
+        for (const tc of delta.tool_calls ?? []) {
+          const idx = tc.index ?? 0;
+          if (!openTools.has(idx)) {
+            const id = tc.id ?? `${input.runId}-t${idx}`;
+            openTools.set(idx, id);
+            yield { type: 'TOOL_CALL_START', toolCallId: id, name: tc.function?.name ?? '' };
+          }
+          if (tc.function?.arguments) {
+            yield { type: 'TOOL_CALL_ARGS', toolCallId: openTools.get(idx)!, delta: tc.function.arguments };
+          }
+        }
+        if (typeof delta.content === 'string' && delta.content) {
+          if (!textOpen) {
+            textOpen = true;
+            yield { type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' };
+          }
+          yield { type: 'TEXT_MESSAGE_CONTENT', messageId, delta: delta.content };
+        }
+        if (chunk.choices?.[0]?.finish_reason === 'tool_calls') {
+          for (const id of openTools.values()) yield { type: 'TOOL_CALL_END', toolCallId: id };
+          openTools.clear();
+        }
+      }
+      for (const id of openTools.values()) yield { type: 'TOOL_CALL_END', toolCallId: id };
+      if (textOpen) yield { type: 'TEXT_MESSAGE_END', messageId };
+    },
+  };
+}

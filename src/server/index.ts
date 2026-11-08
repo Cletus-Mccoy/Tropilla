@@ -1,0 +1,165 @@
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { builtinConnectors } from '../connectors/index.ts';
+import { isLoopback, loadConfig, type HubConfig } from '../core/config.ts';
+import type { Connector, ConnectorFactory } from '../core/connector.ts';
+import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
+import { Store } from './store.ts';
+
+const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
+
+export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store } = {}): Promise<{ server: Server; store: Store }> {
+  const token = opts.token ?? (cfg.tokenEnv ? process.env[cfg.tokenEnv] : undefined);
+  if (!token && !isLoopback(cfg.host)) {
+    throw new Error(`refusing to bind ${cfg.host} without auth: set tokenEnv in the config (or bind to 127.0.0.1)`);
+  }
+
+  const factories: Record<string, ConnectorFactory> = { ...builtinConnectors };
+  for (const spec of (cfg as HubConfig & { plugins?: string[] }).plugins ?? []) {
+    const mod = await import(spec);
+    Object.assign(factories, mod.connectors);
+  }
+  const connectors = new Map<string, Connector>();
+  for (const a of cfg.agents) {
+    const make = factories[a.type];
+    if (!make) throw new Error(`agent ${a.id}: unknown connector type "${a.type}"`);
+    connectors.set(a.id, make(a));
+  }
+
+  const store = opts.store ?? new Store(cfg.dataDir);
+  const bus = new EventEmitter();
+  bus.setMaxListeners(0);
+  const active = new Map<string, AbortController>(); // threadId -> running run
+
+  const authorized = (req: IncomingMessage): boolean => {
+    if (!token) return true;
+    const given = (req.headers.authorization ?? '').replace(/^Bearer /, '') || new URL(req.url!, 'http://x').searchParams.get('token') || '';
+    const a = Buffer.from(given);
+    const b = Buffer.from(token);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+
+  const emit = (e: AnyStoredEvent) => {
+    store.append(e);
+    bus.emit(e.threadId, e);
+  };
+
+  async function runAgent(threadId: string, runId: string, agentId: string, message: string) {
+    const agent = cfg.agents.find((a) => a.id === agentId)!;
+    const ac = new AbortController();
+    active.set(threadId, ac);
+    const push = (body: HubEventBody) =>
+      emit({ ...body, seq: store.nextSeq(threadId), threadId, runId, ts: Date.now() } as AnyStoredEvent);
+    const history = agent.history === 'none' ? [] : store.history(threadId).slice(0, -1); // exclude the message just stored
+    push({ type: 'RUN_STARTED' });
+    try {
+      for await (const ev of connectors.get(agentId)!.run({ threadId, runId, message, history, signal: ac.signal })) push(ev);
+      push({ type: 'RUN_FINISHED' });
+    } catch (err) {
+      push({ type: 'RUN_ERROR', message: ac.signal.aborted ? 'cancelled' : String((err as Error).message ?? err) });
+    } finally {
+      active.delete(threadId);
+    }
+  }
+
+  const json = (res: ServerResponse, code: number, body: unknown) => {
+    res.writeHead(code, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  const readBody = async (req: IncomingMessage) => {
+    let s = '';
+    for await (const c of req) {
+      s += c;
+      if (s.length > 1_000_000) throw new Error('body too large');
+    }
+    return s ? JSON.parse(s) : {};
+  };
+
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url!, 'http://x');
+      const path = url.pathname;
+
+      if (path === '/healthz') return json(res, 200, { ok: true });
+      if (path === '/' || path === '/index.html') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(readFileSync(join(WEB_DIR, 'index.html')));
+      }
+      if (!authorized(req)) return json(res, 401, { error: 'unauthorized' });
+
+      if (req.method === 'GET' && path === '/api/agents') {
+        return json(res, 200, cfg.agents.map((a) => ({ id: a.id, name: a.name ?? a.id, type: a.type })));
+      }
+      if (req.method === 'GET' && path === '/api/threads') return json(res, 200, store.listThreads());
+
+      if (req.method === 'POST' && path === '/api/runs') {
+        const { agentId, threadId: given, message } = await readBody(req);
+        if (!connectors.has(agentId) || typeof message !== 'string' || !message.trim()) {
+          return json(res, 400, { error: 'agentId and message are required' });
+        }
+        let threadId: string = given;
+        if (threadId) {
+          const t = store.getThread(threadId);
+          if (!t || t.agentId !== agentId) return json(res, 404, { error: 'unknown thread' });
+          if (active.has(threadId)) return json(res, 409, { error: 'a run is already active on this thread' });
+        } else {
+          threadId = randomUUID();
+          store.createThread(threadId, agentId, message);
+        }
+        const runId = randomUUID();
+        emit({ type: 'USER_MESSAGE', text: message, seq: store.nextSeq(threadId), threadId, runId, ts: Date.now() });
+        void runAgent(threadId, runId, agentId, message); // detached: survives client disconnects
+        return json(res, 202, { threadId, runId });
+      }
+
+      const m = path.match(/^\/api\/threads\/([\w-]+)\/(events|cancel)$/);
+      if (m) {
+        const threadId = m[1]!;
+        if (!store.getThread(threadId)) return json(res, 404, { error: 'unknown thread' });
+        if (m[2] === 'cancel' && req.method === 'POST') {
+          active.get(threadId)?.abort();
+          return json(res, 202, { ok: true });
+        }
+        if (m[2] === 'events' && req.method === 'GET') {
+          const after = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0) || 0;
+          res.writeHead(200, {
+            'content-type': 'text/event-stream',
+            'cache-control': 'no-cache, no-transform',
+            connection: 'keep-alive',
+            'x-accel-buffering': 'no',
+          });
+          let last = after;
+          const send = (e: AnyStoredEvent) => {
+            if (e.seq <= last) return;
+            last = e.seq;
+            res.write(`id: ${e.seq}\ndata: ${JSON.stringify(e)}\n\n`);
+          };
+          const onEvent = (e: AnyStoredEvent) => send(e);
+          bus.on(threadId, onEvent); // subscribe first, then replay: no gap, de-duped by seq
+          for (const e of store.events(threadId, after)) send(e);
+          const beat = setInterval(() => res.write(': hb\n\n'), 15_000);
+          req.on('close', () => {
+            clearInterval(beat);
+            bus.off(threadId, onEvent);
+          });
+          return;
+        }
+      }
+      json(res, 404, { error: 'not found' });
+    } catch (err) {
+      json(res, 500, { error: String((err as Error).message ?? err) });
+    }
+  });
+  return { server, store };
+}
+
+// CLI entry: node src/server/index.ts [config.json]
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const cfg = loadConfig(process.argv[2]);
+  const { server } = await createHub(cfg);
+  server.listen(cfg.port, cfg.host, () => console.log(`agent-hub listening on ${cfg.host}:${cfg.port} (${cfg.agents.length} agents)`));
+}

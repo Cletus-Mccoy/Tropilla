@@ -1,0 +1,19 @@
+{
+  "host": "127.0.0.1",
+  "port": 8787,
+  "dataDir": "./data",
+  "tokenEnv": "AGENT_HUB_TOKEN",
+  "allowedHosts": [],
+  "agents": [
+    {
+      "id": "hermes",
+      "name": "Hermes",
+      "type": "openai-compat",
+      "options": {
+        "baseUrl": "http://hermes.example:8642/v1",
+        "model": "hermes-agent",
+        "apiKeyEnv": "HERMES_API_KEY"
+      }
+    }
+  ]
+}

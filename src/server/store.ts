@@ -1,0 +1,78 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { ChatTurn } from '../core/connector.ts';
+import type { AnyStoredEvent } from '../core/events.ts';
+
+export type ThreadRow = { id: string; agentId: string; title: string; createdAt: number };
+
+/** SQLite event log. The log is the source of truth; history is derived from it. */
+export class Store {
+  private db: DatabaseSync;
+
+  constructor(dataDir: string) {
+    if (dataDir !== ':memory:') mkdirSync(dataDir, { recursive: true });
+    this.db = new DatabaseSync(dataDir === ':memory:' ? ':memory:' : join(dataDir, 'hub.db'));
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS threads (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS events (
+        thread_id TEXT NOT NULL, seq INTEGER NOT NULL, run_id TEXT NOT NULL,
+        type TEXT NOT NULL, json TEXT NOT NULL, ts INTEGER NOT NULL,
+        PRIMARY KEY (thread_id, seq));
+    `);
+  }
+
+  createThread(id: string, agentId: string, title: string): ThreadRow {
+    const createdAt = Date.now();
+    this.db.prepare('INSERT INTO threads VALUES (?,?,?,?)').run(id, agentId, title.slice(0, 80), createdAt);
+    return { id, agentId, title: title.slice(0, 80), createdAt };
+  }
+
+  getThread(id: string): ThreadRow | undefined {
+    const r = this.db.prepare('SELECT id, agent_id AS agentId, title, created_at AS createdAt FROM threads WHERE id=?').get(id);
+    return r as ThreadRow | undefined;
+  }
+
+  listThreads(): ThreadRow[] {
+    return this.db
+      .prepare('SELECT id, agent_id AS agentId, title, created_at AS createdAt FROM threads ORDER BY created_at DESC LIMIT 200')
+      .all() as ThreadRow[];
+  }
+
+  nextSeq(threadId: string): number {
+    const r = this.db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM events WHERE thread_id=?').get(threadId) as { n: number };
+    return r.n;
+  }
+
+  append(e: AnyStoredEvent): void {
+    this.db.prepare('INSERT INTO events VALUES (?,?,?,?,?,?)').run(e.threadId, e.seq, e.runId, e.type, JSON.stringify(e), e.ts);
+  }
+
+  events(threadId: string, after = 0): AnyStoredEvent[] {
+    const rows = this.db.prepare('SELECT json FROM events WHERE thread_id=? AND seq>? ORDER BY seq').all(threadId, after) as { json: string }[];
+    return rows.map((r) => JSON.parse(r.json));
+  }
+
+  /** Conversation turns reconstructed from the log. */
+  history(threadId: string): ChatTurn[] {
+    const turns: ChatTurn[] = [];
+    let assistant = '';
+    const flush = () => {
+      if (assistant) turns.push({ role: 'assistant', text: assistant });
+      assistant = '';
+    };
+    for (const e of this.events(threadId)) {
+      if (e.type === 'USER_MESSAGE') {
+        flush();
+        turns.push({ role: 'user', text: e.text });
+      } else if (e.type === 'TEXT_MESSAGE_CONTENT') {
+        assistant += e.delta;
+      } else if (e.type === 'RUN_FINISHED' || e.type === 'RUN_ERROR') {
+        flush();
+      }
+    }
+    flush();
+    return turns;
+  }
+}

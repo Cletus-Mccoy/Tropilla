@@ -1,0 +1,178 @@
+import { secret } from '../core/config.ts';
+import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
+import type { HubEventBody } from '../core/events.ts';
+import { A0Session } from './agent-zero-session.ts';
+
+type LogItem = {
+  no: number;
+  type: string;
+  heading?: string;
+  content?: string;
+  kvps?: Record<string, unknown> | null;
+};
+
+type ItemState = {
+  content: string;
+  reasoning: string;
+  heading: string;
+  open: boolean;
+  tool: boolean;
+  argsSent: boolean;
+  toolEnded: boolean;
+};
+const TOOL_TYPES = new Set(['code_exe', 'tool', 'mcp', 'browser', 'subagent']);
+
+/**
+ * Turns successive /api/poll log snapshots into hub events. Log items are updated in place
+ * (content and kvps grow), so the mapper remembers what it already emitted per item number.
+ * Mapping, from a real capture (fixtures/agent-zero-poll.jsonl):
+ *   agent    kvps.reasoning -> REASONING_CONTENT deltas; heading (headline) -> ACTIVITY on change
+ *   code_exe terminal command: TOOL_CALL_START/ARGS(kvps.code), TOOL_CALL_RESULT(output), END
+ *   tool/mcp/browser/subagent: TOOL_CALL_* with heading as name
+ *   response -> TEXT_MESSAGE_*; kvps.finished marks the end of the run
+ *   util (memory housekeeping), user: not shown. error/warning -> ACTIVITY. Others -> RAW.
+ */
+export class A0LogMapper {
+  finished = false;
+  private seen = new Map<number, ItemState>();
+  private runId: string;
+
+  constructor(runId: string) {
+    this.runId = runId;
+  }
+
+  /** End tool calls that started before item `no` (A0 runs one tool at a time). */
+  private endTools(before: number, out: HubEventBody[]): void {
+    for (const [no, st] of this.seen) {
+      if (no < before && st.tool && !st.toolEnded) {
+        st.toolEnded = true;
+        out.push({ type: 'TOOL_CALL_END', toolCallId: `${this.runId}-${no}` });
+      }
+    }
+  }
+
+  push(items: LogItem[]): HubEventBody[] {
+    const out: HubEventBody[] = [];
+    for (const it of items) {
+      const isTool = TOOL_TYPES.has(it.type);
+      if (!isTool && it.type !== 'user') this.endTools(it.no, out);
+      const st = this.seen.get(it.no) ?? { content: '', reasoning: '', heading: '', open: false, tool: false, argsSent: false, toolEnded: false };
+      this.seen.set(it.no, st);
+      const content = it.content ?? '';
+      const heading = (it.heading ?? '').replace(/^icon:\/\/\w+\s*/, '');
+      const kv = it.kvps ?? {};
+      const id = `${this.runId}-${it.no}`;
+
+      switch (it.type) {
+        case 'user':
+        case 'util':
+          break;
+        case 'agent': {
+          const reasoning = typeof kv.reasoning === 'string' ? kv.reasoning : '';
+          if (reasoning.length > st.reasoning.length && reasoning.startsWith(st.reasoning)) {
+            out.push({ type: 'REASONING_CONTENT', messageId: id, delta: reasoning.slice(st.reasoning.length) });
+            st.reasoning = reasoning;
+          }
+          const head = heading.replace(/^A0:\s*/, '').replace(/\s*\|+\s*$/, '');
+          if (head && head !== st.heading && !/^(Calling LLM|Reasoning|Thinking)/.test(head)) {
+            out.push({ type: 'ACTIVITY', activity: head });
+            st.heading = head;
+          }
+          break;
+        }
+        case 'response': {
+          if (content.length > st.content.length) {
+            if (!st.open) {
+              st.open = true;
+              out.push({ type: 'TEXT_MESSAGE_START', messageId: id, role: 'assistant' });
+            }
+            out.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: id, delta: content.slice(st.content.length) });
+            st.content = content;
+          }
+          if (kv.finished) {
+            if (st.open) out.push({ type: 'TEXT_MESSAGE_END', messageId: id });
+            st.open = false;
+            this.finished = true;
+          }
+          break;
+        }
+        case 'code_exe':
+        case 'tool':
+        case 'mcp':
+        case 'browser':
+        case 'subagent': {
+          if (!st.tool) {
+            st.tool = true;
+            const name = it.type === 'code_exe' ? 'terminal' : heading || it.type;
+            out.push({ type: 'TOOL_CALL_START', toolCallId: id, name });
+          }
+          const code = typeof kv.code === 'string' ? kv.code : '';
+          if (code && !st.argsSent) {
+            st.argsSent = true;
+            out.push({ type: 'TOOL_CALL_ARGS', toolCallId: id, delta: code });
+          }
+          if (content && content !== st.content) {
+            st.content = content;
+            out.push({ type: 'TOOL_CALL_RESULT', toolCallId: id, content });
+          }
+          break;
+        }
+        case 'error':
+        case 'warning':
+          if (content !== st.content) {
+            st.content = content;
+            out.push({ type: 'ACTIVITY', activity: `${it.type}: ${(heading || content).slice(0, 200)}` });
+          }
+          break;
+        default:
+          if (content !== st.content) {
+            st.content = content;
+            out.push({ type: 'RAW', source: `agent-zero:${it.type}`, data: { heading, content: content.slice(0, 500) } });
+          }
+      }
+    }
+    return out;
+  }
+
+}
+
+/**
+ * Agent Zero over its web API (message_async + poll). Uses the hub thread id as the A0 context,
+ * so A0 keeps its own memory per thread: set `history: "none"` on the agent.
+ *
+ * options: baseUrl, username | usernameEnv, password | passwordEnv, pollMs (700), maxSeconds (900)
+ */
+export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
+  const o = agent.options;
+  const baseUrl = String(o.baseUrl ?? '').replace(/\/$/, '');
+  const username = secret(o, 'username');
+  const password = secret(o, 'password');
+  if (!baseUrl || !username || !password) throw new Error(`agent ${agent.id}: baseUrl, username and password are required`);
+  const pollMs = Number(o.pollMs ?? 700);
+  const maxMs = Number(o.maxSeconds ?? 900) * 1000;
+  const session = new A0Session({ baseUrl, username, password });
+
+  return {
+    async *run(input: RunInput): AsyncGenerator<HubEventBody> {
+      const context = input.threadId;
+      // Items already in this context (A0 greets new contexts) are not part of this run.
+      const base = await session.call('poll', { context, log_from: 0 }, input.signal);
+      const from: number = Array.isArray(base.logs) ? base.logs.length : 0;
+      await session.call('message_async', { text: input.message, context }, input.signal);
+
+      const mapper = new A0LogMapper(input.runId);
+      const started = Date.now();
+      while (!mapper.finished) {
+        if (input.signal.aborted) {
+          await session.call('pause', { paused: true, context }, undefined).catch(() => undefined);
+          throw new Error('cancelled');
+        }
+        if (Date.now() - started > maxMs) throw new Error('agent-zero run timed out');
+        await new Promise((r) => setTimeout(r, pollMs));
+        const p = await session.call('poll', { context, log_from: from }, input.signal);
+        const logs: LogItem[] = p.logs ?? [];
+        yield* mapper.push(logs);
+      }
+    },
+  };
+};

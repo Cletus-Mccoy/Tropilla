@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createHub } from '../src/server/index.ts';
+import { Store } from '../src/server/store.ts';
+import type { HubConfig } from '../src/core/config.ts';
+import { startMockAgent } from './mock-agent.ts';
+
+async function setup() {
+  const mock = await startMockAgent();
+  const cfg: HubConfig = {
+    host: '127.0.0.1',
+    port: 0,
+    dataDir: ':memory:',
+    allowedHosts: [],
+    agents: [{ id: 'mock', type: 'openai-compat', options: { baseUrl: mock.baseUrl } }],
+  };
+  const { server } = await createHub(cfg, { store: new Store(':memory:') });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const close = () => {
+    server.closeAllConnections();
+    server.close();
+    mock.server.closeAllConnections();
+    mock.server.close();
+  };
+  return { base, close };
+}
+
+test('a run maps reasoning, tool call and text to hub events and is replayable', async () => {
+  const { base, close } = await setup();
+  try {
+    const r = await fetch(`${base}/api/runs`, { method: 'POST', body: JSON.stringify({ agentId: 'mock', message: 'hi' }) });
+    assert.equal(r.status, 202);
+    const { threadId } = (await r.json()) as { threadId: string };
+
+    await new Promise((res) => setTimeout(res, 300)); // let the run finish
+    const types = await readEvents(base, threadId);
+    assert.deepEqual(
+      types.filter((t) => t !== 'TEXT_MESSAGE_CONTENT'),
+      ['USER_MESSAGE', 'RUN_STARTED', 'REASONING_CONTENT', 'TOOL_CALL_START', 'TOOL_CALL_ARGS', 'TOOL_CALL_ARGS', 'TOOL_CALL_END', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_END', 'RUN_FINISHED'],
+    );
+
+    // Resume: only events after seq 5.
+    const tail = await readEvents(base, threadId, 5);
+    assert.ok(tail.length > 0 && tail.length < types.length);
+  } finally {
+    close();
+  }
+});
+
+test('refuses a public bind without a token', async () => {
+  await assert.rejects(
+    createHub({ host: '0.0.0.0', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [] }, { store: new Store(':memory:') }),
+    /without auth/,
+  );
+});
+
+test('rejects requests without the token when one is set', async () => {
+  const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [] };
+  const { server } = await createHub(cfg, { token: 's3cret', store: new Store(':memory:') });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    assert.equal((await fetch(`${base}/api/agents`)).status, 401);
+    assert.equal((await fetch(`${base}/api/agents`, { headers: { authorization: 'Bearer s3cret' } })).status, 200);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+/** Read the SSE stream for a finished thread until it goes quiet. */
+async function readEvents(base: string, threadId: string, after = 0): Promise<string[]> {
+  const ac = new AbortController();
+  const res = await fetch(`${base}/api/threads/${threadId}/events?after=${after}`, { signal: ac.signal });
+  const types: string[] = [];
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '';
+  const timer = setTimeout(() => ac.abort(), 400);
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      for (const m of buf.matchAll(/data: (\{.*\})\n\n/g)) types.push(JSON.parse(m[1]!).type);
+      buf = buf.slice(buf.lastIndexOf('\n\n') + 2);
+    }
+  } catch {
+    /* aborted after quiet period */
+  }
+  clearTimeout(timer);
+  return types;
+}

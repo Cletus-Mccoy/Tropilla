@@ -5,14 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agent-hub</title>
 <style>
-  :root { --bg:#fff; --fg:#1a1a1a; --mut:#6b7280; --line:#e5e7eb; --acc:#2563eb; --card:#f6f7f9; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#14161a; --fg:#e8e8e8; --mut:#9aa1ad; --line:#2a2e35; --acc:#6ea0ff; --card:#1d2026; } }
+  :root { --bg:#fff; --fg:#1a1a1a; --mut:#6b7280; --line:#e5e7eb; --acc:#2563eb; --card:#f6f7f9; --side:#f1f2f5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161a; --fg:#e8e8e8; --mut:#9aa1ad; --line:#2a2e35; --acc:#6ea0ff; --card:#1d2026; --side:#101216; } }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; display:flex; flex-direction:column; height:100dvh; }
-  header { display:flex; gap:8px; padding:10px 16px; border-bottom:1px solid var(--line); align-items:center; }
-  header strong { margin-right:auto; }
-  select, button, textarea { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; height:100dvh; display:flex; }
+  select, button, textarea, input { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
   button { cursor:pointer; } button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  aside { width:260px; background:var(--side); border-right:1px solid var(--line); display:flex; flex-direction:column; flex-shrink:0; }
+  aside .top { padding:12px; display:flex; flex-direction:column; gap:8px; }
+  aside .brand { font-weight:600; }
+  #threads { flex:1; overflow:auto; padding:0 6px 12px; }
+  .th { display:block; width:100%; text-align:left; border:0; background:none; padding:8px 10px; border-radius:8px; }
+  .th:hover { background:var(--card); } .th.on { background:var(--card); outline:1px solid var(--line); }
+  .th small { display:block; color:var(--mut); font-size:12px; }
+  .th span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #chat { flex:1; display:flex; flex-direction:column; min-width:0; }
+  header { display:none; gap:8px; padding:10px 16px; border-bottom:1px solid var(--line); align-items:center; }
+  header strong { margin-right:auto; }
   main { flex:1; overflow:auto; padding:16px; max-width:820px; width:100%; margin:0 auto; }
   .msg { margin:0 0 14px; white-space:pre-wrap; word-break:break-word; }
   .user { background:var(--card); border-radius:10px; padding:8px 12px; margin-left:auto; max-width:85%; width:fit-content; }
@@ -21,31 +30,61 @@
   details.tool summary { cursor:pointer; color:var(--mut); font-size:13px; }
   details.tool pre { margin:6px 0; white-space:pre-wrap; font-size:12px; }
   .err { color:#dc2626; } .step, .raw { color:var(--mut); font-size:12px; margin:0 0 8px; }
+  .empty { color:var(--mut); text-align:center; margin-top:20vh; }
   footer { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); max-width:820px; width:100%; margin:0 auto; }
   textarea { flex:1; resize:none; height:44px; }
+  #login { position:fixed; inset:0; background:var(--bg); display:none; align-items:center; justify-content:center; }
+  #login form { display:flex; flex-direction:column; gap:10px; width:min(360px, 90vw); }
+  #menu { display:none; }
+  @media (max-width: 700px) {
+    aside { position:fixed; inset:0 30% 0 0; z-index:5; transform:translateX(-100%); transition:transform .15s; width:auto; }
+    body.nav aside { transform:none; } #menu { display:inline-block; } header { display:flex !important; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <strong>agent-hub</strong>
-  <select id="agent"></select>
-  <button id="new">New chat</button>
-</header>
-<main id="log"></main>
-<footer>
-  <textarea id="input" placeholder="Message the agent (Enter to send)"></textarea>
-  <button id="send" class="primary">Send</button>
-  <button id="stop" hidden>Stop</button>
-</footer>
+<aside>
+  <div class="top">
+    <span class="brand">agent-hub</span>
+    <button id="new" class="primary">+ New chat</button>
+    <select id="agent" title="Agent for the next new chat"></select>
+  </div>
+  <div id="threads"></div>
+  <div class="top"><button id="logout">Sign out</button></div>
+</aside>
+<div id="chat">
+  <header id="bar"><button id="menu">☰</button><strong id="title"></strong></header>
+  <main id="log"></main>
+  <footer>
+    <textarea id="input" placeholder="Message the agent (Enter to send, Shift+Enter for a new line)"></textarea>
+    <button id="send" class="primary">Send</button>
+    <button id="stop" hidden>Stop</button>
+  </footer>
+</div>
+<div id="login">
+  <form id="loginform">
+    <strong>agent-hub</strong>
+    <span style="color:var(--mut)">Enter the access token for this hub.</span>
+    <input id="tokenin" type="password" placeholder="Access token" autocomplete="current-password" required>
+    <button class="primary">Sign in</button>
+    <span id="loginerr" class="err"></span>
+  </form>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
-const token = new URLSearchParams(location.search).get('token') || '';
-const hdr = token ? { authorization: 'Bearer ' + token } : {};
-let threadId = null, pending = null;
-const els = {}; // per-run element map
+const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+                set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
+// A ?token= link still works once: it is saved and removed from the address bar.
+const urlToken = new URLSearchParams(location.search).get('token');
+if (urlToken) { store.set('hubToken', urlToken); history.replaceState(null, '', location.pathname); }
+let token = store.get('hubToken');
+let threadId = null, agents = [], follower = null, els = {};
+let agentName = (id) => agents.find((a) => a.id === id)?.name || id;
 
-const api = (path, init = {}) => fetch(path, { ...init, headers: { 'content-type': 'application/json', ...hdr, ...(init.headers || {}) } });
+const api = (path, init = {}) => fetch(path, { ...init, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...(init.headers || {}) } });
 const add = (cls, text, tag = 'div') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; $('log').append(e); $('log').scrollTop = 1e9; return e; };
+
+function showLogin(msg = '') { $('login').style.display = 'flex'; $('loginerr').textContent = msg; $('tokenin').focus(); }
 
 function render(e) {
   switch (e.type) {
@@ -53,7 +92,7 @@ function render(e) {
     case 'RUN_STARTED': $('stop').hidden = false; $('send').hidden = true; break;
     case 'RUN_FINISHED': case 'RUN_ERROR':
       if (e.type === 'RUN_ERROR') add('msg err', 'Error: ' + e.message);
-      $('stop').hidden = true; $('send').hidden = false; break;
+      $('stop').hidden = true; $('send').hidden = false; refreshThreads(); break;
     case 'STEP_STARTED': add('step', '▸ ' + e.name); break;
     case 'TEXT_MESSAGE_START': els[e.messageId] = add('msg', ''); break;
     case 'TEXT_MESSAGE_CONTENT': (els[e.messageId] ||= add('msg', '')).textContent += e.delta; $('log').scrollTop = 1e9; break;
@@ -62,44 +101,97 @@ function render(e) {
       const d = document.createElement('details'); d.className = 'tool';
       d.innerHTML = '<summary></summary><pre class="args"></pre><pre class="res"></pre>';
       d.querySelector('summary').textContent = '🔧 ' + e.name; els[e.toolCallId] = d; $('log').append(d); break; }
-    case 'TOOL_CALL_ARGS': els[e.toolCallId].querySelector('.args').textContent += e.delta; break;
-    case 'TOOL_CALL_RESULT': els[e.toolCallId].querySelector('.res').textContent = e.content; break;
+    case 'TOOL_CALL_ARGS': els[e.toolCallId]?.querySelector('.args').append(e.delta); break;
+    case 'TOOL_CALL_RESULT': { const r = els[e.toolCallId]?.querySelector('.res'); if (r) r.textContent = e.content; break; }
     case 'ACTIVITY': add('step', '… ' + e.activity); break;
     case 'RAW': case 'CUSTOM': add('raw', JSON.stringify(e.data ?? e.value).slice(0, 300)); break;
   }
 }
 
+// Replays the thread's stored events, then stays attached for live ones. Switching chats aborts it.
 async function follow(id) {
-  const res = await fetch(`/api/threads/${id}/events`, { headers: hdr });
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buf = '';
-  for (;;) {
-    const { value, done } = await reader.read(); if (done) break;
-    buf += value;
-    let i; while ((i = buf.indexOf('\n\n')) >= 0) {
-      const block = buf.slice(0, i); buf = buf.slice(i + 2);
-      const line = block.split('\n').find((l) => l.startsWith('data: '));
-      if (line) render(JSON.parse(line.slice(6)));
+  follower?.abort();
+  const ac = (follower = new AbortController());
+  try {
+    const res = await api(`/api/threads/${id}/events`, { signal: ac.signal, headers: { 'content-type': 'text/event-stream' } });
+    if (res.status === 401) return showLogin('Token rejected');
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += value;
+      let i; while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        const line = block.split('\n').find((l) => l.startsWith('data: '));
+        if (line && !ac.signal.aborted) render(JSON.parse(line.slice(6)));
+      }
     }
-  }
+  } catch (err) { if (err.name !== 'AbortError') add('msg err', 'Connection lost: ' + err.message); }
+}
+
+function clearLog() { $('log').replaceChildren(); els = {}; $('stop').hidden = true; $('send').hidden = false; }
+
+function newChat() {
+  follower?.abort(); threadId = null; clearLog(); $('bar').style.display = 'none';
+  add('empty', 'Pick an agent and start a new conversation.');
+  document.body.classList.remove('nav'); markActive(); $('agent').disabled = false; $('input').focus();
+}
+
+function openThread(t) {
+  threadId = t.id; clearLog(); $('agent').value = t.agentId; $('agent').disabled = true;
+  $('title').textContent = `${t.title} · ${agentName(t.agentId)}`; $('bar').style.display = 'flex';
+  document.body.classList.remove('nav'); markActive(); follow(t.id);
+}
+
+let threadList = [];
+function markActive() { for (const b of document.querySelectorAll('.th')) b.classList.toggle('on', b.dataset.id === threadId); }
+async function refreshThreads() {
+  const r = await api('/api/threads'); if (!r.ok) return;
+  threadList = await r.json();
+  $('threads').replaceChildren(...threadList.map((t) => {
+    const b = document.createElement('button'); b.className = 'th'; b.dataset.id = t.id;
+    const s = document.createElement('span'); s.textContent = t.title;
+    const m = document.createElement('small'); m.textContent = `${agentName(t.agentId)} · ${new Date(t.createdAt).toLocaleString()}`;
+    b.append(s, m); b.onclick = () => openThread(t); return b;
+  }));
+  markActive();
 }
 
 async function send() {
   const message = $('input').value.trim(); if (!message) return;
   $('input').value = '';
+  const fresh = !threadId;
   const r = await api('/api/runs', { method: 'POST', body: JSON.stringify({ agentId: $('agent').value, threadId, message }) });
+  if (r.status === 401) return showLogin('Token rejected');
   const out = await r.json();
   if (!r.ok) return add('msg err', out.error);
-  if (!threadId) { threadId = out.threadId; follow(threadId); }
+  if (fresh) {
+    if ($('log').querySelector('.empty')) clearLog();
+    threadId = out.threadId; $('agent').disabled = true; follow(threadId);
+    await refreshThreads();
+    const t = threadList.find((x) => x.id === threadId);
+    if (t) { $('title').textContent = `${t.title} · ${agentName(t.agentId)}`; $('bar').style.display = 'flex'; }
+  }
 }
 
+async function boot() {
+  const r = await api('/api/agents');
+  if (r.status === 401) return showLogin(token ? 'Token rejected' : '');
+  agents = await r.json();
+  $('agent').replaceChildren(...agents.map((a) => new Option(a.name, a.id)));
+  $('login').style.display = 'none';
+  await refreshThreads();
+  if (!threadId) newChat();
+}
+
+$('loginform').onsubmit = (e) => { e.preventDefault(); token = $('tokenin').value.trim(); store.set('hubToken', token); $('tokenin').value = ''; boot(); };
+$('logout').onclick = () => { store.set('hubToken', ''); token = ''; follower?.abort(); showLogin(); };
 $('send').onclick = send;
 $('stop').onclick = () => threadId && api(`/api/threads/${threadId}/cancel`, { method: 'POST' });
-$('new').onclick = () => location.reload();
+$('new').onclick = newChat;
+$('menu').onclick = () => document.body.classList.toggle('nav');
 $('input').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
-api('/api/agents').then((r) => r.json()).then((list) => {
-  for (const a of list) $('agent').append(new Option(a.name, a.id));
-});
+boot();
 </script>
 </body>
 </html>

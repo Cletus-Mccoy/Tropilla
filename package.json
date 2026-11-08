@@ -1,6 +1,6 @@
 {
   "name": "agent-hub",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Lightweight web UI to chat with multiple AI agents, with per-agent connectors that surface live progress (tool calls, steps, reasoning).",
   "private": true,
   "type": "module",

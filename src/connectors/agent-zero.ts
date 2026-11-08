@@ -136,6 +136,22 @@ export class A0LogMapper {
 
 }
 
+export function countUserItems(logs: LogItem[]): number {
+  return logs.filter((l) => l.type === 'user').length;
+}
+
+/**
+ * The items that belong to the current run: everything after the user item for the message just
+ * sent, i.e. the (usersBefore + 1)-th user item. Empty until A0 has logged that message, so
+ * earlier turns and the greeting A0 adds to a new context are never mistaken for the answer.
+ */
+export function itemsAfterNewUserMessage(logs: LogItem[], usersBefore: number): LogItem[] {
+  const users = logs.filter((l) => l.type === 'user');
+  const mine = users[usersBefore];
+  if (!mine) return [];
+  return logs.filter((l) => l.no > mine.no);
+}
+
 /**
  * Agent Zero over its web API (message_async + poll). Uses the hub thread id as the A0 context,
  * so A0 keeps its own memory per thread: set `history: "none"` on the agent.
@@ -155,9 +171,10 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
   return {
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       const context = input.threadId;
-      // Items already in this context (A0 greets new contexts) are not part of this run.
+      // A0 puts a greeting into a new context (it can appear after this poll), so a log offset is not
+      // enough: this run starts at the user item for OUR message (see itemsAfterNewUserMessage).
       const base = await session.call('poll', { context, log_from: 0 }, input.signal);
-      const from: number = Array.isArray(base.logs) ? base.logs.length : 0;
+      const usersBefore = countUserItems(Array.isArray(base.logs) ? base.logs : []);
       await session.call('message_async', { text: input.message, context }, input.signal);
 
       const mapper = new A0LogMapper(input.runId);
@@ -169,9 +186,8 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
         }
         if (Date.now() - started > maxMs) throw new Error('agent-zero run timed out');
         await new Promise((r) => setTimeout(r, pollMs));
-        const p = await session.call('poll', { context, log_from: from }, input.signal);
-        const logs: LogItem[] = p.logs ?? [];
-        yield* mapper.push(logs);
+        const p = await session.call('poll', { context, log_from: 0 }, input.signal);
+        yield* mapper.push(itemsAfterNewUserMessage(p.logs ?? [], usersBefore));
       }
     },
   };

@@ -38,3 +38,20 @@ test('agent-zero mapper turns recorded poll snapshots into reasoning, tool call 
   // Order the UI relies on: tool call precedes the answer.
   assert.ok(types.indexOf('TOOL_CALL_START') < types.indexOf('TEXT_MESSAGE_START'));
 });
+
+test('a new context greeting is not mistaken for the answer (regression from the first live deploy)', async () => {
+  const { itemsAfterNewUserMessage, countUserItems } = await import('../src/connectors/agent-zero.ts');
+  const file = fileURLToPath(new URL('../fixtures/agent-zero-poll.jsonl', import.meta.url));
+  const rows = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const last = rows.filter((r) => r.poll).at(-1).poll.logs;
+  assert.equal(last[0].type, 'response', 'fixture starts with A0 greeting');
+
+  // Baseline poll saw no user items yet (new context): the run starts at OUR user item.
+  const mine = itemsAfterNewUserMessage(last, 0);
+  assert.ok(mine.length > 0 && mine.every((l: { no: number }) => l.no >= 2), 'greeting (0) and user (1) excluded');
+  // Before A0 logged our message nothing belongs to the run.
+  assert.deepEqual(itemsAfterNewUserMessage([last[0]], 0), []);
+  // A second turn in the same context: only items after the second user message count.
+  assert.equal(countUserItems(last), 1);
+  assert.deepEqual(itemsAfterNewUserMessage(last, 1), []);
+});

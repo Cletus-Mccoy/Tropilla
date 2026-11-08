@@ -14,8 +14,8 @@ export type HubConfig = {
 
 const DEFAULTS = { host: '127.0.0.1', port: 8787, dataDir: './data', allowedHosts: [] as string[] };
 
-/** CORRAL_<NAME>; the old AGENT_HUB_<NAME> still works and wins when set, so existing deployments keep running. */
-const envVar = (env: NodeJS.ProcessEnv, name: string): string | undefined => env[`AGENT_HUB_${name}`] ?? env[`CORRAL_${name}`];
+/** REMUDA_<NAME>; the old AGENT_HUB_<NAME> still works and wins when set, so existing deployments keep running. */
+const envVar = (env: NodeJS.ProcessEnv, name: string): string | undefined => env[`AGENT_HUB_${name}`] ?? env[`REMUDA_${name}`];
 
 export function loadConfig(path: string | undefined, env = process.env): HubConfig {
   const file = path ?? envVar(env, 'CONFIG');

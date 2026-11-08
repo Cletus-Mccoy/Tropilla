@@ -2,7 +2,7 @@
   "host": "127.0.0.1",
   "port": 8787,
   "dataDir": "./data",
-  "tokenEnv": "CORRAL_TOKEN",
+  "tokenEnv": "REMUDA_TOKEN",
   "allowedHosts": [],
   "agents": [
     {

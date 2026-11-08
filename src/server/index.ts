@@ -161,5 +161,5 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const cfg = loadConfig(process.argv[2]);
   const { server } = await createHub(cfg);
-  server.listen(cfg.port, cfg.host, () => console.log(`corral listening on ${cfg.host}:${cfg.port} (${cfg.agents.length} agents)`));
+  server.listen(cfg.port, cfg.host, () => console.log(`remuda listening on ${cfg.host}:${cfg.port} (${cfg.agents.length} agents)`));
 }

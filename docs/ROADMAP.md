@@ -88,10 +88,15 @@ Also in this phase:
 
 ## Name
 
-**Corral** (decided 2026-11-08): "round up all your AI agents in one chat". Keep the cowboy theme light:
-a brand mark and a few friendly terms in docs and marketing, no theme vocabulary in code or APIs.
-Switchyard stays available as a name for an internal routing layer if one is ever split out.
+**Remuda** (working choice, 2026-11-08, not yet cleared). A remuda is the string of spare saddle horses a
+rider swaps between on a long drive: the app lets you switch between agents in one place. Corral and
+Switchyard were rejected (an AI org named Corral-AI exists; NVIDIA-NeMo/Switchyard is a 3.5k-star LLM
+router). Bunkhouse is the fallback. Keep the theme light: a brand mark and a few friendly terms in docs,
+no theme vocabulary in code or APIs.
 
-Rename status: repo contents renamed; env vars are now `CORRAL_*` (the old `AGENT_HUB_*` still work and
-win when set). Still to do: folder/repo name, Docker Hub repo, homelab role/inventory/URL/tile, and
-checking the GitHub org, domain and trademark availability before the first public release.
+Screen results: GitHub org `remuda` is taken, so use a handle such as `remuda-chat`; Docker Hub
+`remuda/remuda` is free; only `remuda.chat` looked unregistered. A few small repos named remuda exist
+(<=14 stars, some agent-related). Not a trademark search: do that before the first public release.
+
+Rename status: repo contents renamed; env vars are `REMUDA_*` (the old `AGENT_HUB_*` still work and win
+when set). Still to do: Docker Hub repo, homelab role/inventory/URL/tile, GitHub org/domain.

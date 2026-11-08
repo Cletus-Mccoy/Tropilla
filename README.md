@@ -1,6 +1,6 @@
-# Corral
+# Remuda
 
-> Round up all your AI agents in one chat.
+> One chat for all your AI agents, and you can see what each one is doing.
 
 A lightweight web UI for chatting with several AI agents, like Claude or ChatGPT in the browser, but showing what each agent is *doing*: tool calls, steps, reasoning. Each agent plugs in through a small **connector** that translates its native stream into one event model ([AG-UI](https://docs.ag-ui.com/concepts/events)-style).
 
@@ -10,12 +10,12 @@ Status: early prototype. Working name.
 
 ```sh
 cp config.example.json config.json      # edit: your agents and keys
-export CORRAL_TOKEN=$(openssl rand -hex 24)
-docker build -t corral .
+export REMUDA_TOKEN=$(openssl rand -hex 24)
+docker build -t remuda .
 docker run --rm -p 127.0.0.1:8787:8787 \
-  -e CORRAL_TOKEN -e HERMES_API_KEY \
-  -v "$PWD/config.json:/config/config.json:ro" -v corral-data:/data corral
-# open http://127.0.0.1:8787/?token=$CORRAL_TOKEN
+  -e REMUDA_TOKEN -e HERMES_API_KEY \
+  -v "$PWD/config.json:/config/config.json:ro" -v remuda-data:/data remuda
+# open http://127.0.0.1:8787/?token=$REMUDA_TOKEN
 ```
 
 Without Docker: Node >= 22.18, `npm install`, `npm start config.json`.

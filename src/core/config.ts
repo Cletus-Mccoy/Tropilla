@@ -14,15 +14,18 @@ export type HubConfig = {
 
 const DEFAULTS = { host: '127.0.0.1', port: 8787, dataDir: './data', allowedHosts: [] as string[] };
 
+/** CORRAL_<NAME>; the old AGENT_HUB_<NAME> still works and wins when set, so existing deployments keep running. */
+const envVar = (env: NodeJS.ProcessEnv, name: string): string | undefined => env[`AGENT_HUB_${name}`] ?? env[`CORRAL_${name}`];
+
 export function loadConfig(path: string | undefined, env = process.env): HubConfig {
-  const file = path ?? env.AGENT_HUB_CONFIG;
+  const file = path ?? envVar(env, 'CONFIG');
   const raw = file ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const cfg: HubConfig = {
     ...DEFAULTS,
     ...raw,
-    host: env.AGENT_HUB_HOST ?? raw.host ?? DEFAULTS.host,
-    port: Number(env.AGENT_HUB_PORT ?? raw.port ?? DEFAULTS.port),
-    dataDir: env.AGENT_HUB_DATA_DIR ?? raw.dataDir ?? DEFAULTS.dataDir,
+    host: envVar(env, 'HOST') ?? raw.host ?? DEFAULTS.host,
+    port: Number(envVar(env, 'PORT') ?? raw.port ?? DEFAULTS.port),
+    dataDir: envVar(env, 'DATA_DIR') ?? raw.dataDir ?? DEFAULTS.dataDir,
     agents: raw.agents ?? [],
   };
   const ids = new Set<string>();

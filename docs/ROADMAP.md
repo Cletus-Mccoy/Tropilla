@@ -88,16 +88,10 @@ Also in this phase:
 
 ## Name
 
-"agent-hub" is generic and unsearchable. Wanted: short, memorable, says "many agents under one hand",
-works as a CLI and domain. Shortlist (not yet checked for trademarks or domains):
+**Corral** (decided 2026-11-08): "round up all your AI agents in one chat". Keep the cowboy theme light:
+a brand mark and a few friendly terms in docs and marketing, no theme vocabulary in code or APIs.
+Switchyard stays available as a name for an internal routing layer if one is ever split out.
 
-| Name | Idea |
-|---|---|
-| **Corral** | gather your herd of agents in one place |
-| **Muster** | call all agents to report in |
-| **Switchyard** | where many tracks (agents) are routed |
-| **Quorum** | agents deliberating together (crowded on GitHub) |
-| **Kennel** | a home for your agents, friendly and memorable |
-
-Recommendation: **Corral** (short, visual, "corral your agents", few existing agent projects). Decide
-before the first public release; renaming later is cheap now and expensive after launch.
+Rename status: repo contents renamed; env vars are now `CORRAL_*` (the old `AGENT_HUB_*` still work and
+win when set). Still to do: folder/repo name, Docker Hub repo, homelab role/inventory/URL/tile, and
+checking the GitHub org, domain and trademark availability before the first public release.

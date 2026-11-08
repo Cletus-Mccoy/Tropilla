@@ -3,7 +3,7 @@
 A connector is a factory returning an object with one method, `run(input)`, an async iterable of hub events.
 
 ```ts
-import type { ConnectorFactory } from 'agent-hub/core/connector';
+import type { ConnectorFactory } from 'corral/core/connector';
 
 export const myAgent: ConnectorFactory = (agent) => ({
   async *run({ message, history, signal }) {

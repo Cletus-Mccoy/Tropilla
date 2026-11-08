@@ -36,7 +36,31 @@ files, the event log is the source of truth, and nothing in the code knows how i
 - [ ] Rate limits, request size limits, audit log of logins and agent connections.
 - [ ] Optional single-user mode that keeps today's "one token" setup for homelabs.
 
-## 3. Bring your own agents (0.4) — the hosted, multi-tenant shape
+## 3. Configure everything from the web (0.3.x) — required for a public product
+
+Today connectors live in a JSON file that an operator edits. That suits a homelab managed as code, but most
+people who try this will expect to set it up in the browser. Both must work, so config has two sources:
+
+- **Declarative** (file/env, as now): stays supported and is the right choice for infrastructure-as-code. Entries from
+  here are shown in the UI as *managed*: visible, testable, but read-only.
+- **Web-managed**: stored in the hub's database, editable in the UI, per workspace/user.
+
+What the web side needs:
+
+- [ ] **Connectors catalogue**: every built-in connector type is listed with a description, what it streams and a form generated from its option schema. A connector type can be **enabled or disabled** by the admin; disabled types do not appear to users.
+- [ ] **Add / edit / test / remove an agent** in the browser: pick a type, fill the form, press **Test** (reachability, auth, a tiny round-trip), save. No restart.
+- [ ] **Secrets handled properly**: write-only fields in the UI, encrypted at rest (key from env, rotatable), never returned by the API or logged. Env-var references (`apiKeyEnv`) remain an option.
+- [ ] **First-run setup**: if no admin exists, a one-time setup screen creates the admin and the first agent; no config file needed to get started.
+- [ ] **Settings page**: instance name and branding, default agent, history retention, allowed hosts (SSRF guard), theme, session lifetime, which sign-in methods are on.
+- [ ] **Per-agent options in the UI**: display name, avatar/colour, default project, system prompt where the connector supports one, history mode.
+- [ ] **Import / export** of the whole config as JSON (secrets excluded or encrypted) so a web-built setup can become a declarative one and the reverse.
+- [ ] **Audit trail** of config changes (who changed what, when, without values).
+- [ ] **Connector manifests** (`connector.json`: name, option schema, capabilities, docs link) so third-party connectors get a form and an on/off switch for free.
+- [ ] **Roles**: admins manage connectors and settings; members only use the agents they are allowed to (ties into phase 2 accounts).
+
+Design rule: the UI never has a setting the file cannot express, and the other way round, so one config model serves both.
+
+## 4. Bring your own agents (0.4) — the hosted, multi-tenant shape
 
 The hosted app cannot assume the agent is on the same network. Three ways to reach an agent, in order of effort:
 
@@ -45,12 +69,12 @@ The hosted app cannot assume the agent is on the same network. Three ways to rea
 3. **Tailscale / WireGuard**: the hosted instance joins the user's network. Possible, but heavy; documented, not built.
 
 Also in this phase:
-- [ ] Connector config UI (add/test/remove an agent in the browser) instead of editing `config.json`.
+- [x] Read-only connectors page (shipped in 0.3.0); editing is phase 3 above.
 - [ ] Connector manifest (`connector.json`: name, option schema, capabilities) so the UI can render forms and show what each agent can stream.
 - [ ] Per-user connection health checks and clear error messages ("key rejected", "unreachable").
 - [ ] Quotas per user (concurrent runs, stored events, retention).
 
-## 4. Hosted service (0.5) — run it on a VPS for others
+## 5. Hosted service (0.5) — run it on a VPS for others
 
 - [ ] Postgres option beside SQLite (same store interface), migrations, backups documented.
 - [ ] Horizontal-safe event fan-out (Postgres LISTEN/NOTIFY or Redis) so more than one instance can serve SSE.
@@ -58,7 +82,7 @@ Also in this phase:
 - [ ] Sign-up flow, email verification, password reset, account deletion and data export.
 - [ ] Terms/privacy template, abuse handling, a status page.
 
-## 5. Connectors to add
+## 6. Connectors to add
 
 - [ ] OpenClaw over its websocket protocol (device pairing) for real tool visibility; chat completions only gives text today.
 - [ ] OpenHands, goose, Claude Code (SDK/headless), Codex CLI, Aider, Open Interpreter.
@@ -66,7 +90,7 @@ Also in this phase:
 - [ ] A2A and AG-UI passthrough connectors so any compliant agent works without custom code.
 - [ ] Connector test kit: record a live run, replay it as a fixture, assert the event mapping (already how the hermes and agent-zero ones are tested; make it a documented tool).
 
-## 6. Other functionality worth having
+## 7. Other functionality worth having
 
 - Multi-agent threads: ask several agents the same question side by side, or hand a thread from one agent to another.
 - Shareable read-only links to a run (with redaction of tool output).
@@ -74,7 +98,7 @@ Also in this phase:
 - Notifications when a long run finishes (web push).
 - Light theming, i18n.
 
-## 7. Making it adoptable
+## 8. Making it adoptable
 
 - [ ] Final name, logo, domain, and a project site with a 30-second demo GIF.
 - [ ] Publish the image to GHCR and Docker Hub with signed, multi-arch (amd64/arm64) tags and an SBOM.
@@ -86,7 +110,7 @@ Also in this phase:
 
 ## Suggested order
 
-0.2 (daily use) → 0.3 (accounts) → 0.4 (reverse connector + connector UI) → public release →
+0.2 (daily use) → 0.3 (accounts + web config and enableable connectors) → 0.4 (reverse connector) → public release →
 0.5 (hosted) → more connectors driven by what users ask for.
 
 ## Name

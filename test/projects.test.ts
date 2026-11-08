@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { createHub } from '../src/server/index.ts';
+import { Store } from '../src/server/store.ts';
+import type { HubConfig } from '../src/core/config.ts';
+import { startMockAgent } from './mock-agent.ts';
+
+test('projects: create, move a chat, delete the project keeps the chat', () => {
+  const s = new Store(':memory:');
+  const p = s.createProject('p1', '  Backups  ');
+  assert.equal(p.name, 'Backups');
+  s.createThread('t1', 'a', 'first');
+  assert.equal(s.getThread('t1')?.projectId, null);
+  s.setThreadProject('t1', 'p1');
+  assert.equal(s.getThread('t1')?.projectId, 'p1');
+  s.renameProject('p1', 'Offsite backups');
+  assert.deepEqual(s.listProjects().map((x) => x.name), ['Offsite backups']);
+  s.deleteProject('p1');
+  assert.equal(s.listProjects().length, 0);
+  assert.equal(s.getThread('t1')?.projectId, null, 'chat survives, back to no project');
+  s.createThread('t2', 'a', 'second', 'gone-project'); // stores whatever the caller validated
+  assert.equal(s.listThreads().length, 2);
+});
+
+test('a database created before projects existed is migrated in place', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-old-'));
+  const old = new DatabaseSync(join(dir, 'hub.db'));
+  old.exec(`CREATE TABLE threads (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL);
+            INSERT INTO threads VALUES ('old1','a','kept',1);`);
+  old.close();
+  const s = new Store(dir);
+  assert.equal(s.getThread('old1')?.title, 'kept');
+  assert.equal(s.getThread('old1')?.projectId, null);
+  s.createProject('p', 'New');
+  s.setThreadProject('old1', 'p');
+  assert.equal(s.getThread('old1')?.projectId, 'p');
+  new Store(dir); // opening twice must not fail on the existing column
+});
+
+async function api() {
+  const mock = await startMockAgent();
+  const cfg: HubConfig = {
+    host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [],
+    agents: [{ id: 'mock', type: 'openai-compat', options: { baseUrl: mock.baseUrl } }],
+  };
+  const { server } = await createHub(cfg, { store: new Store(':memory:') });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const call = async (method: string, path: string, body?: unknown) => {
+    const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: r.status, json: await r.json() };
+  };
+  const close = () => { server.closeAllConnections(); server.close(); mock.server.closeAllConnections(); mock.server.close(); };
+  return { call, close };
+}
+
+test('API: start a chat inside a project, move it, rename and delete the project', async () => {
+  const { call, close } = await api();
+  const proj = await call('POST', '/api/projects', { name: 'Homelab' });
+  assert.equal(proj.status, 201);
+  assert.equal((await call('POST', '/api/projects', { name: '  ' })).status, 400);
+
+  const run = await call('POST', '/api/runs', { agentId: 'mock', message: 'hello', projectId: proj.json.id });
+  assert.equal(run.status, 202);
+  let threads = (await call('GET', '/api/threads')).json;
+  assert.equal(threads[0].projectId, proj.json.id);
+
+  assert.equal((await call('POST', '/api/runs', { agentId: 'mock', message: 'x', projectId: 'nope' })).status, 400);
+
+  const other = (await call('POST', '/api/projects', { name: 'Other' })).json;
+  const moved = await call('PATCH', `/api/threads/${run.json.threadId}`, { projectId: other.id });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.json.projectId, other.id);
+  assert.equal((await call('PATCH', `/api/threads/${run.json.threadId}`, { projectId: 'nope' })).status, 400);
+  assert.equal((await call('PATCH', '/api/threads/missing', { projectId: null })).status, 404);
+
+  assert.equal((await call('PATCH', `/api/projects/${other.id}`, { name: 'Renamed' })).json.name, 'Renamed');
+  assert.equal((await call('DELETE', `/api/projects/${other.id}`)).status, 200);
+  threads = (await call('GET', '/api/threads')).json;
+  assert.equal(threads[0].projectId, null, 'deleting the project keeps the chat');
+  assert.equal((await call('GET', '/api/projects')).json.length, 1);
+  assert.equal((await call('DELETE', '/api/projects/unknown')).status, 404);
+  close();
+});
+
+test('threads report lastSeq and whether a run is active (for the status LED)', async () => {
+  const { createServer } = await import('node:http');
+  const slow = createServer(async (req, res) => {
+    for await (const _ of req) void _;
+    await new Promise((r) => setTimeout(r, 700));
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'done' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+    res.end();
+  });
+  await new Promise<void>((r) => slow.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${(slow.address() as { port: number }).port}/v1`;
+  const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [{ id: 's', type: 'openai-compat', options: { baseUrl } }] };
+  const { server } = await createHub(cfg, { store: new Store(':memory:') });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const list = async () => (await (await fetch(base + '/api/threads')).json())[0];
+  await fetch(base + '/api/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: 's', message: 'go' }) });
+  const during = await list();
+  assert.equal(during.running, true);
+  assert.ok(during.lastSeq >= 1);
+  await new Promise((r) => setTimeout(r, 1500));
+  const after = await list();
+  assert.equal(after.running, false);
+  assert.ok(after.lastSeq > during.lastSeq, 'finishing the run added events');
+  server.closeAllConnections(); server.close(); slow.closeAllConnections(); slow.close();
+});

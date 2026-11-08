@@ -62,6 +62,12 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
           yield { type: 'RAW', source: 'openai-compat', data: msg.data };
           continue;
         }
+        if (chunk?.error) {
+          // The server reports a failure inside the stream (HTTP 200 already sent): this is a failed run, not output.
+          if (textOpen) { yield { type: 'TEXT_MESSAGE_END', messageId }; textOpen = false; }
+          const e = chunk.error;
+          throw new Error(typeof e === 'string' ? e : `${e.type ?? 'error'}: ${e.message ?? JSON.stringify(e)}`);
+        }
         const delta = chunk.choices?.[0]?.delta;
         if (!delta) {
           if (chunk.usage) yield { type: 'CUSTOM', name: 'usage', value: chunk.usage };

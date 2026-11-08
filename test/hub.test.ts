@@ -102,3 +102,31 @@ test('the favicon is served without a token', async () => {
   }
   close();
 });
+
+test('an error reported inside the stream fails the run instead of being shown as output', async () => {
+  const { createServer } = await import('node:http');
+  const bad = createServer(async (req, res) => {
+    for await (const _ of req) void _;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'Let me start' }, finish_reason: null }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ error: { message: 'internal error', type: 'api_error' } })}\n\n`);
+    res.end();
+  });
+  await new Promise<void>((r) => bad.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${(bad.address() as { port: number }).port}/v1`;
+  const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [{ id: 'bad', type: 'openai-compat', options: { baseUrl } }] };
+  const { server } = await createHub(cfg, { store: new Store(':memory:') });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const run = await (await fetch(base + '/api/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: 'bad', message: 'go' }) })).json();
+  await new Promise((r) => setTimeout(r, 400));
+  const ctl = new AbortController();
+  const res = await fetch(`${base}/api/threads/${run.threadId}/events`, { signal: ctl.signal });
+  const text = await new Promise<string>((resolve) => { let buf = ''; const rd = res.body!.getReader(); const dec = new TextDecoder();
+    (async () => { for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value); if (buf.includes('RUN_ERROR') || buf.includes('RUN_FINISHED')) { ctl.abort(); break; } } resolve(buf); })().catch(() => resolve(buf)); });
+  assert.match(text, /RUN_ERROR/);
+  assert.match(text, /api_error: internal error/);
+  assert.doesNotMatch(text, /RUN_FINISHED/);
+  assert.doesNotMatch(text, /"type":"RAW"/);
+  server.closeAllConnections(); server.close(); bad.closeAllConnections(); bad.close();
+});

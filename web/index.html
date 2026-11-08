@@ -25,7 +25,7 @@
   button.primary { background:var(--acc); color:var(--acc-fg); border-color:var(--acc); font-weight:600; } button.primary:hover { filter:brightness(1.08); }
   button.ghost { background:none; border-color:transparent; color:var(--mut); } button.ghost:hover { color:var(--fg); background:var(--card); }
 
-  aside { width:272px; background:var(--side); border-right:1px solid var(--line); display:flex; flex-direction:column; flex-shrink:0; }
+  aside { position:relative; width:var(--sw, 320px); background:var(--side); border-right:1px solid var(--line); display:flex; flex-direction:column; flex-shrink:0; }
   .brand { display:flex; align-items:center; gap:10px; padding:16px 16px 6px; font-weight:700; font-size:16px; letter-spacing:-.01em; }
   .logo { width:26px; height:26px; border-radius:8px; background:var(--acc); color:var(--acc-fg); display:grid; place-items:center; font-weight:800; font-size:15px; }
   .side-actions { padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
@@ -36,6 +36,24 @@
   .th .t { min-width:0; flex:1; } .th .t span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
   .th .t small { display:block; color:var(--mut); font-size:12px; }
   .av { width:28px; height:28px; border-radius:50%; display:grid; place-items:center; font-size:12px; font-weight:700; color:#fff; flex-shrink:0; }
+  .label.row { display:flex; align-items:center; justify-content:space-between; padding-right:12px; }
+  button.mini { padding:2px 8px; font-size:12px; border-radius:8px; }
+  .ph { display:flex; align-items:center; gap:6px; padding:7px 10px; margin-top:4px; border-radius:10px; cursor:pointer; user-select:none; font-size:13px; font-weight:600; }
+  .ph:hover { background:var(--card); } .ph.over { background:color-mix(in srgb, var(--acc) 18%, transparent); outline:1px dashed var(--acc); }
+  .ph .caret { color:var(--mut); width:12px; } .ph .pn { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .ph small { color:var(--mut); font-weight:400; }
+  .ph .pa { display:none; gap:2px; } .ph:hover .pa { display:flex; } .ph .pa button { border:0; background:none; color:var(--mut); padding:0 5px; border-radius:6px; } .ph .pa button:hover { color:var(--fg); background:var(--line); }
+  .pl { margin-left:10px; border-left:1px solid var(--line); padding-left:4px; } .pl.hide { display:none; }
+  .th.drag { opacity:.4; }
+  .avw { position:relative; flex-shrink:0; display:inline-flex; }
+  .led { position:absolute; right:-2px; bottom:-2px; width:11px; height:11px; border-radius:50%; border:2px solid var(--side); display:none; }
+  .led.run { display:block; background:var(--ok); animation:pulse 1.1s ease-in-out infinite; }
+  .led.unread { display:block; background:var(--acc); }
+  .ph .led { position:static; display:inline-block; width:9px; height:9px; border:0; flex-shrink:0; }
+  header select { padding:3px 8px; font-size:13px; max-width:180px; }
+  #rz { position:absolute; top:0; right:-3px; width:7px; height:100%; cursor:col-resize; z-index:6; }
+  #rz::after { content:""; position:absolute; left:3px; top:0; width:1px; height:100%; background:transparent; transition:background .12s; }
+  #rz:hover::after, body.rzing #rz::after { background:var(--acc); width:2px; left:2px; }
+  body.rzing { cursor:col-resize; user-select:none; }
   .side-foot { padding:10px 12px; border-top:1px solid var(--line); display:flex; gap:6px; } .side-foot button { flex:1; }
 
   #chat { flex:1; display:flex; flex-direction:column; min-width:0; }
@@ -100,6 +118,7 @@
   #login { position:fixed; inset:0; background:var(--bg); display:none; align-items:center; justify-content:center; z-index:20; }
   #login form { display:flex; flex-direction:column; gap:12px; width:min(360px, 90vw); text-align:center; } #login .logo { margin:0 auto; width:44px; height:44px; font-size:24px; border-radius:12px; }
   #menu { display:none; }
+  @media (max-width:760px) { #rz { display:none; } }
   @media (max-width:760px) {
     aside { position:fixed; inset:0 22% 0 0; z-index:10; transform:translateX(-102%); transition:transform .18s; width:auto; box-shadow:var(--shadow); }
     body.nav aside { transform:none; } #menu { display:inline-block; } header { display:flex !important; }
@@ -112,13 +131,15 @@
   <div class="side-actions">
     <button id="new" class="primary">+ New chat</button>
     <select id="agent" title="Agent for the next new chat"></select>
+    <select id="proj" title="Project for the next new chat"><option value="">No project</option></select>
   </div>
-  <div class="label">Chats</div>
+  <div class="label row"><span>Projects &amp; chats</span><button id="newproj" class="ghost mini" title="Create a project">+ Project</button></div>
   <div id="threads"></div>
+  <div id="rz" title="Drag to resize, double-click to reset"></div>
   <div class="side-foot"><button id="connbtn" class="ghost">Connectors</button><button id="logout" class="ghost">Sign out</button></div>
 </aside>
 <div id="chat">
-  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><span class="sp" id="sub"></span></header>
+  <header id="bar"><button id="back" class="ghost" hidden>← Back</button><button id="menu" class="ghost">☰</button><strong id="title"></strong><span class="sp" id="sub"></span><select id="move" title="Move this chat to a project" hidden></select></header>
   <main id="log"><div class="col" id="msgs"></div><div class="col"><div id="live"><i></i><span id="livetx"></span></div></div></main>
   <section id="conn"><div class="col" id="connlist"></div></section>
   <footer id="foot"><div class="col">
@@ -140,6 +161,13 @@ const urlToken = new URLSearchParams(location.search).get('token');
 if (urlToken) { store.set('hubToken', urlToken); history.replaceState(null, '', location.pathname + location.hash); }
 let token = store.get('hubToken');
 let threadId = null, agents = [], follower = null, els = {}, threadList = [], runOpen = false;
+let projects = [], prevThread = null, inConn = false, dragging = false;
+let seen = (() => { try { return JSON.parse(store.get('seen') || '{}'); } catch { return {}; } })(); // chat id -> last event number you have seen
+let seenTimer = null;
+function noteSeen(id, seq) { if (seq > (seen[id] || 0)) { seen[id] = seq; clearTimeout(seenTimer); seenTimer = setTimeout(() => store.set('seen', JSON.stringify(seen)), 400); } }
+const ledState = (t) => (t.running ? 'run' : t.id !== threadId && t.lastSeq > (seen[t.id] || 0) ? 'unread' : '');
+const ledEl = (st) => { const i = el('i', 'led' + (st ? ' ' + st : '')); i.title = st === 'run' ? 'Working' : st === 'unread' ? 'New results' : ''; return i; };
+const collapsed = new Set((() => { try { return JSON.parse(store.get('collapsed') || '[]'); } catch { return []; } })());
 const agentName = (id) => agents.find((a) => a.id === id)?.name || id;
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const avatar = (id) => { const e = document.createElement('div'); e.className = 'av'; e.style.background = `hsl(${hue(id)} 55% 45%)`; e.textContent = agentName(id).slice(0, 1).toUpperCase(); return e; };
@@ -232,7 +260,7 @@ async function follow(id, agentId) {
       let i; while ((i = buf.indexOf('\n\n')) >= 0) {
         const block = buf.slice(0, i); buf = buf.slice(i + 2);
         const line = block.split('\n').find((l) => l.startsWith('data: '));
-        if (line && !ac.signal.aborted) render(JSON.parse(line.slice(6)));
+        if (line && !ac.signal.aborted) { const ev = JSON.parse(line.slice(6)); render(ev); if (typeof ev.seq === 'number') noteSeen(id, ev.seq); }
       }
     }
   } catch (err) { if (err.name !== 'AbortError') $('msgs').append(el('div', 'err', 'Connection lost: ' + err.message)); }
@@ -241,13 +269,15 @@ async function follow(id, agentId) {
 // ---- views ----
 function setView(v) { // 'chat' | 'conn'
   const c = v === 'conn'; $('log').style.display = c ? 'none' : ''; $('foot').style.display = c ? 'none' : ''; $('conn').style.display = c ? 'block' : 'none';
-  $('bar').style.display = c || threadId ? 'flex' : 'none'; if (c) { $('title').textContent = 'Connectors'; $('sub').textContent = ''; } document.body.classList.remove('nav');
+  $('bar').style.display = c || threadId ? 'flex' : 'none'; if (c) { $('title').textContent = 'Connectors'; $('sub').textContent = ''; }
+  inConn = c; $('back').hidden = !c; $('move').hidden = c || !threadId; document.body.classList.remove('nav');
 }
 function clearLog() { $('msgs').replaceChildren(); els = { agent: $('agent').value }; endRun(); }
 
-function newChat() {
+function newChat(projectId) {
   if (location.hash) history.replaceState(null, '', location.pathname);
-  follower?.abort(); threadId = null; clearLog(); setView('chat'); $('agent').disabled = false; markActive();
+  follower?.abort(); threadId = null; clearLog(); setView('chat'); $('agent').disabled = false; $('proj').disabled = false; markActive();
+  $('proj').value = typeof projectId === 'string' && projects.some((p) => p.id === projectId) ? projectId : '';
   const hero = el('div', 'hero'); hero.append(el('h1', '', 'What should we work on?'), el('p', '', 'Pick an agent to start a new conversation.'));
   const cards = el('div', 'cards');
   for (const a of agents) { const c = el('div', 'card'); c.append(avatar(a.id), el('b', '', a.name), el('small', '', a.type)); c.onclick = () => { $('agent').value = a.id; $('input').focus(); for (const x of cards.children) x.style.borderColor = ''; c.style.borderColor = 'var(--acc)'; }; cards.append(c); }
@@ -255,22 +285,66 @@ function newChat() {
 }
 function openThread(t) {
   history.replaceState(null, '', '#t=' + t.id);
-  threadId = t.id; clearLog(); $('agent').value = t.agentId; $('agent').disabled = true;
-  $('title').textContent = t.title; $('sub').textContent = agentName(t.agentId); setView('chat'); markActive(); follow(t.id, t.agentId);
+  threadId = t.id; clearLog(); $('agent').value = t.agentId; $('agent').disabled = true; $('proj').disabled = true;
+  $('title').textContent = t.title; $('sub').textContent = agentName(t.agentId); setView('chat'); syncMove(t); markActive(); follow(t.id, t.agentId);
 }
 function markActive() { for (const b of document.querySelectorAll('.th')) b.classList.toggle('on', b.dataset.id === threadId); }
+const patchThread = (id, projectId) => api(`/api/threads/${id}`, { method: 'PATCH', body: JSON.stringify({ projectId }) });
+function syncMove(t) { // header picker + new-chat picker follow the current data
+  const opts = [new Option('No project', ''), ...projects.map((p) => new Option(p.name, p.id))];
+  $('move').replaceChildren(...opts); $('move').value = t?.projectId || ''; $('move').hidden = inConn || !t;
+  const keep = $('proj').value;
+  $('proj').replaceChildren(new Option('No project', ''), ...projects.map((p) => new Option(p.name, p.id)));
+  $('proj').value = projects.some((p) => p.id === keep) ? keep : '';
+  if (t) $('proj').value = t.projectId || '';
+}
+function threadBtn(t) {
+  const b = el('button', 'th'); b.dataset.id = t.id; b.draggable = true;
+  const tt = el('div', 't'); tt.append(el('span', '', t.title), el('small', '', `${agentName(t.agentId)} · ${new Date(t.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`));
+  const w = el('span', 'avw'); w.append(avatar(t.agentId), ledEl(ledState(t))); b.append(w, tt); b.onclick = () => openThread(t);
+  b.ondragstart = (e) => { dragging = true; e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; b.classList.add('drag'); };
+  b.ondragend = () => { dragging = false; b.classList.remove('drag'); };
+  return b;
+}
+function dropTarget(node, projectId) { // drag a chat onto a project header to move it
+  node.ondragover = (e) => { e.preventDefault(); node.classList.add('over'); };
+  node.ondragleave = () => node.classList.remove('over');
+  node.ondrop = async (e) => { e.preventDefault(); node.classList.remove('over'); const id = e.dataTransfer.getData('text/plain'); if (id) { await patchThread(id, projectId); await refreshThreads(); } };
+}
+function projectGroup(p, list) {
+  const open = !collapsed.has(p.id); const g = el('div');
+  const h = el('div', 'ph'); const caret = el('span', 'caret', open ? '▾' : '▸');
+  const acts = el('span', 'pa');
+  const add = el('button', '', '＋'); add.title = 'New chat in this project';
+  const ren = el('button', '', '✎'); ren.title = 'Rename project';
+  const del = el('button', '', '✕'); del.title = 'Delete project (chats are kept)';
+  acts.append(add, ren, del);
+  const states = list.map(ledState); const agg = states.includes('run') ? 'run' : states.includes('unread') ? 'unread' : '';
+  h.append(caret, el('span', 'pn', p.name), ...(!open && agg ? [ledEl(agg)] : []), el('small', '', String(list.length)), acts);
+  const body = el('div', 'pl' + (open ? '' : ' hide')); body.append(...list.map(threadBtn));
+  h.onclick = () => { open ? collapsed.add(p.id) : collapsed.delete(p.id); store.set('collapsed', JSON.stringify([...collapsed])); refreshThreads(); };
+  add.onclick = (e) => { e.stopPropagation(); newChat(p.id); };
+  ren.onclick = async (e) => { e.stopPropagation(); const n = prompt('Project name', p.name); if (n && n.trim()) { await api(`/api/projects/${p.id}`, { method: 'PATCH', body: JSON.stringify({ name: n }) }); refreshThreads(); } };
+  del.onclick = async (e) => { e.stopPropagation(); if (confirm(`Delete project "${p.name}"? Its ${list.length} chat(s) are kept and moved to "No project".`)) { await api(`/api/projects/${p.id}`, { method: 'DELETE' }); refreshThreads(); } };
+  dropTarget(h, p.id); g.append(h, body); return g;
+}
 async function refreshThreads() {
-  const r = await api('/api/threads'); if (!r.ok) return;
-  threadList = await r.json();
-  $('threads').replaceChildren(...threadList.map((t) => {
-    const b = el('button', 'th'); b.dataset.id = t.id;
-    const tt = el('div', 't'); tt.append(el('span', '', t.title), el('small', '', `${agentName(t.agentId)} · ${new Date(t.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`));
-    b.append(avatar(t.agentId), tt); b.onclick = () => openThread(t); return b;
-  }));
-  markActive();
+  const [r, pr] = await Promise.all([api('/api/threads'), api('/api/projects')]); if (!r.ok) return;
+  threadList = await r.json(); projects = pr.ok ? await pr.json() : [];
+  if (store.get('seenInit') !== '1') { for (const t of threadList) if (!(t.id in seen)) seen[t.id] = t.lastSeq; store.set('seen', JSON.stringify(seen)); store.set('seenInit', '1'); } // existing chats start as read
+  const unread = threadList.filter((t) => ledState(t) === 'unread').length;
+  document.title = (unread ? `(${unread}) ` : '') + 'Remuda';
+  const groups = projects.map((p) => projectGroup(p, threadList.filter((t) => t.projectId === p.id)));
+  const loose = threadList.filter((t) => !t.projectId || !projects.some((p) => p.id === t.projectId));
+  const out = [...groups];
+  if (projects.length) { const h = el('div', 'ph'); h.append(el('span', 'caret', ' '), el('span', 'pn', 'No project'), el('small', '', String(loose.length))); dropTarget(h, null); out.push(h); }
+  out.push(...loose.map(threadBtn));
+  $('threads').replaceChildren(...out);
+  syncMove(threadList.find((t) => t.id === threadId)); markActive();
 }
 
 async function showConnectors() {
+  if (!inConn) prevThread = threadId ? threadList.find((t) => t.id === threadId) || null : null;
   history.replaceState(null, '', '#connectors'); threadId = null; markActive(); setView('conn'); const list = $('connlist'); list.replaceChildren(el('h2', '', 'Connectors'), el('p', 'sub', 'Agents this hub can talk to, what each one streams, and its non-secret settings. Credentials are never shown.'));
   const r = await api('/api/connectors'); if (!r.ok) return list.append(el('div', 'err', 'Could not load connectors'));
   for (const c of await r.json()) {
@@ -295,7 +369,7 @@ async function send() {
   const message = $('input').value.trim(); if (!message || runOpen) return;
   $('input').value = ''; autosize();
   const fresh = !threadId;
-  const r = await api('/api/runs', { method: 'POST', body: JSON.stringify({ agentId: $('agent').value, threadId, message }) });
+  const r = await api('/api/runs', { method: 'POST', body: JSON.stringify({ agentId: $('agent').value, threadId, message, projectId: fresh ? ($('proj').value || null) : undefined }) });
   if (r.status === 401) return showLogin('Token rejected');
   const out = await r.json();
   if (!r.ok) return $('msgs').append(el('div', 'err', out.error));
@@ -325,7 +399,22 @@ $('loginform').onsubmit = (e) => { e.preventDefault(); token = $('tokenin').valu
 $('logout').onclick = () => { store.set('hubToken', ''); token = ''; follower?.abort(); showLogin(); };
 $('send').onclick = send;
 $('stop').onclick = () => threadId && api(`/api/threads/${threadId}/cancel`, { method: 'POST' });
-$('new').onclick = newChat; $('connbtn').onclick = showConnectors;
+$('new').onclick = () => newChat($('proj').value || undefined); $('connbtn').onclick = showConnectors;
+(() => { // sidebar width: drag the right edge, remembered per browser, double-click resets
+  const MIN = 240, MAX = 560, DEF = 320, root = document.documentElement;
+  const set = (w, save) => { w = Math.max(MIN, Math.min(MAX, Math.round(w))); root.style.setProperty('--sw', w + 'px'); if (save) store.set('sw', String(w)); };
+  const saved = Number(store.get('sw')); if (saved) set(saved, false);
+  $('rz').onpointerdown = (e) => { e.preventDefault(); $('rz').setPointerCapture(e.pointerId); document.body.classList.add('rzing'); };
+  $('rz').onpointermove = (e) => { if (document.body.classList.contains('rzing')) set(e.clientX, false); };
+  $('rz').onpointerup = (e) => { document.body.classList.remove('rzing'); set(e.clientX, true); };
+  $('rz').ondblclick = () => { root.style.removeProperty('--sw'); store.set('sw', ''); void DEF; };
+})();
+setInterval(() => { if (!document.hidden && !dragging && token && $('login').style.display !== 'flex') refreshThreads(); }, 4000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && token) refreshThreads(); });
+$('back').onclick = () => (prevThread ? openThread(prevThread) : newChat());
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && inConn) $('back').click(); });
+$('move').onchange = async () => { if (!threadId) return; await patchThread(threadId, $('move').value || null); await refreshThreads(); };
+$('newproj').onclick = async () => { const n = prompt('New project name'); if (!n || !n.trim()) return; const r = await api('/api/projects', { method: 'POST', body: JSON.stringify({ name: n }) }); if (r.ok) { const p = await r.json(); collapsed.delete(p.id); await refreshThreads(); $('proj').value = p.id; } };
 $('menu').onclick = () => document.body.classList.toggle('nav');
 $('input').oninput = autosize;
 $('input').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };

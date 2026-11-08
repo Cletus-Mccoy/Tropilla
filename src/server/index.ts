@@ -99,7 +99,37 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (req.method === 'GET' && path === '/api/agents') {
         return json(res, 200, cfg.agents.map((a) => ({ id: a.id, name: a.name ?? a.id, type: a.type })));
       }
-      if (req.method === 'GET' && path === '/api/threads') return json(res, 200, store.listThreads());
+      if (req.method === 'GET' && path === '/api/threads') return json(res, 200, store.listThreads().map((t) => ({ ...t, running: active.has(t.id) })));
+      if (req.method === 'GET' && path === '/api/projects') return json(res, 200, store.listProjects());
+      if (req.method === 'POST' && path === '/api/projects') {
+        const { name } = await readBody(req);
+        if (typeof name !== 'string' || !name.trim()) return json(res, 400, { error: 'name is required' });
+        return json(res, 201, store.createProject(randomUUID(), name));
+      }
+      const pj = path.match(/^\/api\/projects\/([\w-]+)$/);
+      if (pj) {
+        if (!store.getProject(pj[1]!)) return json(res, 404, { error: 'unknown project' });
+        if (req.method === 'PATCH') {
+          const { name } = await readBody(req);
+          if (typeof name !== 'string' || !name.trim()) return json(res, 400, { error: 'name is required' });
+          store.renameProject(pj[1]!, name);
+          return json(res, 200, store.getProject(pj[1]!));
+        }
+        if (req.method === 'DELETE') {
+          store.deleteProject(pj[1]!);
+          return json(res, 200, { ok: true });
+        }
+      }
+      const tp = path.match(/^\/api\/threads\/([\w-]+)$/);
+      if (tp && req.method === 'PATCH') {
+        if (!store.getThread(tp[1]!)) return json(res, 404, { error: 'unknown thread' });
+        const { projectId } = await readBody(req);
+        if (projectId !== null && (typeof projectId !== 'string' || !store.getProject(projectId))) {
+          return json(res, 400, { error: 'projectId must be an existing project id or null' });
+        }
+        store.setThreadProject(tp[1]!, projectId);
+        return json(res, 200, store.getThread(tp[1]!));
+      }
       if (req.method === 'GET' && path === '/api/connectors') return json(res, 200, cfg.agents.map(describeAgent));
       const chk = path.match(/^\/api\/connectors\/([\w-]+)\/check$/);
       if (req.method === 'GET' && chk) {
@@ -109,7 +139,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
 
       if (req.method === 'POST' && path === '/api/runs') {
-        const { agentId, threadId: given, message } = await readBody(req);
+        const { agentId, threadId: given, message, projectId } = await readBody(req);
         if (!connectors.has(agentId) || typeof message !== 'string' || !message.trim()) {
           return json(res, 400, { error: 'agentId and message are required' });
         }
@@ -119,8 +149,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           if (!t || t.agentId !== agentId) return json(res, 404, { error: 'unknown thread' });
           if (active.has(threadId)) return json(res, 409, { error: 'a run is already active on this thread' });
         } else {
+          if (projectId != null && (typeof projectId !== 'string' || !store.getProject(projectId))) {
+            return json(res, 400, { error: 'unknown project' });
+          }
           threadId = randomUUID();
-          store.createThread(threadId, agentId, message);
+          store.createThread(threadId, agentId, message, projectId ?? null);
         }
         const runId = randomUUID();
         emit({ type: 'USER_MESSAGE', text: message, seq: store.nextSeq(threadId), threadId, runId, ts: Date.now() });

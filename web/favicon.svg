@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/>
+      <stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#g)"/>
+  <!-- R: a stem and a bowl, with a tail that reads as a swapped-out lead (a remuda is the string of horses you ride in turn) -->
+  <path fill="#fff" d="M19 16h16.5c7 0 11.5 4.2 11.5 10.3 0 4.7-2.7 8-7 9.5L48 49h-8.4l-6.9-11.6H26.5V49H19zM26.5 22.6v9.2h8.3c2.9 0 4.7-1.7 4.7-4.6s-1.8-4.6-4.7-4.6z"/>
+  <circle cx="49" cy="15" r="4" fill="#facc15"/>
+</svg>

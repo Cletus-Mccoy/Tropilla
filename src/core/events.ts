@@ -11,6 +11,8 @@ export type HubEventBody =
   | { type: 'TEXT_MESSAGE_START'; messageId: string; role: 'assistant' }
   | { type: 'TEXT_MESSAGE_CONTENT'; messageId: string; delta: string }
   | { type: 'TEXT_MESSAGE_END'; messageId: string }
+  /** Replaces the whole text of a message. For sources that revise earlier text (partial-JSON streams). */
+  | { type: 'TEXT_MESSAGE_SNAPSHOT'; messageId: string; text: string }
   | { type: 'REASONING_CONTENT'; messageId: string; delta: string }
   | { type: 'TOOL_CALL_START'; toolCallId: string; name: string }
   | { type: 'TOOL_CALL_ARGS'; toolCallId: string; delta: string }

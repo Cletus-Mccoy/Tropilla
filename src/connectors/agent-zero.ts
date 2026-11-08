@@ -81,13 +81,21 @@ export class A0LogMapper {
           break;
         }
         case 'response': {
-          if (content.length > st.content.length) {
+          // A0 streams the answer as partial JSON, so mid-stream text can end in an unfinished escape
+          // (like "\\u20") that later turns into a real character. Hold such a tail back until it completes.
+          const target = kv.finished ? content : content.replace(/\\(u[0-9a-fA-F]{0,3})?$/, '');
+          if (target !== st.content) {
             if (!st.open) {
               st.open = true;
               out.push({ type: 'TEXT_MESSAGE_START', messageId: id, role: 'assistant' });
             }
-            out.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: id, delta: content.slice(st.content.length) });
-            st.content = content;
+            if (target.startsWith(st.content)) {
+              if (target.length > st.content.length) out.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: id, delta: target.slice(st.content.length) });
+            } else {
+              // The source revised text we already sent: replace instead of appending a wrong tail.
+              out.push({ type: 'TEXT_MESSAGE_SNAPSHOT', messageId: id, text: target });
+            }
+            st.content = target;
           }
           if (kv.finished) {
             if (st.open) out.push({ type: 'TEXT_MESSAGE_END', messageId: id });

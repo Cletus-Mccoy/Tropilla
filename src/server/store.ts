@@ -57,17 +57,20 @@ export class Store {
   /** Conversation turns reconstructed from the log. */
   history(threadId: string): ChatTurn[] {
     const turns: ChatTurn[] = [];
-    let assistant = '';
+    let msgs = new Map<string, string>(); // assistant messages of the current run, by id
     const flush = () => {
+      const assistant = [...msgs.values()].join('');
       if (assistant) turns.push({ role: 'assistant', text: assistant });
-      assistant = '';
+      msgs = new Map();
     };
     for (const e of this.events(threadId)) {
       if (e.type === 'USER_MESSAGE') {
         flush();
         turns.push({ role: 'user', text: e.text });
       } else if (e.type === 'TEXT_MESSAGE_CONTENT') {
-        assistant += e.delta;
+        msgs.set(e.messageId, (msgs.get(e.messageId) ?? '') + e.delta);
+      } else if (e.type === 'TEXT_MESSAGE_SNAPSHOT') {
+        msgs.set(e.messageId, e.text);
       } else if (e.type === 'RUN_FINISHED' || e.type === 'RUN_ERROR') {
         flush();
       }

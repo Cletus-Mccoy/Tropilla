@@ -55,3 +55,40 @@ test('a new context greeting is not mistaken for the answer (regression from the
   assert.equal(countUserItems(last), 1);
   assert.deepEqual(itemsAfterNewUserMessage(last, 1), []);
 });
+
+// Regression: A0 streams the answer as partial JSON, so a half-written escape ("\u20") showed up in the
+// hub while A0's own UI was right, and the tail after it was cut at the wrong offset.
+function responseText(events: HubEventBody[]): string {
+  let text = '';
+  for (const e of events) {
+    if (e.type === 'TEXT_MESSAGE_CONTENT') text += e.delta;
+    if (e.type === 'TEXT_MESSAGE_SNAPSHOT') text = e.text;
+  }
+  return text;
+}
+const resp = (content: string, finished = false) => [{ no: 5, type: 'response', content, kvps: finished ? { finished: true } : {} }];
+
+test('an unfinished escape at the end of streamed text is held back, not shown', () => {
+  const m = new A0LogMapper('run');
+  const ev: HubEventBody[] = [];
+  ev.push(...m.push(resp('All good ✅ \\u20')));
+  assert.equal(responseText(ev), 'All good ✅ ', 'partial escape withheld');
+  ev.push(...m.push(resp('All good ✅ I\u2019m here and working', true)));
+  assert.equal(responseText(ev), 'All good ✅ I\u2019m here and working');
+  assert.ok(m.finished);
+});
+
+test('text the source revises is replaced with a snapshot, never appended wrongly', () => {
+  const m = new A0LogMapper('run');
+  const ev: HubEventBody[] = [];
+  ev.push(...m.push(resp('Hello wrld')));
+  ev.push(...m.push(resp('Hello world, done', true)));
+  assert.equal(responseText(ev), 'Hello world, done');
+  assert.ok(ev.some((e) => e.type === 'TEXT_MESSAGE_SNAPSHOT'));
+});
+
+test('a lone trailing backslash is released once the message finishes', () => {
+  const m = new A0LogMapper('run');
+  const ev = [...m.push(resp('path C:\\')), ...m.push(resp('path C:\\', true))];
+  assert.equal(responseText(ev), 'path C:\\');
+});

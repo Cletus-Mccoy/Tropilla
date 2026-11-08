@@ -8,6 +8,7 @@ import { builtinConnectors } from '../connectors/index.ts';
 import { isLoopback, loadConfig, type HubConfig } from '../core/config.ts';
 import type { Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
+import { checkAgent, describeAgent } from './describe.ts';
 import { Store } from './store.ts';
 
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
@@ -89,12 +90,23 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(readFileSync(join(WEB_DIR, 'index.html')));
       }
+      if (path === '/favicon.svg' || path === '/favicon.ico') {
+        res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' });
+        return res.end(readFileSync(join(WEB_DIR, 'favicon.svg')));
+      }
       if (!authorized(req)) return json(res, 401, { error: 'unauthorized' });
 
       if (req.method === 'GET' && path === '/api/agents') {
         return json(res, 200, cfg.agents.map((a) => ({ id: a.id, name: a.name ?? a.id, type: a.type })));
       }
       if (req.method === 'GET' && path === '/api/threads') return json(res, 200, store.listThreads());
+      if (req.method === 'GET' && path === '/api/connectors') return json(res, 200, cfg.agents.map(describeAgent));
+      const chk = path.match(/^\/api\/connectors\/([\w-]+)\/check$/);
+      if (req.method === 'GET' && chk) {
+        const agent = cfg.agents.find((a) => a.id === chk[1]);
+        if (!agent) return json(res, 404, { error: 'unknown agent' });
+        return json(res, 200, await checkAgent(agent));
+      }
 
       if (req.method === 'POST' && path === '/api/runs') {
         const { agentId, threadId: given, message } = await readBody(req);

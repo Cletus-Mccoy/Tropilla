@@ -1,0 +1,70 @@
+import type { AgentConfig } from '../core/connector.ts';
+
+/** What each built-in connector type can show. Out-of-tree connectors get a generic entry. */
+export const CONNECTOR_INFO: Record<string, { label: string; streams: string[]; note?: string }> = {
+  'openai-compat': {
+    label: 'OpenAI-compatible chat completions',
+    streams: ['text', 'reasoning (if the server sends it)', 'tool calls (if the server sends them)', 'usage'],
+  },
+  hermes: {
+    label: 'Hermes API server',
+    streams: ['text', 'reasoning', 'tool progress', 'usage'],
+  },
+  'agent-zero': {
+    label: 'Agent Zero web API',
+    streams: ['text', 'reasoning', 'terminal and tool calls', 'status headlines'],
+    note: 'Agent Zero keeps its own memory per chat.',
+  },
+};
+
+const SECRET_KEY = /(key|token|secret|password|passwd|user(name)?|auth|cookie|bearer)/i;
+
+/** Strip credentials and query strings from a URL so it is safe to show. */
+export function safeUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  try {
+    const u = new URL(value);
+    return `${u.protocol}//${u.host}${u.pathname.replace(/\/$/, '')}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Settings that are safe to display. Anything that could be a credential is reported as set/unset only. */
+export function describeAgent(a: AgentConfig) {
+  const info = CONNECTOR_INFO[a.type] ?? { label: a.type, streams: ['whatever this connector emits'] };
+  const settings: Record<string, string | number | boolean> = {};
+  const credentials: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(a.options ?? {})) {
+    if (SECRET_KEY.test(k)) credentials[k.replace(/Env$/, '')] = typeof v === 'string' && v.length > 0;
+    else if (/url$/i.test(k)) {
+      const s = safeUrl(v);
+      if (s) settings[k] = s;
+    } else if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') settings[k] = v;
+  }
+  return {
+    id: a.id,
+    name: a.name ?? a.id,
+    type: a.type,
+    label: info.label,
+    streams: info.streams,
+    note: info.note,
+    history: a.history ?? 'full',
+    settings,
+    credentials,
+  };
+}
+
+/** Reachability only: any HTTP answer (even 401 or 404) means the host and port are up. */
+export async function checkAgent(a: AgentConfig): Promise<{ ok: boolean; status?: number; ms: number; error?: string }> {
+  const target = safeUrl(a.options?.baseUrl);
+  const started = Date.now();
+  if (!target) return { ok: false, ms: 0, error: 'no baseUrl configured' };
+  try {
+    const res = await fetch(target, { method: 'GET', signal: AbortSignal.timeout(4000) });
+    await res.body?.cancel();
+    return { ok: true, status: res.status, ms: Date.now() - started };
+  } catch (err) {
+    return { ok: false, ms: Date.now() - started, error: String((err as Error).message ?? err).slice(0, 120) };
+  }
+}

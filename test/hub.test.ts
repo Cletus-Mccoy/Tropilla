@@ -91,3 +91,14 @@ async function readEvents(base: string, threadId: string, after = 0): Promise<st
   clearTimeout(timer);
   return types;
 }
+
+test('the favicon is served without a token', async () => {
+  const { base, close } = await setup();
+  for (const p of ['/favicon.svg', '/favicon.ico']) {
+    const r = await fetch(base + p);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type') ?? '', /image\/svg\+xml/);
+    assert.match(await r.text(), /<svg/);
+  }
+  close();
+});

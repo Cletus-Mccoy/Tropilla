@@ -1,0 +1,31 @@
+name: ci
+
+# Runs on the homelab Forgejo runner (label node24: Node 24 image, this project needs >= 22.18).
+# Same checkout pattern as the homelab repos: jobs reach the forge through FORGE_URL.
+# No deploy credentials belong in this file: the runner executes PR code.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  ci:
+    runs-on: node24
+    steps:
+      - name: Checkout from the forge
+        run: |
+          set -euo pipefail
+          git clone -q "http://x-access-token:${{ github.token }}@${FORGE_URL#http://}/${{ github.repository }}.git" /work
+          cd /work
+          git fetch -q origin "${{ github.ref }}"
+          git checkout -q FETCH_HEAD
+
+      - name: Install
+        run: cd /work && npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: cd /work && npm run typecheck
+
+      - name: Test
+        run: cd /work && npm test

@@ -1,0 +1,31 @@
+# Management LLM
+
+An LLM connection the hub uses for its own housekeeping, separate from the agents you chat with. First use: grouping chats into projects. Later uses are listed below.
+
+## Recommendation
+
+- **Not a connector.** Connectors run chats and stream events. The management LLM never runs a chat, has no tools and returns a suggestion. It has its own config block (`manager`) and its own interface in `src/core/manager.ts`, so nothing in the connector contract changes.
+- **OpenAI-compatible endpoint only.** `baseUrl` (with `/v1`), `model`, `apiKeyEnv`. In the homelab that is LiteLLM with a **dedicated virtual key** for Remuda, so its usage is visible and revocable on its own, and a small, cheap model rather than the big agent model.
+- **Key by reference.** The config holds the *name* of an env var (`apiKeyEnv`), never the key, and nothing key-like goes into the SQLite database. The homelab role renders that env var from a vault variable name, the same way the agent connectors do.
+- **Off by default.** No `manager` block, or `enabled: false`, means the routes answer 503 and the UI shows no management buttons. Nothing is sent anywhere until the owner turns it on.
+- **Data minimisation.** A task gets only what it needs: the chat title and the first few turns, each cut to `maxChars` (default 400), plus project *names*. No tool output, no reasoning, no other chats, no credentials. Say so in the UI next to the switch.
+- **Suggestions, not actions.** The model proposes, the user confirms with one click (which uses the existing `PATCH /api/threads/:id`), and every accepted change is undoable the same way. A made-up id from the model counts as "no suggestion". Auto-applying can come later as an opt-in per task, only above a confidence threshold.
+- **Background and rate-limited.** Calls are fire-and-forget jobs run one at a time from a small queue with a per-minute cap and a timeout, so a burst of new chats cannot flood the gateway or slow the chat path. A failed call is dropped and shown as "no suggestion", never retried in a loop.
+- **No tool use, no streaming.** Plain `chat/completions`, `temperature: 0`, JSON answer parsed defensively (`parseJsonObject`).
+
+## Where it fits in the code
+
+`src/core/manager.ts` defines `interface Manager` with one method per task and `makeManager(cfg)` for the OpenAI-compatible implementation. A new use is a new method plus a route under `/api/manage/*`; the queue, key handling, truncation and parsing are shared. The hub creates the manager once in `createHub` from `cfg.manager`.
+
+## Stages
+
+1. **Suggest a project for an ungrouped chat.** *Backend shipped in 0.6.1:* `POST /api/manage/suggest-project {threadId}` returns `{project: {id, name} | null, confidence, reason}`. Next: a "Suggest" button on a chat with no project, and a sidebar hint for chats that have a confident suggestion.
+2. **Auto-titles and summaries.** A better title once a chat has a few turns (the first message is a poor title), and a one-line summary shown in search results and the sidebar. Stored next to the thread, regenerable.
+3. **Search query rewriting.** Turn a natural-language question into an FTS5 query (synonyms, dates), run it, and show both. Also the entry point for searching imported agent history.
+4. **Digest.** A daily or weekly "what did my agents do" summary over chats and runs, read-only.
+
+## Open questions
+
+- Which chats count as "ungrouped" when a project is deleted (they go back to "No project")? Suggest only on request at first.
+- Per-user keys once accounts exist (phase 2): one management key per hub is fine for a single owner, not for a hosted service.
+- Whether the digest should be allowed to read tool output. Default no.

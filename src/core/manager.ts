@@ -1,0 +1,64 @@
+import type { ManagerConfig } from './config.ts';
+
+/**
+ * The hub's own LLM for management tasks. It is not an agent connector: it never runs a chat, has no
+ * tools and only ever returns a suggestion that the user confirms. Each task is one method here, so a
+ * new use (auto-titles, summaries, search query rewriting) is a new method plus a route, nothing else.
+ * Design: docs/MANAGEMENT-LLM.md.
+ */
+export type SuggestProjectInput = {
+  title: string;
+  /** The first turns of the chat, already in order. */
+  turns: { role: 'user' | 'assistant'; text: string }[];
+  projects: { id: string; name: string }[];
+};
+export type ProjectSuggestion = { projectId: string | null; confidence: number; reason: string };
+
+export interface Manager {
+  suggestProject(input: SuggestProjectInput): Promise<ProjectSuggestion>;
+}
+
+const SYSTEM =
+  'You file chats into projects. Answer with one JSON object and nothing else: ' +
+  '{"projectId": <one of the given ids, or null if none fits>, "confidence": <0..1>, "reason": "<one short sentence>"}. ' +
+  'Never invent an id. Prefer null over a weak match.';
+
+/** The first JSON object in a model answer, tolerating code fences and chatter around it. */
+export function parseJsonObject(text: string): Record<string, unknown> | undefined {
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) return undefined;
+  try { return JSON.parse(m[0]) as Record<string, unknown>; } catch { return undefined; }
+}
+
+export function makeManager(cfg: ManagerConfig, env = process.env): Manager | undefined {
+  if (cfg.enabled === false) return undefined;
+  const base = cfg.baseUrl.replace(/\/$/, '');
+  const key = cfg.apiKeyEnv ? env[cfg.apiKeyEnv] : undefined;
+  const max = cfg.maxChars ?? 400;
+  const clip = (s: string) => (s.length > max ? `${s.slice(0, max)}…` : s);
+
+  return {
+    async suggestProject(input) {
+      const turns = input.turns.slice(0, 4).map((t) => `${t.role}: ${clip(t.text)}`).join('\n');
+      const projects = input.projects.map((p) => `- ${p.id}: ${p.name}`).join('\n');
+      const res = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(cfg.timeoutMs ?? 30_000),
+        headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
+        body: JSON.stringify({
+          model: cfg.model, temperature: 0, stream: false,
+          messages: [
+            { role: 'system', content: SYSTEM },
+            { role: 'user', content: `Projects:\n${projects}\n\nChat title: ${clip(input.title)}\n${turns}` },
+          ],
+        }),
+      });
+      if (!res.ok) throw new Error(`manager upstream ${res.status}`);
+      const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+      const out = parseJsonObject(body.choices?.[0]?.message?.content ?? '');
+      const id = typeof out?.projectId === 'string' && input.projects.some((p) => p.id === out.projectId) ? out.projectId : null;
+      const c = Number(out?.confidence);
+      return { projectId: id, confidence: id && Number.isFinite(c) ? Math.min(1, Math.max(0, c)) : 0, reason: String(out?.reason ?? '').slice(0, 200) };
+    },
+  };
+}

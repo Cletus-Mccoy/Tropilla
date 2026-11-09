@@ -8,6 +8,7 @@ import { builtinConnectors } from '../connectors/index.ts';
 import { isLoopback, loadConfig, type HubConfig } from '../core/config.ts';
 import type { Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
+import { makeManager } from '../core/manager.ts';
 import { checkAgent, describeAgent } from './describe.ts';
 import { Store } from './store.ts';
 
@@ -24,6 +25,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const mod = await import(spec);
     Object.assign(factories, mod.connectors);
   }
+  const manager = cfg.manager ? makeManager(cfg.manager) : undefined;
   const connectors = new Map<string, Connector>();
   for (const a of cfg.agents) {
     const make = factories[a.type];
@@ -139,6 +141,18 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         }
         store.setThreadProject(tp[1]!, projectId);
         return json(res, 200, store.getThread(tp[1]!));
+      }
+      if (req.method === 'POST' && path === '/api/manage/suggest-project') {
+        if (!manager) return json(res, 503, { error: 'the management LLM is not configured' });
+        const { threadId } = await readBody(req);
+        const th = typeof threadId === 'string' ? store.getThread(threadId) : undefined;
+        if (!th) return json(res, 404, { error: 'unknown thread' });
+        const projects = store.listProjects().map((p) => ({ id: p.id, name: p.name }));
+        if (!projects.length) return json(res, 200, { project: null, confidence: 0, reason: 'there are no projects yet' });
+        try {
+          const s = await manager.suggestProject({ title: th.title, turns: store.history(th.id).slice(0, 4), projects });
+          return json(res, 200, { project: projects.find((p) => p.id === s.projectId) ?? null, confidence: s.confidence, reason: s.reason });
+        } catch (err) { return json(res, 502, { error: String((err as Error).message) }); }
       }
       if (req.method === 'GET' && path === '/api/search') {
         if (!store.searchEnabled) return json(res, 501, { error: 'search is not available: this SQLite build has no FTS5' });

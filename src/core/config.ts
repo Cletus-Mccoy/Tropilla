@@ -10,6 +10,20 @@ export type HubConfig = {
   /** Allowed hosts connectors may call (SSRF guard). Empty = no restriction. */
   allowedHosts: string[];
   agents: AgentConfig[];
+  /** Optional LLM the hub itself uses for management tasks (see docs/MANAGEMENT-LLM.md). Absent or enabled:false = off. */
+  manager?: ManagerConfig;
+};
+
+export type ManagerConfig = {
+  enabled?: boolean;
+  /** OpenAI-compatible base URL, including /v1. */
+  baseUrl: string;
+  model: string;
+  /** Name of the env var holding the key. The key itself is never stored in the config file or the database. */
+  apiKeyEnv?: string;
+  /** Characters of each message sent to the model (default 400). */
+  maxChars?: number;
+  timeoutMs?: number;
 };
 
 const DEFAULTS = { host: '127.0.0.1', port: 8787, dataDir: './data', allowedHosts: [] as string[] };
@@ -28,6 +42,7 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
     dataDir: envVar(env, 'DATA_DIR') ?? raw.dataDir ?? DEFAULTS.dataDir,
     agents: raw.agents ?? [],
   };
+  if (cfg.manager && cfg.manager.enabled !== false && (!cfg.manager.baseUrl || !cfg.manager.model)) throw new Error('manager needs baseUrl and model');
   const ids = new Set<string>();
   for (const a of cfg.agents) {
     if (!a.id || !a.type) throw new Error('every agent needs id and type');

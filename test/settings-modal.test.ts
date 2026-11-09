@@ -10,22 +10,31 @@ test('New chat is a floating button that unfolds a compact card, and the sidebar
   const side = between('<aside>', '</aside>');
   assert.ok(!side.includes('class="newchat"') && !side.includes('id="agent"') && !side.includes('id="proj"'), 'no pickers in the sidebar');
   const fab = between('<div id="fab">', '<div id="sm"');
-  assert.match(fab, /<button id="fabbtn" class="primary"[^>]*aria-expanded="false"[^>]*>\+ New chat<\/button>/);
+  assert.match(fab, /<button id="fabbtn" class="primary"[^>]*aria-expanded="false"[^>]*><svg[\s\S]*<\/svg><span>New chat<\/span><\/button>/, 'the button has a plus icon');
   const card = between('<div id="fabcard"', '<button id="fabbtn"');
   assert.match(card, /hidden>/, 'folded by default');
-  for (const id of ['agent', 'proj', 'new']) assert.ok(card.includes(`id="${id}"`), `#${id} is in the card`);
-  assert.match(card, /<button id="new" class="primary">Start chat<\/button>/);
-  assert.match(html, /#fab \{ position:fixed; right:18px;/, 'anchored bottom right');
-  assert.match(html, /#fabcard \{ width:min\(280px, calc\(100vw - 36px\)\)/, 'compact, and never wider than a phone screen');
+  assert.match(card, /<strong>Start a new chat<\/strong>/, 'a clear title');
+  for (const id of ['agent', 'proj', 'new', 'agIcon']) assert.ok(card.includes(`id="${id}"`), `#${id} is in the card`);
+  assert.equal((card.match(/class="sel"/g) ?? []).length, 2, 'both pickers are custom-styled selects with an icon');
+  assert.match(card, /<button id="new" class="primary">Start chat <kbd>↵<\/kbd><\/button>/, 'the primary button shows its keyboard hint');
+  assert.match(html, /#fab \{ position:fixed; right:20px; bottom:calc\(var\(--foot-h, 78px\) \+ 14px\);/, 'lifted above the composer, never over Send');
+  assert.match(html, /ResizeObserver[\s\S]*--foot-h/, 'the offset follows the composer height');
+  assert.match(html, /main \{ padding-bottom:72px; \}/, 'room under the last message');
+  assert.match(html, /#fabcard \{ width:min\(304px, calc\(100vw - 40px\)\)/, 'compact, and never wider than a phone screen');
+  assert.match(html, /@keyframes pop[\s\S]*@keyframes popout/, 'subtle open and close animation');
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\)/, 'and it respects reduced motion');
+  assert.match(html, /matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches\) \{ c\.hidden = true; return; \}/);
 });
 
-test('the new-chat card folds on a click away and on Esc, and remembers the last agent and project', () => {
+test('the new-chat card folds on a click away and on Esc, starts on Enter, and remembers the last agent and project', () => {
   assert.match(html, /addEventListener\('pointerdown', \(e\) => \{ if \(!\$\('fabcard'\)\.hidden && !\$\('fab'\)\.contains\(e\.target\)\) fab\(false\); \}\)/);
   assert.match(html, /if \(!\$\('fabcard'\)\.hidden && !modalOpen\(\)\) \{ e\.preventDefault\(\); fab\(false\); return; \}/);
+  assert.match(html, /\$\('fabcard'\)\.onkeydown = \(e\) => \{ if \(e\.key === 'Enter'[\s\S]*\$\('new'\)\.click\(\)/);
   assert.match(html, /\$\('new'\)\.onclick = \(\) => \{ remember\(\); fab\(false\); newChat\(\$\('proj'\)\.value \|\| undefined\); \}/);
   assert.match(html, /store\.set\('lastAgent', \$\('agent'\)\.value\); store\.set\('lastProj', \$\('proj'\)\.value\)/);
   assert.match(html, /store\.get\('lastAgent'\)/);
   assert.match(html, /store\.get\('lastProj'\)/);
+  assert.match(html, /\$\('agent'\)\.onchange = \(\) => \{ remember\(\); syncAgIcon\(\); \}/, 'the agent icon follows the choice');
   assert.match(html, /body\.nav #fab \{ display:none; \}/, 'hidden while the phone sidebar is open');
 });
 
@@ -119,4 +128,35 @@ test('the page script still parses', () => {
 
 test('the chat-header project picker stays hidden until a chat is open, also on phone widths', () => {
   assert.match(html, /\.pj\[hidden\] \{ display:none; \}/);
+});
+
+test('design pass: one scale for radius and focus, custom selects, soft modals, scrollbars and reduced motion', () => {
+  assert.match(html, /--r-sm:8px; --r-md:10px; --r-lg:14px; --r-xl:18px;/);
+  assert.match(html, /--ring:0 0 0 3px color-mix/, 'one focus ring');
+  assert.match(html, /select:focus-visible, textarea:focus-visible, input:focus-visible, button:focus-visible \{ border-color:var\(--acc\); box-shadow:var\(--ring\); \}/);
+  assert.match(html, /select \{ appearance:none;[^}]*background-image:url\("data:image\/svg\+xml/, 'a chevron instead of the native arrow');
+  assert.match(html, /scrollbar-width:thin/);
+  assert.match(html, /#sm, \.ov \{[^}]*backdrop-filter:blur\(6px\)/, 'every modal shares the blurred backdrop');
+  assert.match(html, /button:active:not\(:disabled\) \{ transform:translateY\(1px\); \}/, 'pressed state on every button');
+  assert.match(html, /\.hit\.sel \{ background:color-mix\(in srgb, var\(--acc\) 13%, transparent\); box-shadow:inset 3px 0 0 var\(--acc\); \}/, 'a clear active row');
+  assert.match(html, /\.brand \.bn small/, 'the header pairs the mark with the name and tagline');
+});
+
+test('search: a leading icon, a hairline, Recent chats when empty, agent chip and relative time, hints only when useful', () => {
+  const sm = between('<div id="sm"', '<div id="gm"');
+  assert.match(sm, /<div class="sinput"><svg[\s\S]*<\/svg><input id="q" type="search"[\s\S]*<kbd>Esc<\/kbd><\/div>/);
+  assert.match(sm, /<div class="sfoot" id="sfoot" hidden>/);
+  assert.match(html, /\.sinput \{[^}]*border-bottom:1px solid var\(--line\)/, 'a hairline, not a thick ring');
+  assert.match(html, /\.sbox \.sinput input \{[^}]*box-shadow:none/, 'no focus ring under the input');
+  assert.match(html, /function recentChats\(\)[\s\S]*'Recent'[\s\S]*Type to search chats and messages/);
+  assert.match(html, /\$\('sres'\)\.replaceChildren\(\.\.\.recentChats\(\)\)/, 'opening shows the recent chats');
+  assert.match(html, /function metaRow\([\s\S]*'ag'[\s\S]*ago\(/, 'agent chip and relative time on every row');
+  assert.match(html, /const ago = \(ts\) =>/);
+  assert.match(html, /\$\('sfoot'\)\.hidden = !l\.length/, 'the key hints only show when there is something to move through');
+});
+
+test('small polish: hidden rows stay hidden, tidy checkboxes, a short composer hint on phones', () => {
+  assert.match(html, /\.mrow\[hidden\] \{ display:none; \}/, 'Accept-all stays hidden until there are suggestions');
+  assert.match(html, /\.mbox input\[type=checkbox\] \{ width:16px; height:16px;[^}]*accent-color:var\(--acc\)/);
+  assert.match(html, /matchMedia\('\(max-width:760px\)'\)\.matches\) \$\('input'\)\.placeholder = 'Message the agent…'/);
 });

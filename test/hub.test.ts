@@ -94,12 +94,16 @@ async function readEvents(base: string, threadId: string, after = 0): Promise<st
 
 test('the favicon is served without a token', async () => {
   const { base, close } = await setup();
-  for (const p of ['/favicon.svg', '/favicon.ico']) {
-    const r = await fetch(base + p);
-    assert.equal(r.status, 200);
-    assert.match(r.headers.get('content-type') ?? '', /image\/svg\+xml/);
-    assert.match(await r.text(), /<svg/);
-  }
+  const svg = await fetch(base + '/favicon.svg');
+  assert.equal(svg.status, 200);
+  assert.match(svg.headers.get('content-type') ?? '', /image\/svg\+xml/);
+  assert.match(await svg.text(), /<svg/);
+  const ico = await fetch(base + '/favicon.ico');
+  assert.equal(ico.status, 200);
+  assert.equal(ico.headers.get('content-type'), 'image/x-icon');
+  const head = Buffer.from(await ico.arrayBuffer());
+  assert.deepEqual([...head.subarray(0, 4)], [0, 0, 1, 0], 'an ICO file');
+  assert.equal(head.readUInt16LE(4), 3, 'with 16, 32 and 48 px images');
   close();
 });
 

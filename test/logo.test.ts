@@ -23,14 +23,17 @@ async function setup() {
 }
 
 test('every logo asset is a small PNG of the expected size', () => {
-  const sizes: Record<string, [number, number] | undefined> = { 'favicon-32.png': [32, 32], 'favicon-192.png': [192, 192], 'apple-touch-icon.png': [180, 180] };
-  for (const name of ['logo-on-light.png', 'logo-on-dark.png', 'mark-on-light.png', 'mark-on-dark.png', 'favicon-32.png', 'favicon-192.png', 'apple-touch-icon.png']) {
+  const sizes: Record<string, [number, number] | undefined> = { 'favicon-16.png': [16, 16], 'favicon-32.png': [32, 32], 'favicon-48.png': [48, 48], 'favicon-192.png': [192, 192], 'favicon-light-16.png': [16, 16], 'favicon-light-32.png': [32, 32], 'favicon-light-48.png': [48, 48], 'apple-touch-icon.png': [180, 180] };
+  for (const name of ['logo-on-light.png', 'logo-on-dark.png', 'mark-on-light.png', 'mark-on-dark.png', ...Object.keys(sizes)]) {
     const d = dims(name);
     assert.ok(d.sig.equals(PNG), `${name} is a PNG`);
     assert.ok(statSync(new URL(`web/assets/${name}`, ROOT)).size < 60 * 1024, `${name} is under 60 KB`);
     const want = sizes[name];
     if (want) assert.deepEqual([d.w, d.h], want, `${name} dimensions`);
   }
+  const ico = readFileSync(new URL('web/assets/favicon.ico', ROOT));
+  assert.deepEqual([...ico.subarray(0, 4)], [0, 0, 1, 0], 'favicon.ico is an ICO file');
+  assert.equal(ico.readUInt16LE(4), 3, 'holding 16, 32 and 48 px images');
   const logo = dims('logo-on-light.png'), mark = dims('mark-on-light.png');
   assert.ok(mark.w > mark.h && logo.h > mark.h, 'the mark is the horses only, so it is shorter than the full logo with its wordmark');
   assert.deepEqual([dims('logo-on-dark.png').w, dims('logo-on-dark.png').h], [logo.w, logo.h], 'both theme variants share one size');
@@ -46,6 +49,9 @@ test('web/assets is served without a token, only for flat allow-listed names', a
   const body = Buffer.from(await r.arrayBuffer());
   assert.ok(body.subarray(0, 8).equals(PNG));
   assert.equal(Number(r.headers.get('content-length')), body.length);
+  const ico = await fetch(`${base}/assets/favicon.ico`);
+  assert.equal(ico.status, 200);
+  assert.equal(ico.headers.get('content-type'), 'image/x-icon');
 
   const head = await fetch(`${base}/assets/mark-on-light.png`, { method: 'HEAD' });
   assert.equal(head.status, 200);
@@ -61,13 +67,17 @@ test('web/assets is served without a token, only for flat allow-listed names', a
 });
 
 test('the page has the favicon links, the mark in the sidebar header and the wordmark on the landing and sign-in screens', () => {
-  assert.match(html, /<link rel="icon" type="image\/png" sizes="32x32" href="\/assets\/favicon-32\.png">/);
+  assert.match(html, /<link rel="icon" href="\/favicon\.ico" sizes="16x16 32x32 48x48">/);
+  for (const n of [16, 32]) {
+    assert.match(html, new RegExp(`<link rel="icon" type="image/png" sizes="${n}x${n}" href="/assets/favicon-${n}\\.png">`));
+    assert.match(html, new RegExp(`<link rel="icon" type="image/png" sizes="${n}x${n}" media="\\(prefers-color-scheme: dark\\)" href="/assets/favicon-light-${n}\\.png">`), 'a light square for dark tabs');
+  }
   assert.match(html, /<link rel="icon" type="image\/png" sizes="192x192" href="\/assets\/favicon-192\.png">/);
   assert.match(html, /<link rel="apple-touch-icon" href="\/assets\/apple-touch-icon\.png">/);
   const brand = between('<div class="brand">', '</div>');
   assert.match(brand, /<source media="\(prefers-color-scheme: dark\)" srcset="\/assets\/mark-on-dark\.png">/);
   assert.match(brand, /<img class="brandmark" src="\/assets\/mark-on-light\.png"/);
-  assert.match(brand, /<span>Remuda<\/span>/, 'the name stays next to the mark');
+  assert.match(brand, /<span class="bn">Remuda<small>Multi-agent harness<\/small><\/span>/, 'the name and tagline stay next to the mark');
   assert.match(html, /function logoPic\(\)[\s\S]*prefers-color-scheme: dark[\s\S]*logo-on-dark\.png[\s\S]*logo-on-light\.png[\s\S]*Remuda: multi-agent harness/);
   assert.match(html, /hero\.append\(logoPic\(\), el\('h1'/, 'the landing state shows the wordmark');
   const login = between('<div id="login">', '</form>');

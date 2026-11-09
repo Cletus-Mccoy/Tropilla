@@ -36,3 +36,14 @@ API (all need the manager on, else 503): `GET/PUT /api/settings`, `POST /api/man
 - Which chats count as "ungrouped" when a project is deleted (they go back to "No project")? Suggest only on request at first.
 - Per-user keys once accounts exist (phase 2): one management key per hub is fine for a single owner, not for a hosted service.
 - Whether the digest should be allowed to read tool output. Default no.
+
+## Project proposals (planned)
+
+Organize only moves chats into projects that exist, so on a fresh install it has nothing to offer. A later stage lets the management LLM **propose new projects** from the ungrouped chats.
+
+- **Input:** the same minimal slice as suggest-project: each ungrouped chat's title and first messages, cut to the configured length. Nothing else is sent.
+- **Output:** a list of proposals, each with a name, a one-line description and member chats with a confidence. A proposal never creates anything by itself.
+- **In the UI:** the Organize modal shows **Proposed projects** cards with **Create** (creates the project and moves the accepted members), **Edit name** and **Dismiss**. Dismissed proposals are remembered (by their member set) so they do not come back. With no projects at all, Organize opens in this mode instead of the "create a project first" message.
+- **Auto-organize** (0.6.7) never creates projects: it only moves chats into existing ones above the confidence threshold.
+- **Stages:** (1) proposals on demand; (2) a sidebar nudge once more than N chats are ungrouped, and re-proposal as they pile up; (3) merge, rename and split proposals for existing projects.
+- **Open questions:** the minimum cluster size (two chats is probably too few), keeping names consistent from one run to the next (feed in the existing project names and earlier dismissed names), and the language of the names (follow the chats, or one configured language).

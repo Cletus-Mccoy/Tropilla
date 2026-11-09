@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 SRC = Path(sys.argv[1] if len(sys.argv) > 1 else 'docs/assets/remuda-logo-original.jpg')
 OUT = Path(__file__).resolve().parent.parent / 'web' / 'assets'
@@ -65,27 +65,60 @@ def save(img, name):
     print(f'{name:28s} {img.size[0]}x{img.size[1]}  {p.stat().st_size / 1024:.1f} KB')
 
 
-full = crop(A, bbox(A))
-mark = crop(A[:MARK_BOTTOM + 8], bbox(A, MARK_BOTTOM))  # never reaches the wordmark, which starts about row 434
-for name, a in (('logo', full), ('mark', mark)):
-    save(la(a, DARK_INK), f'{name}-on-light.png')
-    save(la(a, LIGHT_INK), f'{name}-on-dark.png')
+def make_logos():
+    full = crop(A, bbox(A))
+    mark = crop(A[:MARK_BOTTOM + 8], bbox(A, MARK_BOTTOM))  # never reaches the wordmark, which starts about row 434
+    for name, a in (('logo', full), ('mark', mark)):
+        save(la(a, DARK_INK), f'{name}-on-light.png')
+        save(la(a, LIGHT_INK), f'{name}-on-dark.png')
 
 
-def icon(size, rounded, bg=ICON_BG):
-    """The mark, light lines, centred on a solid (optionally rounded) square."""
-    canvas = Image.new('RGBA', (size * 4, size * 4), (0, 0, 0, 0))
-    d = ImageDraw.Draw(canvas)
-    r = int(size * 4 * 0.22) if rounded else 0
-    d.rounded_rectangle((0, 0, size * 4 - 1, size * 4 - 1), radius=r, fill=bg + (255,))
-    m = rgba(mark, LIGHT_INK)
-    target_w = int(size * 4 * 0.80)
-    m = m.resize((target_w, round(m.size[1] * target_w / m.size[0])), Image.LANCZOS)
-    canvas.alpha_composite(m, ((size * 4 - m.size[0]) // 2, (size * 4 - m.size[1]) // 2))
-    out = canvas.resize((size, size), Image.LANCZOS)
-    return out if rounded else out.convert('RGB')
+SRC_STROKE = 11   # median line width of the original at full size, in pixels
+
+# The herd never reads at 16 px, so the icons use one horse's head and a short neck, cut from the original (pixel boxes in the
+# 1408 x 768 image: left, top, right, bottom). B is the right-most horse, which has no other line crossing it.
+HEADS = {'A': (826, 190, 888, 300), 'B': (908, 230, 992, 324), 'C': (872, 262, 926, 345)}
+HEAD = __import__('os').environ.get('HEAD', 'B')
 
 
-save(icon(32, True), 'favicon-32.png')
-save(icon(192, True), 'favicon-192.png')
-save(icon(180, False), 'apple-touch-icon.png')
+def clean(art):
+    """Binarise the head, close hairline gaps so the dilation below gives solid, even strokes."""
+    img = Image.fromarray(((art > 110) * 255).astype(np.uint8))
+    return img.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))
+
+
+def icon(size, rounded, fill=0.9, ink=LIGHT_INK, bg=ICON_BG, head=None):
+    """One horse's head, thickened so it reads at tab size: a solid (optionally rounded) square with the head centred in it.
+
+    The original's lines are about 11 px wide at full size, which vanishes at 16 px, so the art is dilated first by an amount that
+    makes the final line about 8.5 percent of the icon size (at least 1.5 px)."""
+    x0, y0, x1, y1 = HEADS[head or HEAD]
+    img = clean(A[y0:y1, x0:x1])
+    scale = min(size * fill / img.size[0], size * fill / img.size[1])
+    stroke = max(1.5, size * 0.085)
+    r = max(0, round((stroke / scale - SRC_STROKE) / 2))
+    if r:
+        img = img.filter(ImageFilter.MaxFilter(2 * r + 1))
+    img = img.resize((max(1, round(img.size[0] * scale)), max(1, round(img.size[1] * scale))), Image.LANCZOS)
+    canvas = Image.new('RGBA', (size, size), bg + (255,))
+    layer = Image.new('RGBA', img.size, ink + (0,))
+    layer.putalpha(img)
+    canvas.alpha_composite(layer, ((size - img.size[0]) // 2, (size - img.size[1]) // 2))
+    if rounded:
+        mask = Image.new('L', (size * 4, size * 4), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size * 4 - 1, size * 4 - 1), radius=int(size * 4 * 0.2), fill=255)
+        canvas.putalpha(mask.resize((size, size), Image.LANCZOS))
+        return canvas
+    return canvas.convert('RGB')
+
+
+if __name__ == '__main__':
+    make_logos()
+    icons = {n: icon(n, True) for n in (16, 32, 48, 192)}
+    for n, im in icons.items():
+        save(im, f'favicon-{n}.png')
+    for n in (16, 32, 48):  # dark head on a light square, for browsers in dark mode (the page links these with a media query)
+        save(icon(n, True, ink=DARK_INK, bg=(244, 245, 247)), f'favicon-light-{n}.png')
+    save(icon(180, False), 'apple-touch-icon.png')
+    icons[48].save(OUT / 'favicon.ico', format='ICO', sizes=[(16, 16), (32, 32), (48, 48)], append_images=[icons[16], icons[32]])
+    print(f"favicon.ico                  {(OUT / 'favicon.ico').stat().st_size / 1024:.1f} KB")

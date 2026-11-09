@@ -4,7 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Remuda</title>
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16.png">
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" href="/assets/favicon-light-16.png">
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" href="/assets/favicon-light-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/assets/favicon-192.png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <meta name="theme-color" content="#2563eb">
@@ -55,10 +59,6 @@
   #rz::after { content:""; position:absolute; left:3px; top:0; width:1px; height:100%; background:transparent; transition:background .12s; }
   #rz:hover::after, body.rzing #rz::after { background:var(--acc); width:2px; left:2px; }
   body.rzing { cursor:col-resize; user-select:none; }
-  #fab { position:fixed; right:18px; bottom:88px; z-index:40; display:flex; flex-direction:column; align-items:flex-end; gap:8px; pointer-events:none; } #fab > * { pointer-events:auto; }
-  #fabbtn { border-radius:999px; padding:11px 18px; font-weight:700; box-shadow:0 6px 18px rgba(0,0,0,.2); }
-  #fabcard { width:min(280px, calc(100vw - 36px)); display:flex; flex-direction:column; gap:8px; padding:12px; border:1px solid var(--line); border-radius:14px; background:var(--bg); box-shadow:0 10px 30px rgba(0,0,0,.22); }
-  #fabcard[hidden] { display:none; } #fabcard select { width:100%; } #fabcard .label { padding:0 0 2px; } body.nav #fab { display:none; }
   .rowbtns { display:flex; gap:4px; }
   .sidenav { display:flex; flex-direction:column; gap:6px; padding:4px 12px 6px; }
   .navbtn { display:flex; align-items:center; gap:10px; width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--fg); font-size:14px; font-weight:600; text-align:left; cursor:pointer; }
@@ -184,11 +184,88 @@
     aside { position:fixed; inset:0 22% 0 0; z-index:10; transform:translateX(-102%); transition:transform .18s; width:auto; box-shadow:var(--shadow); }
     body.nav aside { transform:none; } #menu { display:inline-block; } header { display:flex !important; }
   }
+
+  /* ---- design pass (0.6.6): one scale for space, radius and focus; every control and row has hover, active and focus states ---- */
+  :root { --r-sm:8px; --r-md:10px; --r-lg:14px; --r-xl:18px; --ctl:36px; --ring:0 0 0 3px color-mix(in srgb, var(--acc) 26%, transparent); --hover:color-mix(in srgb, var(--fg) 7%, transparent); --ease:cubic-bezier(.2,.7,.2,1); --pop:0 14px 44px rgba(0,0,0,.3), 0 2px 10px rgba(0,0,0,.14); }
+  * { scrollbar-width:thin; scrollbar-color:color-mix(in srgb, var(--mut) 45%, transparent) transparent; }
+  ::-webkit-scrollbar { width:10px; height:10px; } ::-webkit-scrollbar-track { background:transparent; }
+  ::-webkit-scrollbar-thumb { background:color-mix(in srgb, var(--mut) 40%, transparent); border-radius:999px; border:3px solid transparent; background-clip:content-box; }
+  ::-webkit-scrollbar-thumb:hover { background:color-mix(in srgb, var(--mut) 65%, transparent); background-clip:content-box; }
+  button { transition:background .12s var(--ease), border-color .12s, box-shadow .12s, transform .08s; }
+  button:not(.ghost):not(.primary):not(.th):not(.hit):not(.navbtn):hover { background:color-mix(in srgb, var(--fg) 5%, var(--card)); border-color:color-mix(in srgb, var(--mut) 55%, var(--line)); }
+  button:active:not(:disabled) { transform:translateY(1px); } button:disabled { opacity:.5; cursor:default; }
+  select, button, textarea, input { outline:none; } select:focus-visible, textarea:focus-visible, input:focus-visible, button:focus-visible { border-color:var(--acc); box-shadow:var(--ring); }
+  button.primary { padding:8px 16px; } button.primary:active:not(:disabled) { filter:brightness(.95); }
+  select { appearance:none; -webkit-appearance:none; height:var(--ctl); padding:0 34px 0 12px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%238a919c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5l3.5 3.5 3.5-3.5'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 12px center; cursor:pointer; }
+  select:hover { border-color:color-mix(in srgb, var(--mut) 55%, var(--line)); }
+  header select { height:30px; padding:0 28px 0 10px; background-position:right 9px center; }
+
+  .brand { padding:18px 16px 10px; } .brand .bn { display:flex; flex-direction:column; line-height:1.15; } .brand .bn small { font-weight:500; font-size:11px; letter-spacing:.02em; color:var(--mut); margin-top:3px; }
+  .navbtn:hover { background:color-mix(in srgb, var(--acc) 7%, var(--card)); } .navbtn svg { color:var(--mut); } .navbtn:hover svg { color:var(--acc); }
+  .label { padding:14px 18px 6px; letter-spacing:.08em; }
+  .label.row { padding-right:12px; } button.ghost.mini { height:24px; padding:0 9px; font-weight:600; }
+  .ph { font-size:13.5px; padding:7px 10px; } .ph small { background:var(--hover); border-radius:999px; padding:0 7px; font-size:11.5px; line-height:18px; }
+  .th:hover { background:var(--hover); } .th.on { background:color-mix(in srgb, var(--acc) 11%, var(--card)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--acc) 32%, var(--line)); }
+  .th .t span { font-weight:500; } .th .t small { margin-top:1px; }
+  .empty { text-align:center; color:var(--mut); font-size:13px; padding:26px 16px; line-height:1.5; } .empty b { display:block; color:var(--fg); font-size:14px; margin-bottom:2px; }
+  .side-foot { padding:10px 12px; }
+
+  /* New chat: a floating button and a small card, lifted above the composer so they never cover Send or the end of the list */
+  #fab { position:fixed; right:20px; bottom:calc(var(--foot-h, 78px) + 14px); z-index:40; display:flex; flex-direction:column; align-items:flex-end; gap:10px; pointer-events:none; } #fab > * { pointer-events:auto; }
+  #fabbtn { display:inline-flex; align-items:center; gap:8px; height:44px; padding:0 18px 0 14px; border-radius:999px; font-weight:650; box-shadow:0 8px 22px color-mix(in srgb, var(--acc) 34%, transparent), 0 2px 6px rgba(0,0,0,.18); transition:transform .16s var(--ease), box-shadow .16s var(--ease), filter .12s; }
+  #fabbtn:hover { transform:translateY(-2px); box-shadow:0 12px 28px color-mix(in srgb, var(--acc) 40%, transparent), 0 3px 8px rgba(0,0,0,.2); }
+  #fabbtn:active { transform:translateY(0) scale(.98); } #fabbtn svg { transition:transform .2s var(--ease); } #fabbtn[aria-expanded=true] svg { transform:rotate(45deg); }
+  #fabcard { width:min(304px, calc(100vw - 40px)); display:flex; flex-direction:column; gap:10px; padding:14px; border:1px solid var(--line); border-radius:var(--r-xl); background:var(--bg); box-shadow:var(--pop); transform-origin:100% 100%; animation:pop .16s var(--ease); }
+  #fabcard[hidden] { display:none; } #fabcard.out { animation:popout .12s ease-in forwards; }
+  @keyframes pop { from { opacity:0; transform:translateY(8px) scale(.96); } } @keyframes popout { to { opacity:0; transform:translateY(6px) scale(.97); } } @keyframes fade { from { opacity:0; } }
+  .fh { display:flex; flex-direction:column; gap:1px; padding:0 2px 2px; } .fh strong { font-size:15px; font-weight:650; } .fh .sub { font-size:12px; }
+  .sel { position:relative; display:block; } .sel select { width:100%; padding-left:42px; }
+  .selicon { position:absolute; left:11px; top:50%; transform:translateY(-50%); width:22px; height:22px; display:grid; place-items:center; color:var(--mut); pointer-events:none; } .selicon .av { width:22px; height:22px; font-size:11px; }
+  #new { height:40px; display:flex; align-items:center; justify-content:center; gap:10px; margin-top:2px; }
+  #new kbd, #fab kbd { font:11px ui-monospace, Menlo, Consolas, monospace; background:color-mix(in srgb, currentColor 18%, transparent); border-radius:5px; padding:1px 6px; }
+  main { padding-bottom:72px; }
+  body.nav #fab { display:none; }
+  .mrow[hidden] { display:none; } .mbox input[type=checkbox] { width:16px; height:16px; padding:0; accent-color:var(--acc); border-radius:4px; }
+
+  /* modals share one look: soft blurred backdrop, one radius, one header and footer rhythm */
+  #sm, .ov { background:rgba(10,12,18,.36); -webkit-backdrop-filter:blur(6px) saturate(1.1); backdrop-filter:blur(6px) saturate(1.1); animation:fade .14s ease; padding:9vh 16px 16px; }
+  .sbox { border-radius:var(--r-xl); box-shadow:var(--pop); animation:pop .16s var(--ease); }
+  .sinput { display:flex; align-items:center; gap:10px; padding:0 14px 0 16px; border-bottom:1px solid var(--line); color:var(--mut); }
+  .sinput svg { flex-shrink:0; } .sbox .sinput input { flex:1; min-width:0; border:0; border-radius:0; background:none; box-shadow:none; padding:16px 0; font-size:16px; color:var(--fg); height:auto; }
+  .sinput input::-webkit-search-cancel-button { display:none; } .sinput kbd { font:11px ui-monospace, Menlo, Consolas, monospace; border:1px solid var(--line); border-radius:5px; padding:1px 6px; background:var(--card); }
+  #sres { padding:6px 8px 8px; } #sres .label { padding:12px 10px 4px; }
+  .hit { padding:9px 12px; border-radius:var(--r-md); } .hit:hover { background:var(--hover); }
+  .hit.sel { background:color-mix(in srgb, var(--acc) 13%, transparent); box-shadow:inset 3px 0 0 var(--acc); }
+  .hit .sn { font-size:14px; line-height:1.45; }
+  .hit .meta { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; margin-top:5px; font-size:12px; color:var(--mut); }
+  .hit .meta .ag { display:inline-flex; align-items:center; gap:5px; border:1px solid var(--line); border-radius:999px; padding:0 8px 0 6px; line-height:18px; color:var(--fg); background:var(--card); }
+  .hit .meta .ag i { width:8px; height:8px; border-radius:50%; display:inline-block; }
+  .shint { text-align:center; color:var(--mut); font-size:13px; padding:10px 16px 16px; }
+  .sfoot { gap:16px; padding:9px 16px; background:color-mix(in srgb, var(--card) 60%, transparent); } .sfoot[hidden] { display:none; }
+  .mh { padding:14px 18px; } .mh strong { font-size:16px; font-weight:650; }
+  .mh .mini { width:30px; height:30px; padding:0; border-radius:999px; display:grid; place-items:center; font-size:14px; }
+  .mbody { padding:16px 18px; gap:14px; } .mfoot { padding:12px 18px; background:color-mix(in srgb, var(--card) 50%, transparent); }
+  .tabs { padding:6px 14px 0; } .tabs [role=tab]:hover { color:var(--fg); }
+  .pitem { border-radius:var(--r-md); } .orow { border-radius:var(--r-lg); } .cn { border-radius:var(--r-lg); }
+
+  /* chat: calmer header, more air between turns, a composer that shows focus */
+  header { padding:12px 20px; } header strong { font-size:15px; }
+  .turn { margin:0 0 24px; } .turn.user .bubble { border-radius:18px 18px 4px 18px; padding:10px 15px; line-height:1.5; }
+  .tool { border-radius:var(--r-lg); margin:0 0 14px; } .tool > summary { padding:9px 12px; } .tool > summary:hover { background:var(--hover); }
+  details.think { margin:0 0 12px; }
+  footer .col { border-radius:var(--r-xl); transition:border-color .12s, box-shadow .12s; } footer .col:focus-within { border-color:color-mix(in srgb, var(--acc) 50%, var(--line)); box-shadow:var(--ring); }
+  footer textarea:focus-visible { box-shadow:none !important; } footer button { height:38px; padding:0 18px; }
+  .hero { margin-top:7vh; } .card { border-radius:var(--r-lg); } .card:hover { box-shadow:0 6px 20px color-mix(in srgb, var(--acc) 14%, transparent); }
+
+  @media (max-width:760px) {
+    #sm, .ov { padding:5vh 10px 10px; } .sbox { max-height:88vh; } #fab { right:14px; } header { padding:10px 14px; } main { padding-left:14px; padding-right:14px; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; scroll-behavior:auto !important; } }
 </style>
 </head>
 <body>
 <aside>
-  <div class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/mark-on-dark.png"><img class="brandmark" src="/assets/mark-on-light.png" alt="" width="71" height="32"></picture><span>Remuda</span></div>
+  <div class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/mark-on-dark.png"><img class="brandmark" src="/assets/mark-on-light.png" alt="" width="71" height="32"></picture><span class="bn">Remuda<small>Multi-agent harness</small></span></div>
   <div class="sidenav">
     <button id="srchbtn" class="navbtn" title="Search chats (Ctrl+K or /)" aria-label="Search chats"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
     <button id="setbtn" class="navbtn" title="Settings: connectors, management LLM, projects" aria-label="Settings"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6"/></svg><span>Settings</span></button>
@@ -201,18 +278,18 @@
 </aside>
 <div id="fab">
   <div id="fabcard" role="dialog" aria-label="New chat" hidden>
-    <div class="label">New chat</div>
-    <select id="agent" aria-label="Agent"></select>
-    <select id="proj" aria-label="Project"><option value="">No project</option></select>
-    <button id="new" class="primary">Start chat</button>
+    <div class="fh"><strong>Start a new chat</strong><span class="sub">Pick an agent and a project</span></div>
+    <label class="sel"><span class="selicon" id="agIcon"></span><select id="agent" aria-label="Agent"></select></label>
+    <label class="sel"><span class="selicon"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M2.5 6.2c0-.9.7-1.6 1.6-1.6h3.3l1.7 2h6.8c.9 0 1.6.7 1.6 1.6v6c0 .9-.7 1.6-1.6 1.6H4.1c-.9 0-1.6-.7-1.6-1.6V6.2z"/></svg></span><select id="proj" aria-label="Project"><option value="">No project</option></select></label>
+    <button id="new" class="primary">Start chat <kbd>↵</kbd></button>
   </div>
-  <button id="fabbtn" class="primary" aria-haspopup="dialog" aria-expanded="false" title="Start a new chat">+ New chat</button>
+  <button id="fabbtn" class="primary" aria-haspopup="dialog" aria-expanded="false" title="Start a new chat"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M10 4v12M4 10h12"/></svg><span>New chat</span></button>
 </div>
 <div id="sm" hidden>
   <div class="sbox" role="dialog" aria-modal="true" aria-label="Search chats">
-    <input id="q" type="search" placeholder="Search chats and messages" autocomplete="off" spellcheck="false">
+    <div class="sinput"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><input id="q" type="search" placeholder="Search chats and messages" autocomplete="off" spellcheck="false" aria-label="Search chats and messages"><kbd>Esc</kbd></div>
     <div id="sres" role="listbox"></div>
-    <div class="sfoot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+    <div class="sfoot" id="sfoot" hidden><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
   </div>
 </div>
 <div id="gm" class="ov" hidden>
@@ -299,6 +376,7 @@ const ledState = (t) => (t.running ? 'run' : t.id !== threadId && t.lastSeq > (s
 const ledEl = (st) => { const i = el('i', 'led' + (st ? ' ' + st : '')); i.title = st === 'run' ? 'Working' : st === 'unread' ? 'New results' : ''; return i; };
 const collapsed = new Set((() => { try { return JSON.parse(store.get('collapsed') || '[]'); } catch { return []; } })());
 const agentName = (id) => agents.find((a) => a.id === id)?.name || id;
+const ago = (ts) => { const s = Math.max(0, (Date.now() - ts) / 1000); if (s < 60) return 'just now'; if (s < 3600) return `${Math.floor(s / 60)}m ago`; if (s < 86400) return `${Math.floor(s / 3600)}h ago`; if (s < 172800) return 'yesterday'; if (s < 7 * 86400) return `${Math.floor(s / 86400)}d ago`; return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' }); };
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const avatar = (id) => { const e = document.createElement('div'); e.className = 'av'; e.style.background = `hsl(${hue(id)} 55% 45%)`; e.textContent = agentName(id).slice(0, 1).toUpperCase(); return e; };
 
@@ -569,7 +647,7 @@ function newChat(projectId) {
   if (typeof projectId === 'string' && projects.some((p) => p.id === projectId)) $('proj').value = projectId; // a project's + uses that project; otherwise keep the last choice
   const hero = el('div', 'hero'); hero.append(logoPic(), el('h1', '', 'What should we work on?'), el('p', '', 'Pick an agent to start a new conversation.'));
   const cards = el('div', 'cards');
-  for (const a of agents) { const c = el('div', 'card'); c.append(avatar(a.id), el('b', '', a.name), el('small', '', a.type)); c.onclick = () => { $('agent').value = a.id; $('input').focus(); for (const x of cards.children) x.style.borderColor = ''; c.style.borderColor = 'var(--acc)'; }; cards.append(c); }
+  for (const a of agents) { const c = el('div', 'card'); c.append(avatar(a.id), el('b', '', a.name), el('small', '', a.type)); c.onclick = () => { $('agent').value = a.id; syncAgIcon(); $('input').focus(); for (const x of cards.children) x.style.borderColor = ''; c.style.borderColor = 'var(--acc)'; }; cards.append(c); }
   hero.append(cards); $('msgs').append(hero); $('input').focus();
 }
 function openThread(t) {
@@ -626,6 +704,7 @@ function drawThreads() {
   const out = [...groups];
   if (projects.length) { const h = el('div', 'ph'); h.append(el('span', 'caret', ' '), el('span', 'pn', 'No project'), el('small', '', String(loose.length))); dropTarget(h, null); out.push(h); }
   out.push(...loose.map(threadBtn));
+  if (!threadList.length && !projects.length) { const e = el('div', 'empty'); e.append(el('b', '', 'No chats yet'), 'Start one with the New chat button.'); out.push(e); }
   $('threads').replaceChildren(...out);
   syncMove(threadList.find((t) => t.id === threadId)); markActive();
 }
@@ -643,25 +722,35 @@ function openHit(h) {
   openThread(t);
 }
 const searchOpen = () => !$('sm').hidden;
-function openSearch() { $('sm').hidden = false; $('q').value = ''; $('sres').replaceChildren(); sel = -1; $('q').focus(); }
+function recentChats() { // an empty search shows the latest chats, so Ctrl+K is also a quick switcher
+  const rows = [...threadList].sort((a, b) => (b.lastAt || b.createdAt) - (a.lastAt || a.createdAt)).slice(0, 6)
+    .map((t) => hitBtn({ threadId: t.id }, t.title, metaRow(t.agentId, t.id, projectName(t.projectId).replace(/^ · /, ''))));
+  return rows.length ? [el('div', 'label', 'Recent'), ...rows, el('div', 'shint', 'Type to search chats and messages')] : [el('div', 'shint', 'No chats yet. Start one with + New chat.')];
+}
+function openSearch() { $('sm').hidden = false; $('q').value = ''; $('sres').replaceChildren(...recentChats()); sel = -1; select(0); $('q').focus(); }
 function closeSearch() { $('sm').hidden = true; clearTimeout(searchTimer); searchGen++; }
 const items = () => [...$('sres').querySelectorAll('.hit')];
-function select(i) { const l = items(); if (!l.length) return; sel = (i + l.length) % l.length; l.forEach((n, k) => n.classList.toggle('sel', k === sel)); l[sel].scrollIntoView({ block: 'nearest' }); }
+function select(i) { const l = items(); $('sfoot').hidden = !l.length; if (!l.length) return; sel = (i + l.length) % l.length; l.forEach((n, k) => n.classList.toggle('sel', k === sel)); l[sel].scrollIntoView({ block: 'nearest' }); }
 function pick(h) { closeSearch(); document.body.classList.remove('nav'); openHit(h); }
-function hitBtn(h, text, sub, html) {
+function metaRow(agentId, threadId, extra) { // agent chip, relative time of the chat, and an optional extra such as the project
+  const m = el('div', 'meta'), ag = el('span', 'ag'), dot = el('i'); dot.style.background = `hsl(${hue(agentId)} 55% 45%)`; ag.append(dot, agentName(agentId)); m.append(ag);
+  const t = threadList.find((x) => x.id === threadId); if (t) m.append(el('span', '', ago(t.lastAt || t.createdAt))); if (extra) m.append(el('span', '', extra));
+  return m;
+}
+function hitBtn(h, text, meta, html) {
   const b = el('button', 'hit'); b.type = 'button'; b.setAttribute('role', 'option'); const sn = el('span', 'sn');
   if (html) sn.innerHTML = html; else sn.textContent = text; // snippets come from the server, which escapes everything but its <mark> tags
-  b.append(sn, el('small', '', sub)); b.onclick = () => pick(h); return b;
+  b.append(sn, meta); b.onclick = () => pick(h); return b;
 }
 function titleHits(q) {
   const f = q.toLowerCase();
   return threadList.filter((t) => t.title.toLowerCase().includes(f)).slice(0, 8)
-    .map((t) => hitBtn({ threadId: t.id }, t.title, `${agentName(t.agentId)}${projectName(t.projectId)}`));
+    .map((t) => hitBtn({ threadId: t.id }, t.title, metaRow(t.agentId, t.id, projectName(t.projectId).replace(/^ · /, ''))));
 }
 const projectName = (id) => { const p = projects.find((x) => x.id === id); return p ? ` · ${p.name}` : ''; };
 async function runSearch() {
   const q = $('q').value.trim(), gen = ++searchGen;
-  if (q.length < 2) { sel = -1; return $('sres').replaceChildren(); }
+  if (q.length < 2) { sel = -1; $('sres').replaceChildren(...recentChats()); return select(0); }
   const byTitle = titleHits(q);
   const draw = (msgs) => { $('sres').replaceChildren(...(byTitle.length ? [el('div', 'label', 'Chats'), ...byTitle] : []), ...msgs); select(0); };
   draw([el('div', 'label', 'Searching messages…')]);
@@ -669,7 +758,7 @@ async function runSearch() {
   if (!r.ok) return draw([el('div', 'label', r.status === 501 ? 'Message search is not available on this server' : 'Message search failed')]);
   const { hits } = await r.json(); if (gen !== searchGen) return;
   const kind = { user: 'you', assistant: 'agent', tool: 'tool' };
-  draw([el('div', 'label', hits.length ? 'In messages' : 'No message matches'), ...hits.map((h) => hitBtn(h, '', `${kind[h.kind] || h.kind} · ${h.title} · ${agentName(h.agentId)}`, h.snippet))]);
+  draw([el('div', 'label', hits.length ? 'In messages' : 'No message matches'), ...hits.map((h) => hitBtn(h, '', metaRow(h.agentId, h.threadId, `${kind[h.kind] || h.kind} in ${h.title}`), h.snippet))]);
 }
 $('q').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 150); };
 $('q').onkeydown = (e) => {
@@ -905,6 +994,7 @@ async function send() {
 function autosize() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 200) + 'px'; }
 
 async function boot() {
+  if (matchMedia('(max-width:760px)').matches) $('input').placeholder = 'Message the agent…'; // the long hint does not fit a phone
   const r = await api('/api/agents');
   if (r.status === 401) return showLogin(token ? 'Token rejected' : '');
   agents = await r.json();
@@ -929,9 +1019,19 @@ $('nudge').onclick = async () => {
 };
 // New chat: a floating button that unfolds a small card (agent, project, Start chat); it remembers the last choices
 const remember = () => { store.set('lastAgent', $('agent').value); store.set('lastProj', $('proj').value); };
-function fab(open) { $('fabcard').hidden = !open; $('fabbtn').setAttribute('aria-expanded', String(open)); if (open) $('agent').focus(); }
+let fabTimer = 0;
+const syncAgIcon = () => { if ($('agent').value) $('agIcon').replaceChildren(avatar($('agent').value)); };
+function fab(open) {
+  const c = $('fabcard'); clearTimeout(fabTimer); $('fabbtn').setAttribute('aria-expanded', String(open));
+  if (open) { c.hidden = false; c.classList.remove('out'); syncAgIcon(); $('agent').focus(); return; }
+  if (c.hidden) return;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { c.hidden = true; return; }
+  c.classList.add('out'); fabTimer = setTimeout(() => { c.hidden = true; c.classList.remove('out'); }, 120);
+}
+$('fabcard').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) { e.preventDefault(); $('new').click(); } };
+if (typeof ResizeObserver === 'function') new ResizeObserver(() => document.documentElement.style.setProperty('--foot-h', $('foot').offsetHeight + 'px')).observe($('foot'));
 $('fabbtn').onclick = () => fab($('fabcard').hidden);
-$('agent').onchange = remember; $('proj').onchange = remember;
+$('agent').onchange = () => { remember(); syncAgIcon(); }; $('proj').onchange = remember;
 document.addEventListener('pointerdown', (e) => { if (!$('fabcard').hidden && !$('fab').contains(e.target)) fab(false); });
 $('new').onclick = () => { remember(); fab(false); newChat($('proj').value || undefined); };
 (() => { // sidebar width: drag the right edge, remembered per browser, double-click resets

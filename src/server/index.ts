@@ -149,19 +149,23 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(readFileSync(join(WEB_DIR, 'index.html')));
       }
-      if (path === '/favicon.svg' || path === '/favicon.ico') {
+      if (path === '/favicon.ico') { // browsers ask for this by default: the multi-size horse-head icon
+        res.writeHead(200, { 'content-type': 'image/x-icon', 'cache-control': 'public, max-age=86400' });
+        return res.end(readFileSync(join(WEB_DIR, 'assets', 'favicon.ico')));
+      }
+      if (path === '/favicon.svg') {
         res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' });
         return res.end(readFileSync(join(WEB_DIR, 'favicon.svg')));
       }
       // Logo and icon images from web/assets: flat names only (lowercase letters, digits and dashes, .png or .svg), so no
       // directory traversal is possible; the page needs them before it has a token.
-      const asset = /^\/assets\/([a-z0-9][a-z0-9-]*\.(png|svg))$/.exec(path);
+      const asset = /^\/assets\/([a-z0-9][a-z0-9-]*\.(png|svg|ico))$/.exec(path);
       if (asset && (req.method === 'GET' || req.method === 'HEAD')) {
         const file = join(WEB_DIR, 'assets', asset[1]!);
         if (!existsSync(file)) return json(res, 404, { error: 'not found' });
         const body = readFileSync(file);
         res.writeHead(200, {
-          'content-type': asset[2] === 'png' ? 'image/png' : 'image/svg+xml',
+          'content-type': asset[2] === 'png' ? 'image/png' : asset[2] === 'ico' ? 'image/x-icon' : 'image/svg+xml',
           'content-length': body.length,
           'cache-control': 'public, max-age=86400',
           'x-content-type-options': 'nosniff',

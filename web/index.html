@@ -91,6 +91,18 @@
   .tool .st.done { color:var(--ok); } @keyframes spin { to { transform:rotate(360deg); } }
   .tool pre { margin:0; padding:8px 12px; border-top:1px solid var(--line); white-space:pre-wrap; word-break:break-word; font:12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; max-height:280px; overflow:auto; }
   .tool pre:empty { display:none; }
+  .tool .rh { padding:7px 12px 0; border-top:1px solid var(--line); font:600 13px/1.4 ui-sans-serif, system-ui, sans-serif; }
+  .tool .rh + pre { border-top:0; }
+  @keyframes flash { from { background:color-mix(in srgb, var(--acc) 28%, transparent); } to { background:transparent; } }
+  .flash { animation:flash 2.4s ease-out; border-radius:10px; }
+  .srch { padding:2px 12px 6px; } .srch input { width:100%; padding:6px 10px; font-size:13.5px; }
+  #hits { max-height:46%; overflow:auto; padding:0 8px; border-bottom:1px solid var(--line); } #hits:empty { display:none; }
+  #hits .label { padding:6px 10px 2px; }
+  .hit { display:block; width:100%; text-align:left; border:0; background:none; padding:7px 10px; border-radius:10px; }
+  .hit:hover { background:var(--card); }
+  .hit .sn { display:block; font-size:13px; line-height:1.4; overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; word-break:break-word; }
+  .hit .sn mark { background:color-mix(in srgb, var(--acc) 30%, transparent); color:inherit; border-radius:3px; padding:0 1px; }
+  .hit small { display:block; color:var(--mut); font-size:11.5px; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
   .err { color:var(--bad); margin:0 0 14px; } .raw { color:var(--mut); font-size:12px; margin:0 0 8px; }
   #live { display:none; align-items:center; gap:8px; color:var(--mut); font-size:13px; padding:2px 0 10px; }
@@ -138,6 +150,8 @@
     <select id="agent" title="Agent for the next new chat"></select>
     <select id="proj" title="Project for the next new chat"><option value="">No project</option></select>
   </div>
+  <div class="srch"><input id="q" type="search" placeholder="Search chats  (Ctrl+K)" autocomplete="off" spellcheck="false"></div>
+  <div id="hits"></div>
   <div class="label row"><span>Projects &amp; chats</span><button id="newproj" class="ghost mini" title="Create a project">+ Project</button></div>
   <div id="threads"></div>
   <div id="rz" title="Drag to resize, double-click to reset"></div>
@@ -181,6 +195,144 @@ const api = (path, init = {}) => fetch(path, { ...init, headers: { 'content-type
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const scroll = () => { const m = $('log'); if (m.scrollHeight - m.scrollTop - m.clientHeight < 160) m.scrollTop = m.scrollHeight; };
 const showLogin = (msg = '') => { $('login').style.display = 'flex'; $('loginerr').textContent = msg; $('tokenin').focus(); };
+
+// ---- unwrap begin (mirror of src/core/unwrap.ts; test/unwrap.test.ts keeps them identical)
+
+
+/** Decode a JSON string body starting at s[i] (just after the opening quote). An unfinished tail is dropped. */
+function readString(s, i) {
+  let out = '';
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '"') return { value: out, end: i + 1, closed: true };
+    if (c !== '\\') {
+      out += c;
+      i++;
+      continue;
+    }
+    const n = s[i + 1];
+    if (n === undefined) break; // lone backslash at the end: wait for the rest
+    if (n === 'u') {
+      const hex = s.slice(i + 2, i + 6);
+      if (hex.length < 4 || !/^[0-9a-fA-F]{4}$/.test(hex)) {
+        if (hex.length < 4 && /^[0-9a-fA-F]*$/.test(hex)) break; // unfinished \uXXXX
+        out += 'u';
+        i += 2;
+        continue;
+      }
+      out += String.fromCharCode(parseInt(hex, 16));
+      i += 6;
+      continue;
+    }
+    out += ({ n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' })[n] ?? n;
+    i += 2;
+  }
+  return { value: out, end: s.length, closed: false };
+}
+
+/** Parse one (possibly unfinished) flat JSON object starting at s[i] === '{'. Other value kinds are skipped. */
+function readObject(s, i) {
+  const obj = {};
+  i++;
+  for (;;) {
+    while (i < s.length && /[\s,]/.test(s[i])) i++;
+    if (i >= s.length) return { obj, end: s.length, closed: false };
+    if (s[i] === '}') return { obj, end: i + 1, closed: true };
+    if (s[i] !== '"') return { obj, end: s.length, closed: false }; // not the shape we know
+    const key = readString(s, i + 1);
+    if (!key.closed) return { obj, end: s.length, closed: false };
+    i = key.end;
+    while (i < s.length && /\s/.test(s[i])) i++;
+    if (s[i] !== ':') return { obj, end: s.length, closed: false };
+    i++;
+    while (i < s.length && /\s/.test(s[i])) i++;
+    if (i >= s.length) return { obj, end: s.length, closed: false };
+    if (s[i] === '"') {
+      const v = readString(s, i + 1);
+      obj[key.value] = { kind: 'string', value: v.value };
+      if (!v.closed) return { obj, end: s.length, closed: false };
+      i = v.end;
+    } else {
+      // number, boolean, null, or a nested value: skip to the next top-level comma or closing brace
+      let depth = 0;
+      let inStr = false;
+      for (; i < s.length; i++) {
+        const c = s[i];
+        if (inStr) {
+          if (c === '\\') i++;
+          else if (c === '"') inStr = false;
+        } else if (c === '"') inStr = true;
+        else if (c === '{' || c === '[') depth++;
+        else if ((c === '}' || c === ']') && depth > 0) depth--;
+        else if ((c === ',' || c === '}') && depth === 0) break;
+      }
+      obj[key.value] = { kind: 'other' };
+    }
+  }
+}
+
+// A finished object needs both keys; one that is still streaming may not have reached "content" yet.
+const sectionOf = (obj, closed) => {
+  const h = obj.heading;
+  const c = obj.content;
+  if (!h || h.kind !== 'string') return null;
+  if (!c) return closed ? null : { heading: h.value, content: '' };
+  return c.kind === 'string' ? { heading: h.value, content: c.value } : null;
+};
+
+/**
+ * Sections when the whole text is a {"heading","content"} object or a list of them (finished or still streaming),
+ * otherwise null. Prose that merely mentions such JSON is left alone: the text has to start with the object.
+ */
+function unwrapHeading(text, depth = 0) {
+  const s = text.trim();
+  if (!s || depth > 1) return null;
+  if (s[0] === '"') {
+    // a JSON string that itself holds the JSON (double-encoded)
+    const str = readString(s, 1);
+    return str.closed && str.end === s.length ? unwrapHeading(str.value, depth + 1) : null;
+  }
+  const list = s[0] === '[';
+  if (!list && s[0] !== '{') return null;
+  const sections = [];
+  let i = list ? 1 : 0;
+  for (;;) {
+    while (i < s.length && /[\s,]/.test(s[i])) i++;
+    if (i >= s.length) break;
+    if (s[i] === ']' && list) {
+      i++;
+      break;
+    }
+    if (s[i] !== '{') return null;
+    const o = readObject(s, i);
+    const sec = sectionOf(o.obj, o.closed);
+    if (!sec) return null;
+    sections.push(sec);
+    i = o.end;
+    if (!list) break;
+  }
+  if (i < s.length && s.slice(i).trim()) return null; // trailing prose: not a pure wrapper
+  return sections.length ? sections : null;
+}
+
+/** Plain readable text for sections. The heading is left out when it is already shown as the tool name. */
+function sectionsToText(sections, knownHeading = '') {
+  if (sections.length === 1 && (!sections[0].heading || sections[0].heading === knownHeading)) return sections[0].content;
+  return sections.map((x) => (x.heading ? `${x.heading}\n${x.content}` : x.content)).join('\n\n');
+}
+
+// Raw {"heading","content"} text (an agent message, or a tool result stored before the connector unwrapped it) as markdown.
+function unwrapMd(raw) {
+  const secs = unwrapHeading(raw);
+  if (!secs) return raw;
+  return secs.map((x) => {
+    const head = x.heading ? `**${x.heading.replace(/\*/g, '')}**` : '';
+    const c = x.content;
+    const code = !c.includes('```') && (c.includes('\n') || /^\s*\d+\s/m.test(c) || c.includes('>>>'));
+    return [head, code ? '```\n' + c + '\n```' : c].filter(Boolean).join('\n\n');
+  }).join('\n\n');
+}
+// ---- unwrap end
 
 // ---- tiny safe markdown: escape first, then format; links limited to http(s) ----
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -231,7 +383,7 @@ function agentBody() { // the assistant turn for this run, created on first cont
   if (!els.turn) { const { t, body } = turn('agent'); t.prepend(avatar(els.agent)); els.turn = body; } return els.turn;
 }
 let paint = false;
-function repaint(m) { m.node.innerHTML = markdown(m.raw); if (!paint) { paint = true; requestAnimationFrame(() => { paint = false; scroll(); }); } }
+function repaint(m) { m.node.innerHTML = markdown(unwrapMd(m.raw)); if (!paint) { paint = true; requestAnimationFrame(() => { paint = false; scroll(); }); } }
 function live(text) { $('live').classList.toggle('on', !!text); if (text) $('livetx').textContent = text; }
 function endRun() { runOpen = false; live(''); $('stop').hidden = true; $('nudge').hidden = true; $('send').hidden = false;
   for (const d of document.querySelectorAll('details.think[open]')) d.open = false;
@@ -239,25 +391,28 @@ function endRun() { runOpen = false; live(''); $('stop').hidden = true; $('nudge
 
 function render(e) {
   switch (e.type) {
-    case 'USER_MESSAGE': { const { body } = turn('user'); body.append(el('div', 'bubble', e.text)); els = { agent: els.agent }; scroll(); break; }
+    case 'USER_MESSAGE': { const { t, body } = turn('user'); t.dataset.seq = e.seq; body.append(el('div', 'bubble', e.text)); els = { agent: els.agent }; scroll(); break; }
     case 'RUN_STARTED': runOpen = true; els = { agent: els.agent }; $('stop').hidden = false; $('nudge').hidden = false; $('send').hidden = true; live('Working…'); break;
     case 'RUN_FINISHED': endRun(); refreshThreads(); break;
     case 'RUN_ERROR': endRun(); agentBody().append(e.message === 'cancelled' ? el('div', 'raw', 'Stopped.') : el('div', 'err', 'Error: ' + e.message)); refreshThreads(); break;
     case 'STEP_STARTED': live(e.name); break;
     case 'ACTIVITY': live(e.activity); break;
-    case 'TEXT_MESSAGE_START': { const node = el('div', 'md'); agentBody().append(node); els[e.messageId] = { node, raw: '' }; break; }
-    case 'TEXT_MESSAGE_CONTENT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); agentBody().append(node); return { node, raw: '' }; })()); m.raw += e.delta; repaint(m); break; }
-    case 'TEXT_MESSAGE_SNAPSHOT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); agentBody().append(node); return { node, raw: '' }; })()); m.raw = e.text; repaint(m); break; }
+    case 'TEXT_MESSAGE_START': { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); els[e.messageId] = { node, raw: '' }; break; }
+    case 'TEXT_MESSAGE_CONTENT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); return { node, raw: '' }; })()); m.raw += e.delta; repaint(m); break; }
+    case 'TEXT_MESSAGE_SNAPSHOT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); return { node, raw: '' }; })()); m.raw = e.text; repaint(m); break; }
     case 'REASONING_CONTENT': {
       let r = els['r' + e.messageId];
       if (!r) { const d = el('details', 'think'); d.open = true; d.append(el('summary', '', 'Thinking'), el('div', 'tx')); agentBody().append(d); r = els['r' + e.messageId] = d; }
       r.querySelector('.tx').textContent += e.delta; scroll(); break; }
     case 'TOOL_CALL_START': {
-      const d = el('details', 'tool'); const s = el('summary');
+      const d = el('details', 'tool'); d.dataset.seq = e.seq; const s = el('summary');
       s.append(el('span', '', '🔧'), el('span', 'nm', e.name), el('span', 'pv'), el('span', 'st run', 'running'));
-      d.append(s, el('pre', 'args'), el('pre', 'res')); agentBody().append(d); els[e.toolCallId] = d; scroll(); break; }
+      d.append(s, el('pre', 'args'), el('div', 'res')); agentBody().append(d); els[e.toolCallId] = d; scroll(); break; }
     case 'TOOL_CALL_ARGS': { const d = els[e.toolCallId]; if (d) { d.querySelector('.args').append(e.delta); d.querySelector('.pv').textContent = d.querySelector('.args').textContent.replace(/\s+/g, ' ').slice(0, 90); } break; }
-    case 'TOOL_CALL_RESULT': { const d = els[e.toolCallId]; if (d) d.querySelector('.res').textContent = e.content; break; }
+    case 'TOOL_CALL_RESULT': { const d = els[e.toolCallId]; if (!d) break;
+      const nm = d.querySelector('.nm').textContent, box = d.querySelector('.res'); box.replaceChildren();
+      for (const x of unwrapHeading(e.content) || [{ heading: '', content: e.content }]) { if (x.heading && x.heading !== nm) box.append(el('div', 'rh', x.heading)); box.append(el('pre', '', x.content)); }
+      break; }
     case 'TOOL_CALL_END': { const st = els[e.toolCallId]?.querySelector('.st'); if (st) { st.className = 'st done'; st.textContent = 'done'; } break; }
     case 'RAW': agentBody().append(el('div', 'raw', JSON.stringify(e.data ?? e.value).slice(0, 300))); break;
   }
@@ -278,7 +433,7 @@ async function follow(id, agentId) {
       let i; while ((i = buf.indexOf('\n\n')) >= 0) {
         const block = buf.slice(0, i); buf = buf.slice(i + 2);
         const line = block.split('\n').find((l) => l.startsWith('data: '));
-        if (line && !ac.signal.aborted) { const ev = JSON.parse(line.slice(6)); render(ev); if (typeof ev.seq === 'number') noteSeen(id, ev.seq); }
+        if (line && !ac.signal.aborted) { const ev = JSON.parse(line.slice(6)); render(ev); if (typeof ev.seq === 'number') { noteSeen(id, ev.seq); if (jump && ev.seq >= jump.seq) doJump(); } }
       }
     }
   } catch (err) { if (err.name !== 'AbortError') $('msgs').append(el('div', 'err', 'Connection lost: ' + err.message)); }
@@ -352,6 +507,15 @@ async function refreshThreads() {
   if (store.get('seenInit') !== '1') { for (const t of threadList) if (!(t.id in seen)) seen[t.id] = t.lastSeq; store.set('seen', JSON.stringify(seen)); store.set('seenInit', '1'); } // existing chats start as read
   const unread = threadList.filter((t) => ledState(t) === 'unread').length;
   document.title = (unread ? `(${unread}) ` : '') + 'Remuda';
+  drawThreads();
+}
+function drawThreads() {
+  const f = $('q').value.trim().toLowerCase();
+  if (f) { // searching: a flat list of the chats whose title matches, no project groups
+    const list = threadList.filter((t) => t.title.toLowerCase().includes(f));
+    $('threads').replaceChildren(...(list.length ? list.map(threadBtn) : [el('div', 'label', 'No chat title matches')]));
+    syncMove(threadList.find((t) => t.id === threadId)); markActive(); return;
+  }
   const groups = projects.map((p) => projectGroup(p, threadList.filter((t) => t.projectId === p.id)));
   const loose = threadList.filter((t) => !t.projectId || !projects.some((p) => p.id === t.projectId));
   const out = [...groups];
@@ -360,6 +524,33 @@ async function refreshThreads() {
   $('threads').replaceChildren(...out);
   syncMove(threadList.find((t) => t.id === threadId)); markActive();
 }
+
+// ---- search: titles filter instantly, message text comes from the server's FTS5 index ----
+let searchGen = 0, searchTimer = null, jump = null;
+function doJump() {
+  const n = jump && $('msgs').querySelector(`[data-seq="${jump.seq}"]`); if (!n) return; jump = null;
+  n.scrollIntoView({ block: 'center' }); n.classList.remove('flash'); void n.offsetWidth; n.classList.add('flash');
+}
+function openHit(h) {
+  const t = threadList.find((x) => x.id === h.threadId); if (!t) return;
+  jump = { seq: h.seq };
+  if (threadId === t.id && !inConn) return doJump();
+  openThread(t);
+}
+async function runSearch() {
+  const q = $('q').value.trim(), gen = ++searchGen;
+  if (q.length < 2) return $('hits').replaceChildren();
+  const r = await api('/api/search?limit=30&q=' + encodeURIComponent(q)); if (gen !== searchGen) return;
+  if (!r.ok) return $('hits').replaceChildren(el('div', 'label', r.status === 501 ? 'Search is not available on this server' : 'Search failed'));
+  const { hits } = await r.json(); if (gen !== searchGen) return;
+  const kind = { user: 'you', assistant: 'agent', tool: 'tool' };
+  $('hits').replaceChildren(el('div', 'label', hits.length ? 'In messages' : 'No message matches'), ...hits.map((h) => {
+    const b = el('button', 'hit'); const sn = el('span', 'sn'); sn.innerHTML = h.snippet; // server escapes everything but its <mark> tags
+    b.append(sn, el('small', '', `${kind[h.kind] || h.kind} · ${h.title} · ${agentName(h.agentId)}`)); b.onclick = () => openHit(h); return b; }));
+}
+$('q').oninput = () => { drawThreads(); clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 180); };
+$('q').onkeydown = (e) => { if (e.key === 'Escape') { $('q').value = ''; $('q').oninput(); $('q').blur(); } };
+document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); document.body.classList.add('nav'); $('q').focus(); $('q').select(); } });
 
 async function showConnectors() {
   if (!inConn) prevThread = threadId ? threadList.find((t) => t.id === threadId) || null : null;

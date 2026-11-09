@@ -1,6 +1,7 @@
 import { secret } from '../core/config.ts';
 import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
+import { sectionsToText, unwrapHeading } from '../core/unwrap.ts';
 import { A0Session } from './agent-zero-session.ts';
 
 type LogItem = {
@@ -121,7 +122,10 @@ export class A0LogMapper {
           }
           if (content && content !== st.content) {
             st.content = content;
-            out.push({ type: 'TOOL_CALL_RESULT', toolCallId: id, content });
+            // Results often arrive as {"heading","content"} JSON (also mid-stream): show the readable text.
+            const secs = unwrapHeading(content);
+            const name = it.type === 'code_exe' ? 'terminal' : heading || it.type;
+            out.push({ type: 'TOOL_CALL_RESULT', toolCallId: id, content: secs ? sectionsToText(secs, name) : content });
           }
           break;
         }

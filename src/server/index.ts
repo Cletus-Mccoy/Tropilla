@@ -140,6 +140,19 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         store.setThreadProject(tp[1]!, projectId);
         return json(res, 200, store.getThread(tp[1]!));
       }
+      if (req.method === 'GET' && path === '/api/search') {
+        if (!store.searchEnabled) return json(res, 501, { error: 'search is not available: this SQLite build has no FTS5' });
+        const q = url.searchParams.get('q') ?? '';
+        if (!q.trim()) return json(res, 400, { error: 'q is required' });
+        const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
+        const hits = store.search(q, {
+          agent: url.searchParams.get('agent') || undefined,
+          project: url.searchParams.get('project') || undefined,
+          after: num('after'),
+          limit: num('limit'),
+        });
+        return json(res, 200, { q, hits });
+      }
       if (req.method === 'GET' && path === '/api/connectors') return json(res, 200, cfg.agents.map(describeAgent));
       const chk = path.match(/^\/api\/connectors\/([\w-]+)\/check$/);
       if (req.method === 'GET' && chk) {

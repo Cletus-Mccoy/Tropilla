@@ -54,10 +54,21 @@
   #rz::after { content:""; position:absolute; left:3px; top:0; width:1px; height:100%; background:transparent; transition:background .12s; }
   #rz:hover::after, body.rzing #rz::after { background:var(--acc); width:2px; left:2px; }
   body.rzing { cursor:col-resize; user-select:none; }
-  .newchat { margin:10px 12px 4px; padding:10px 12px 12px; border:1px solid var(--line); border-radius:12px; background:var(--bg); display:flex; flex-direction:column; gap:8px; }
-  .newchat .label { padding:0 0 2px; } .newchat select { width:100%; }
-  .newchat .note { display:none; font-size:12px; line-height:1.35; color:var(--mut); } body.inchat .newchat .note { display:block; }
-  .rowbtns { display:flex; gap:4px; } .sbtn2 { padding:4px 8px; display:inline-flex; align-items:center; }
+  #fab { position:fixed; right:18px; bottom:88px; z-index:40; display:flex; flex-direction:column; align-items:flex-end; gap:8px; pointer-events:none; } #fab > * { pointer-events:auto; }
+  #fabbtn { border-radius:999px; padding:11px 18px; font-weight:700; box-shadow:0 6px 18px rgba(0,0,0,.2); }
+  #fabcard { width:min(280px, calc(100vw - 36px)); display:flex; flex-direction:column; gap:8px; padding:12px; border:1px solid var(--line); border-radius:14px; background:var(--bg); box-shadow:0 10px 30px rgba(0,0,0,.22); }
+  #fabcard[hidden] { display:none; } #fabcard select { width:100%; } #fabcard .label { padding:0 0 2px; } body.nav #fab { display:none; }
+  .rowbtns { display:flex; gap:4px; }
+  .sidenav { display:flex; flex-direction:column; gap:6px; padding:4px 12px 6px; }
+  .navbtn { display:flex; align-items:center; gap:10px; width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--fg); font-size:14px; font-weight:600; text-align:left; cursor:pointer; }
+  .navbtn:hover { border-color:var(--acc); } .navbtn svg { flex-shrink:0; }
+  .navbtn kbd { margin-left:auto; font:11px ui-monospace, Menlo, Consolas, monospace; color:var(--mut); border:1px solid var(--line); border-radius:5px; padding:1px 6px; background:var(--bg); }
+  .orgrow { display:flex; align-items:center; gap:8px; padding:0 12px 6px; } .navbtn.org { width:auto; flex:1; padding:7px 12px; }
+  .navbtn.off { opacity:.55; } .navbtn.off:hover { border-color:var(--line); } .orgrow .sub { font-size:12px; white-space:nowrap; }
+  .tabs { display:flex; gap:2px; padding:6px 12px 0; border-bottom:1px solid var(--line); }
+  .tabs [role=tab] { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; padding:8px 12px; font-weight:600; font-size:14px; color:var(--mut); cursor:pointer; }
+  .tabs [role=tab][aria-selected=true] { color:var(--fg); border-bottom-color:var(--acc); }
+  .mbody[hidden], .mfoot[hidden] { display:none; }
   .side-foot { padding:10px 12px; border-top:1px solid var(--line); display:flex; gap:6px; } .side-foot button { flex:1; }
 
   #chat { flex:1; display:flex; flex-direction:column; min-width:0; }
@@ -65,7 +76,7 @@
   header strong { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   header .grp { margin-left:auto; display:flex; gap:12px; align-items:center; flex-shrink:0; }
   .agentchip { color:var(--fg); background:var(--card); font-size:12.5px; padding:2px 10px; } .agentchip:empty { display:none; }
-  .pj { display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--mut); }
+  .pj { display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--mut); } .pj[hidden] { display:none; }
   main { flex:1; overflow:auto; padding:22px 18px 8px; }
   .col { max-width:780px; margin:0 auto; width:100%; }
 
@@ -101,7 +112,6 @@
   .tool .rh + pre { border-top:0; }
   @keyframes flash { from { background:color-mix(in srgb, var(--acc) 28%, transparent); } to { background:transparent; } }
   .flash { animation:flash 2.4s ease-out; border-radius:10px; }
-  .sbtn { margin-left:auto; padding:4px 8px; display:inline-flex; align-items:center; }
   #sm { position:fixed; inset:0; z-index:50; background:rgba(8,10,14,.5); display:flex; justify-content:center; align-items:flex-start; padding:10vh 16px 16px; } #sm[hidden] { display:none; }
   .sbox { width:min(640px,100%); max-height:78vh; display:flex; flex-direction:column; background:var(--bg); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow); overflow:hidden; }
   .sbox input { border:0; border-bottom:1px solid var(--line); border-radius:0; background:none; padding:14px 16px; font-size:16px; width:100%; }
@@ -153,7 +163,6 @@
   footer textarea { flex:1; resize:none; border:0; background:none; box-shadow:none !important; max-height:200px; padding:8px 10px; }
   footer button { border-radius:12px; }
 
-  #conn { display:none; flex:1; overflow:auto; padding:24px 18px; }
   .cn { border:1px solid var(--line); border-radius:14px; background:var(--card); padding:16px; margin:0 0 14px; box-shadow:var(--shadow); }
   .cn .hd { display:flex; gap:12px; align-items:center; margin-bottom:10px; } .cn .hd .sp { margin-left:auto; flex-shrink:0; }
   .cn h3 { margin:0; font-size:16px; } .sub { color:var(--mut); font-size:13px; }
@@ -178,19 +187,26 @@
 </head>
 <body>
 <aside>
-  <div class="brand"><span class="logo">R</span> Remuda<button id="srchbtn" class="ghost sbtn" title="Search chats (Ctrl+K or /)" aria-label="Search chats"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg></button><button id="setbtn" class="ghost sbtn2" title="Settings" aria-label="Settings"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6"/></svg></button></div>
-  <div class="newchat" id="ncblock">
-    <div class="label">New chat</div>
-    <select id="agent" title="Agent for the next new chat" aria-label="Agent for the new chat"></select>
-    <select id="proj" title="Project for the next new chat" aria-label="Project for the new chat"><option value="">No project</option></select>
-    <button id="new" class="primary">+ New chat</button>
-    <div class="note">These choices are for the next new chat only. The open chat keeps its agent; change its project in the bar above the chat.</div>
+  <div class="brand"><span class="logo">R</span> Remuda</div>
+  <div class="sidenav">
+    <button id="srchbtn" class="navbtn" title="Search chats (Ctrl+K or /)" aria-label="Search chats"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    <button id="setbtn" class="navbtn" title="Settings: connectors, management LLM, projects" aria-label="Settings"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6"/></svg><span>Settings</span></button>
   </div>
-  <div class="label row"><span>Projects &amp; chats</span><span class="rowbtns"><button id="orgbtn" class="ghost mini" hidden title="Let the management LLM suggest a project for chats that have none">Organize</button><button id="newproj" class="ghost mini" title="Create a project">+ Project</button><button id="manproj" class="ghost mini" title="Manage projects" aria-label="Manage projects">✎</button></span></div>
+  <div class="label row"><span>Projects &amp; chats</span><span class="rowbtns"><button id="projbtn" class="ghost mini" title="Create, rename and delete projects" aria-label="Projects">Projects</button></span></div>
+  <div class="orgrow"><button id="orgbtn" class="navbtn org" title="Let the management LLM suggest a project for chats that have none">Organize chats</button><span id="orghint" class="sub" hidden>Enable in Settings</span></div>
   <div id="threads"></div>
   <div id="rz" title="Drag to resize, double-click to reset"></div>
-  <div class="side-foot"><button id="connbtn" class="ghost">Connectors</button><button id="logout" class="ghost">Sign out</button></div>
+  <div class="side-foot"><button id="logout" class="ghost">Sign out</button></div>
 </aside>
+<div id="fab">
+  <div id="fabcard" role="dialog" aria-label="New chat" hidden>
+    <div class="label">New chat</div>
+    <select id="agent" aria-label="Agent"></select>
+    <select id="proj" aria-label="Project"><option value="">No project</option></select>
+    <button id="new" class="primary">Start chat</button>
+  </div>
+  <button id="fabbtn" class="primary" aria-haspopup="dialog" aria-expanded="false" title="Start a new chat">+ New chat</button>
+</div>
 <div id="sm" hidden>
   <div class="sbox" role="dialog" aria-modal="true" aria-label="Search chats">
     <input id="q" type="search" placeholder="Search chats and messages" autocomplete="off" spellcheck="false">
@@ -199,22 +215,29 @@
   </div>
 </div>
 <div id="gm" class="ov" hidden>
-  <div class="sbox mbox" role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="sbox mbox wide" role="dialog" aria-modal="true" aria-label="Settings">
     <div class="mh"><strong>Settings</strong><button id="gclose" class="ghost mini" aria-label="Close settings">✕</button></div>
-    <div class="mbody">
-      <h3>Management LLM</h3>
-      <p class="sub">An LLM the hub itself uses for housekeeping, for now sorting chats into projects. It never runs your chats and has no tools. It is sent only a chat's title and first messages (cut to the length below) and your project names, and it only suggests: nothing changes until you accept.</p>
+    <div class="tabs" role="tablist" aria-label="Settings sections">
+      <button role="tab" id="tabConn" data-tab="conn" aria-controls="pConn" aria-selected="true">Connectors</button>
+      <button role="tab" id="tabMgr" data-tab="mgr" aria-controls="pMgr" aria-selected="false" tabindex="-1">Management LLM</button>
+    </div>
+    <div class="mbody" id="pConn" role="tabpanel" aria-labelledby="tabConn">
+      <div class="sub">Agents this hub talks to. Credentials are never shown.</div>
+      <div id="connlist"></div>
+    </div>
+    <div class="mbody" id="pMgr" role="tabpanel" aria-labelledby="tabMgr" hidden>
+      <p class="sub">Sorts chats into projects. It only suggests; you accept.</p>
       <label class="chk"><input type="checkbox" id="mgOn"> Enabled</label>
-      <label class="fld">Base URL (OpenAI-compatible, ending in /v1)<input id="mgUrl" placeholder="http://litellm.example:4000/v1" autocomplete="off" spellcheck="false"></label>
+      <label class="fld">Base URL (ends in /v1)<input id="mgUrl" placeholder="http://litellm.example:4000/v1" autocomplete="off" spellcheck="false"></label>
       <label class="fld">Model<input id="mgModel" placeholder="a small, cheap model" autocomplete="off" spellcheck="false"></label>
-      <label class="fld">API key: the NAME of an environment variable on the hub (never the key itself)<input id="mgEnv" placeholder="REMUDA_MANAGER_KEY" autocomplete="off" spellcheck="false"></label>
+      <label class="fld">Key env var (its name only, never the key)<input id="mgEnv" placeholder="REMUDA_MANAGER_KEY" autocomplete="off" spellcheck="false"></label>
       <div class="sub" id="mgKey"></div>
       <label class="fld">Characters sent per message<input id="mgMax" type="number" min="50" max="4000" step="50"></label>
       <div class="mrow"><button id="mgTest">Test connection</button><span id="mgTestR" class="sub"></span></div>
       <div id="mgErr" class="err"></div>
       <div class="sub" id="mgSrc"></div>
     </div>
-    <div class="mfoot"><button id="mgProj" class="ghost">Projects…</button><button id="mgOrg" class="ghost">Organize chats…</button><span class="sp"></span><span id="mgSaved" class="sub"></span><button id="mgSave" class="primary">Save</button></div>
+    <div class="mfoot" id="gfoot" hidden><span class="sp"></span><span id="mgSaved" class="sub"></span><button id="mgSave" class="primary">Save</button></div>
   </div>
 </div>
 <div id="om" class="ov" hidden>
@@ -246,9 +269,8 @@
   </div>
 </div>
 <div id="chat">
-  <header id="bar"><button id="back" class="ghost" hidden>← Back</button><button id="menu" class="ghost">☰</button><strong id="title"></strong><div class="grp"><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
+  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><div class="grp"><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
   <main id="log"><div class="col" id="msgs"></div><div class="col"><div id="live"><i></i><span id="livetx"></span></div></div></main>
-  <section id="conn"><div class="col" id="connlist"></div></section>
   <footer id="foot"><div class="col">
     <textarea id="input" rows="1" placeholder="Message the agent  (Enter to send, Shift+Enter for a new line)"></textarea>
     <button id="send" class="primary">Send</button><button id="nudge" hidden title="Poke the agent if it looks stuck">Nudge</button><button id="stop" hidden>Stop</button>
@@ -268,7 +290,7 @@ const urlToken = new URLSearchParams(location.search).get('token');
 if (urlToken) { store.set('hubToken', urlToken); history.replaceState(null, '', location.pathname + location.hash); }
 let token = store.get('hubToken');
 let threadId = null, agents = [], follower = null, els = {}, threadList = [], runOpen = false;
-let projects = [], prevThread = null, inConn = false, dragging = false, threadAgent = null;
+let projects = [], dragging = false, threadAgent = null, projRestored = false;
 let seen = (() => { try { return JSON.parse(store.get('seen') || '{}'); } catch { return {}; } })(); // chat id -> last event number you have seen
 let seenTimer = null;
 function noteSeen(id, seq) { if (seq > (seen[id] || 0)) { seen[id] = seq; clearTimeout(seenTimer); seenTimer = setTimeout(() => store.set('seen', JSON.stringify(seen)), 400); } }
@@ -528,17 +550,16 @@ async function follow(id, agentId) {
 }
 
 // ---- views ----
-function setView(v) { // 'chat' | 'conn'
-  const c = v === 'conn'; $('log').style.display = c ? 'none' : ''; $('foot').style.display = c ? 'none' : ''; $('conn').style.display = c ? 'block' : 'none';
-  $('bar').style.display = c || threadId ? 'flex' : 'none'; if (c) { $('title').textContent = 'Connectors'; $('sub').textContent = ''; }
-  inConn = c; $('back').hidden = !c; $('movew').hidden = c || !threadId; document.body.classList.remove('nav'); document.body.classList.toggle('inchat', !c && !!threadId);
+function setView() { // the chat bar and the move-to-project picker follow whether a chat is open
+  $('bar').style.display = threadId ? 'flex' : 'none'; $('movew').hidden = !threadId;
+  document.body.classList.remove('nav'); document.body.classList.toggle('inchat', !!threadId);
 }
 function clearLog(agent) { $('msgs').replaceChildren(); els = { agent: agent ?? $('agent').value }; endRun(); }
 
 function newChat(projectId) {
   if (location.hash) history.replaceState(null, '', location.pathname);
   follower?.abort(); threadId = null; threadAgent = null; clearLog(); setView('chat'); markActive();
-  $('proj').value = typeof projectId === 'string' && projects.some((p) => p.id === projectId) ? projectId : '';
+  if (typeof projectId === 'string' && projects.some((p) => p.id === projectId)) $('proj').value = projectId; // a project's + uses that project; otherwise keep the last choice
   const hero = el('div', 'hero'); hero.append(el('h1', '', 'What should we work on?'), el('p', '', 'Pick an agent to start a new conversation.'));
   const cards = el('div', 'cards');
   for (const a of agents) { const c = el('div', 'card'); c.append(avatar(a.id), el('b', '', a.name), el('small', '', a.type)); c.onclick = () => { $('agent').value = a.id; $('input').focus(); for (const x of cards.children) x.style.borderColor = ''; c.style.borderColor = 'var(--acc)'; }; cards.append(c); }
@@ -553,8 +574,8 @@ function markActive() { for (const b of document.querySelectorAll('.th')) b.clas
 const patchThread = (id, projectId) => api(`/api/threads/${id}`, { method: 'PATCH', body: JSON.stringify({ projectId }) });
 function syncMove(t) { // header picker + new-chat picker follow the current data
   const opts = [new Option('No project', ''), ...projects.map((p) => new Option(p.name, p.id))];
-  $('move').replaceChildren(...opts); $('move').value = t?.projectId || ''; $('movew').hidden = inConn || !t;
-  const keep = $('proj').value;
+  $('move').replaceChildren(...opts); $('move').value = t?.projectId || ''; $('movew').hidden = !t;
+  const keep = $('proj').value || (projRestored ? '' : store.get('lastProj')); projRestored = true;
   $('proj').replaceChildren(new Option('No project', ''), ...projects.map((p) => new Option(p.name, p.id)));
   $('proj').value = projects.some((p) => p.id === keep) ? keep : '';
 }
@@ -611,7 +632,7 @@ function doJump() {
 function openHit(h) {
   const t = threadList.find((x) => x.id === h.threadId); if (!t) return;
   jump = h.seq == null ? null : { seq: h.seq };
-  if (threadId === t.id && !inConn) return jump && doJump();
+  if (threadId === t.id) return jump && doJump();
   openThread(t);
 }
 const searchOpen = () => !$('sm').hidden;
@@ -663,21 +684,35 @@ let mgr = { enabled: false, ready: false };
 const modalOpen = () => !$('gm').hidden || !$('om').hidden || !$('pm').hidden || searchOpen();
 async function loadSettings() {
   try { const r = await api('/api/settings'); if (r.ok) mgr = (await r.json()).manager; } catch {}
-  $('orgbtn').hidden = !mgr.ready;
+  orgState();
+}
+function orgState() { // Organize is always visible; greyed with a hint until the management LLM is ready
+  const on = !!mgr.ready; $('orgbtn').classList.toggle('off', !on); $('orgbtn').setAttribute('aria-disabled', on ? 'false' : 'true');
+  $('orghint').hidden = on;
 }
 const mgrForm = () => ({ enabled: $('mgOn').checked, baseUrl: $('mgUrl').value.trim(), model: $('mgModel').value.trim(), apiKeyEnv: $('mgEnv').value.trim(), maxChars: $('mgMax').value ? Number($('mgMax').value) : undefined });
 function keyLine() {
   const n = $('mgEnv').value.trim();
   $('mgKey').textContent = !n ? 'No key: the endpoint is called without one.'
-    : mgr.apiKeyEnv === n ? (mgr.keySet ? `${n} is set on the hub.` : `${n} is NOT set on the hub: add it to the hub's environment and restart it.`)
+    : mgr.apiKeyEnv === n ? (mgr.keySet ? `${n} is set on the hub.` : `${n} is NOT set in the hub environment.`)
     : 'Save to check whether this variable is set on the hub.';
 }
-async function openSettings() {
+const TABS = { conn: 'pConn', mgr: 'pMgr' };
+let setTab = 'conn';
+function showTab(tab) {
+  setTab = tab;
+  for (const b of document.querySelectorAll('#gm [role=tab]')) { const on = b.dataset.tab === tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
+  for (const [k, id] of Object.entries(TABS)) $(id).hidden = k !== tab;
+  $('gfoot').hidden = tab !== 'mgr';
+  if (tab === 'conn') renderConnectors();
+}
+async function openSettings(tab) {
   await loadSettings();
   $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgMax').value = mgr.maxChars || 400;
   $('mgErr').textContent = ''; $('mgTestR').textContent = ''; $('mgSaved').textContent = ''; keyLine();
-  $('mgSrc').textContent = mgr.source === 'saved' ? 'These settings are saved in this hub and override the config file.' : mgr.source === 'config' ? 'Showing the values from the hub config file. Saving stores your own in the hub.' : 'Nothing is configured yet.';
-  $('mgOrg').disabled = !mgr.ready; $('gm').hidden = false; $('mgOn').focus();
+  $('mgSrc').textContent = mgr.source === 'saved' ? 'Saved in this hub; overrides the config file.' : mgr.source === 'config' ? 'From the config file; Save stores your own.' : 'Not configured yet.';
+  $('gm').hidden = false; showTab(typeof tab === 'string' ? tab : setTab);
+  (setTab === 'mgr' ? $('mgOn') : document.querySelector('#gm [role=tab][aria-selected=true]')).focus();
 }
 const closeSettings = () => { $('gm').hidden = true; };
 $('mgEnv').oninput = keyLine;
@@ -693,13 +728,17 @@ $('mgSave').onclick = async () => {
   $('mgErr').textContent = ''; $('mgSaved').textContent = '';
   const r = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ manager: mgrForm() }) }); const j = await r.json();
   if (!r.ok) return ($('mgErr').textContent = j.error || 'Could not save');
-  mgr = j.manager; $('orgbtn').hidden = !mgr.ready; $('mgOrg').disabled = !mgr.ready; keyLine(); $('mgSaved').textContent = 'Saved';
-  $('mgSrc').textContent = 'These settings are saved in this hub and override the config file.';
+  mgr = j.manager; orgState(); keyLine(); $('mgSaved').textContent = 'Saved';
+  $('mgSrc').textContent = 'Saved in this hub; overrides the config file.';
 };
-$('setbtn').onclick = openSettings; $('gclose').onclick = closeSettings;
+$('setbtn').onclick = () => openSettings(); $('gclose').onclick = closeSettings;
+for (const b of document.querySelectorAll('#gm [role=tab]')) b.onclick = () => { showTab(b.dataset.tab); b.focus(); };
+document.querySelector('#gm [role=tablist]').onkeydown = (e) => { // arrows, Home and End move between the tabs
+  const tabs = [...document.querySelectorAll('#gm [role=tab]')]; let i = tabs.findIndex((b) => b.dataset.tab === setTab);
+  if (e.key === 'ArrowRight') i = (i + 1) % tabs.length; else if (e.key === 'ArrowLeft') i = (i + tabs.length - 1) % tabs.length; else if (e.key === 'Home') i = 0; else if (e.key === 'End') i = tabs.length - 1; else return;
+  e.preventDefault(); showTab(tabs[i].dataset.tab); tabs[i].focus();
+};
 $('gm').onmousedown = (e) => { if (e.target === $('gm')) closeSettings(); };
-$('mgOrg').onclick = () => { closeSettings(); openOrganize(); };
-$('mgProj').onclick = () => { closeSettings(); openProjects(false); };
 
 // ---- projects: create, rename and delete in a modal ----
 let pEdit = null, pConfirm = null;
@@ -749,7 +788,7 @@ $('pform').onsubmit = async (e) => {
   if (!r.ok) { const j = await r.json().catch(() => ({})); $('perr').textContent = j.error || 'Could not create the project'; return; }
   const p = await r.json(); collapsed.delete(p.id); $('pnew').value = ''; await refreshThreads(); $('proj').value = p.id; drawProjects(); $('pnew').focus();
 };
-$('newproj').onclick = () => openProjects(true); $('manproj').onclick = () => openProjects(false);
+$('projbtn').onclick = () => openProjects(false);
 $('pclose').onclick = closeProjects; $('pm').onmousedown = (e) => { if (e.target === $('pm')) closeProjects(); };
 
 // ---- organize chats: a background job of suggestions that you accept or dismiss ----
@@ -813,17 +852,17 @@ $('oall').onclick = async () => {
   for (const r of job.results.filter((x) => pending(x) && x.confidence >= thr)) await patchThread(r.threadId, r.project.id);
   await refreshThreads(); drawJob();
 };
-$('orgbtn').onclick = openOrganize; $('oclose').onclick = closeOrganize;
+$('orgbtn').onclick = () => (mgr.ready ? openOrganize() : openSettings('mgr')); $('oclose').onclick = closeOrganize;
 $('om').onmousedown = (e) => { if (e.target === $('om')) closeOrganize(); };
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  if (!$('fabcard').hidden && !modalOpen()) { e.preventDefault(); fab(false); return; }
   if (!$('pm').hidden) { e.preventDefault(); closeProjects(); } else if (!$('om').hidden) { e.preventDefault(); closeOrganize(); } else if (!$('gm').hidden) { e.preventDefault(); closeSettings(); }
 });
 
-async function showConnectors() {
-  if (!inConn) prevThread = threadId ? threadList.find((t) => t.id === threadId) || null : null;
-  history.replaceState(null, '', '#connectors'); threadId = null; markActive(); setView('conn'); const list = $('connlist'); list.replaceChildren(el('h2', '', 'Connectors'), el('p', 'sub', 'Agents this hub can talk to, what each one streams, and its non-secret settings. Credentials are never shown.'));
-  const r = await api('/api/connectors'); if (!r.ok) return list.append(el('div', 'err', 'Could not load connectors'));
+async function renderConnectors() {
+  const list = $('connlist'); list.replaceChildren(el('div', 'sub', 'Loading…'));
+  const r = await api('/api/connectors'); list.replaceChildren(); if (!r.ok) return list.append(el('div', 'err', 'Could not load connectors'));
   for (const c of await r.json()) {
     const card = el('div', 'cn'); const hd = el('div', 'hd'); const t = el('div');
     t.append(el('h3', '', c.name), el('div', 'sub', `${c.label} · id ${c.id} · type ${c.type}`));
@@ -845,7 +884,7 @@ async function showConnectors() {
 async function send() {
   const message = $('input').value.trim(); if (!message || runOpen) return;
   $('input').value = ''; autosize();
-  const fresh = !threadId;
+  const fresh = !threadId; if (fresh) remember();
   const r = await api('/api/runs', { method: 'POST', body: JSON.stringify({ agentId: fresh ? $('agent').value : threadAgent, threadId, message, projectId: fresh ? ($('proj').value || null) : undefined }) });
   if (r.status === 401) return showLogin('Token rejected');
   const out = await r.json();
@@ -863,13 +902,13 @@ async function boot() {
   if (r.status === 401) return showLogin(token ? 'Token rejected' : '');
   agents = await r.json();
   $('agent').replaceChildren(...agents.map((a) => new Option(a.name, a.id)));
+  { const la = store.get('lastAgent'); if (la && agents.some((a) => a.id === la)) $('agent').value = la; }
   $('login').style.display = 'none';
   await refreshThreads(); loadSettings();
   const h = location.hash;
-  if (h === '#connectors') return showConnectors();
   const want = h.startsWith('#t=') && threadList.find((t) => t.id === h.slice(3));
-  if (want) return openThread(want);
-  if (!threadId) newChat();
+  if (want) openThread(want); else if (!threadId) newChat();
+  if (h === '#connectors') { history.replaceState(null, '', location.pathname); openSettings('conn'); }
 }
 
 $('loginform').onsubmit = (e) => { e.preventDefault(); token = $('tokenin').value.trim(); store.set('hubToken', token); $('tokenin').value = ''; boot(); };
@@ -881,7 +920,13 @@ $('nudge').onclick = async () => {
   try { const r = await api(`/api/threads/${threadId}/nudge`, { method: 'POST' }); if (!r.ok) { const j = await r.json().catch(() => ({})); live(j.error || 'Nudge failed'); } }
   finally { setTimeout(() => (b.disabled = false), 1500); }
 };
-$('new').onclick = () => newChat($('proj').value || undefined); $('connbtn').onclick = showConnectors;
+// New chat: a floating button that unfolds a small card (agent, project, Start chat); it remembers the last choices
+const remember = () => { store.set('lastAgent', $('agent').value); store.set('lastProj', $('proj').value); };
+function fab(open) { $('fabcard').hidden = !open; $('fabbtn').setAttribute('aria-expanded', String(open)); if (open) $('agent').focus(); }
+$('fabbtn').onclick = () => fab($('fabcard').hidden);
+$('agent').onchange = remember; $('proj').onchange = remember;
+document.addEventListener('pointerdown', (e) => { if (!$('fabcard').hidden && !$('fab').contains(e.target)) fab(false); });
+$('new').onclick = () => { remember(); fab(false); newChat($('proj').value || undefined); };
 (() => { // sidebar width: drag the right edge, remembered per browser, double-click resets
   const MIN = 240, MAX = 560, DEF = 320, root = document.documentElement;
   const set = (w, save) => { w = Math.max(MIN, Math.min(MAX, Math.round(w))); root.style.setProperty('--sw', w + 'px'); if (save) store.set('sw', String(w)); };
@@ -893,8 +938,6 @@ $('new').onclick = () => newChat($('proj').value || undefined); $('connbtn').onc
 })();
 setInterval(() => { if (!document.hidden && !dragging && token && $('login').style.display !== 'flex') refreshThreads(); }, 4000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && token) refreshThreads(); });
-$('back').onclick = () => (prevThread ? openThread(prevThread) : newChat());
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && inConn && !modalOpen()) $('back').click(); });
 $('move').onchange = async () => { if (!threadId) return; await patchThread(threadId, $('move').value || null); await refreshThreads(); };
 $('menu').onclick = () => document.body.classList.toggle('nav');
 $('input').oninput = autosize;

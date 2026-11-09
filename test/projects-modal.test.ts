@@ -6,14 +6,15 @@ import { test } from 'node:test';
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
 const between = (from: string, to: string) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
 
-test('projects are managed in a modal, opened from "+ Project", the pencil and Settings', () => {
+test('projects are managed in a modal, opened from the Projects button in the sidebar', () => {
   const pm = between('<div id="pm"', '<div id="chat">');
   assert.match(pm, /role="dialog" aria-modal="true" aria-label="Projects"/);
   for (const id of ['pform', 'pnew', 'plist', 'pclose', 'perr']) assert.ok(pm.includes(`id="${id}"`), id);
   assert.match(pm, /Deleting a project never deletes its chats/);
-  assert.match(html, /<button id="newproj"[^>]*>\+ Project<\/button><button id="manproj"[^>]*aria-label="Manage projects"/);
-  assert.match(html, /\$\('newproj'\)\.onclick = \(\) => openProjects\(true\); \$\('manproj'\)\.onclick = \(\) => openProjects\(false\)/);
-  assert.match(html, /\$\('mgProj'\)\.onclick = \(\) => \{ closeSettings\(\); openProjects\(false\); \}/, 'Settings links to it');
+  assert.match(html, /<button id="projbtn"[^>]*aria-label="Projects">Projects<\/button>/, 'one sidebar button, named Projects');
+  assert.ok(!html.includes('id="newproj"') && !html.includes('id="manproj"'), 'the +Project and pencil duplicates are gone');
+  assert.match(html, /\$\('projbtn'\)\.onclick = \(\) => openProjects\(false\)/);
+  assert.ok(!html.includes('mgProj'), 'Settings no longer links to Projects');
 });
 
 test('no more prompt() or confirm() dialogs for projects, and no inline rename or delete buttons', () => {

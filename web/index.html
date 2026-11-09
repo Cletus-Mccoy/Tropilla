@@ -264,6 +264,8 @@
   #ojump { align-self:flex-start; } #ojump[hidden] { display:none; }
   #odone > summary { cursor:pointer; color:var(--mut); font-size:13px; font-weight:600; padding:6px 2px; user-select:none; } #odone[open] > summary { margin-bottom:8px; } #odone[hidden] { display:none; } #odl { display:flex; flex-direction:column; gap:8px; }
   .orow.fresh { animation:fresh 3.2s ease-out; } @keyframes fresh { from { box-shadow:0 0 0 2px color-mix(in srgb, var(--acc) 55%, transparent); background:color-mix(in srgb, var(--acc) 14%, var(--card)); } to { box-shadow:0 0 0 2px transparent; } }
+  #sugbar { display:flex; align-items:center; gap:10px; padding:8px 20px; border-bottom:1px solid var(--line); background:color-mix(in srgb, var(--acc) 7%, var(--bg)); font-size:13.5px; } #sugbar[hidden] { display:none; } #sugbar > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #autottl { height:auto; margin-left:8px; flex-shrink:0; } #autottl[hidden] { display:none; } header .grp #sugbtn[hidden] { display:none; }
   .asec { display:flex; flex-direction:column; gap:10px; padding:14px; border:1px solid var(--line); border-radius:var(--r-lg); background:color-mix(in srgb, var(--card) 55%, transparent); }
   .asec .ah { display:flex; align-items:baseline; justify-content:space-between; gap:10px; } .asec .ah strong { font-size:14px; font-weight:650; } #alist { display:flex; flex-direction:column; gap:8px; }
   .fld.rng b { color:var(--fg); font-weight:650; } input[type=range] { padding:0; height:24px; accent-color:var(--acc); background:none; border:0; box-shadow:none; }
@@ -278,7 +280,7 @@
 </head>
 <body>
 <aside>
-  <div class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/mark-on-dark.png"><img class="brandmark" src="/assets/mark-on-light.png" alt="" width="71" height="32"></picture><span class="bn">Remuda<small>Multi-agent harness</small></span></div>
+  <div class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/mark-on-dark.png"><img class="brandmark" src="/assets/mark-on-light.png" alt="" width="71" height="32"></picture><span class="bn"><span data-product>Remuda</span><small>Multi-agent harness</small></span></div>
   <div class="sidenav">
     <button id="srchbtn" class="navbtn" title="Search chats (Ctrl+K or /)" aria-label="Search chats"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
     <button id="setbtn" class="navbtn" title="Settings: connectors, management LLM, projects" aria-label="Settings"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6"/></svg><span>Settings</span></button>
@@ -326,10 +328,12 @@
       <div class="sub" id="mgKey"></div>
       <label class="fld">Characters sent per message<input id="mgMax" type="number" min="50" max="4000" step="50"></label>
       <div class="asec" id="agSec">
-        <div class="ah"><strong>Auto-organize</strong><span class="sub" id="agStat"></span></div>
+        <div class="ah"><strong>Automatic housekeeping</strong><span class="sub" id="agStat"></span></div>
         <label class="chk"><input type="checkbox" id="agOn"> Sort chats automatically</label>
         <label class="fld rng"><span>Only at or above <b id="agThrV">90%</b> confidence</span><input id="agThr" type="range" min="50" max="100" step="5" value="90" aria-label="Confidence threshold in percent"></label>
         <div class="sub">Moves quiet chats into existing projects, never creates one. Lower confidence stays in Organize.</div>
+        <label class="chk"><input type="checkbox" id="atOn"> Rename chats automatically</label>
+        <div class="sub">Gives chats with a placeholder title a short one. Never overwrites a title you set.</div>
       </div>
       <div class="mrow"><button id="mgTest">Test connection</button><span id="mgTestR" class="sub"></span></div>
       <div id="mgErr" class="err"></div>
@@ -375,7 +379,8 @@
   </div>
 </div>
 <div id="chat">
-  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><div class="grp"><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="Sorted into this project automatically. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
+  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><button id="autottl" class="autotag" hidden title="Named automatically. Click to restore the previous title.">auto title · undo</button><div class="grp"><button id="sugbtn" class="ghost mini" hidden title="Ask the management LLM for a short title">Suggest title</button><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="Sorted into this project automatically. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
+  <div id="sugbar" hidden><span id="sugtx"></span><button id="sugok" class="primary mini" hidden>Rename</button><button id="sugno" class="ghost mini">Dismiss</button></div>
   <main id="log"><div class="col" id="msgs"></div><div class="col"><div id="live"><i></i><span id="livetx"></span></div></div></main>
   <footer id="foot"><div class="col">
     <textarea id="input" rows="1" placeholder="Message the agent  (Enter to send, Shift+Enter for a new line)"></textarea>
@@ -389,6 +394,8 @@
   <button class="primary">Sign in</button><span id="loginerr" class="err"></span>
 </form></div>
 <script>
+const PRODUCT_NAME = 'Remuda'; // the one place in the page that spells the product name; src/core/product.ts is the server's
+for (const n of document.querySelectorAll('[data-product]')) n.textContent = PRODUCT_NAME;
 const $ = (id) => document.getElementById(id);
 const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
                 set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
@@ -688,6 +695,9 @@ const patchThread = (id, projectId) => api(`/api/threads/${id}`, { method: 'PATC
 function syncMove(t) { // header picker + new-chat picker follow the current data
   const opts = [new Option('No project', ''), ...projects.map((p) => new Option(p.name, p.id))];
   $('move').replaceChildren(...opts); $('move').value = t?.projectId || ''; $('movew').hidden = !t; $('autohdr').hidden = !(t && t.projectSource === 'auto');
+  $('autottl').hidden = !(t && t.titleSource === 'auto'); $('sugbtn').hidden = !(t && mgr.ready);
+  if (t && $('title').textContent !== t.title && !$('title').isContentEditable) $('title').textContent = t.title; // an automatic rename shows up at once
+  if (!t) $('sugbar').hidden = true;
   const keep = $('proj').value || (projRestored ? '' : store.get('lastProj')); projRestored = true;
   $('proj').replaceChildren(new Option('No project', ''), ...projects.map((p) => new Option(p.name, p.id)));
   $('proj').value = projects.some((p) => p.id === keep) ? keep : '';
@@ -726,6 +736,33 @@ function toast(text, actionLabel, onAction) {
   const x = el('button', 'ghost mini', '✕'); x.setAttribute('aria-label', 'Dismiss'); x.onclick = () => t.remove(); t.append(x);
   $('toasts').append(t); setTimeout(() => t.remove(), 9000);
 }
+let sugFor = null, sugTitle = '';
+async function suggestTitle() {
+  if (!threadId) return; const id = threadId; sugFor = id; sugTitle = '';
+  $('sugbtn').disabled = true; $('sugbar').hidden = false; $('sugtx').textContent = 'Thinking of a title…'; $('sugok').hidden = true;
+  try {
+    const r = await api('/api/manage/suggest-title', { method: 'POST', body: JSON.stringify({ threadId: id }) }); const j = await r.json().catch(() => ({}));
+    if (id !== threadId) return;
+    if (!r.ok) $('sugtx').textContent = j.error || 'Could not suggest a title';
+    else if (!j.title) $('sugtx').textContent = 'No good title came to mind.';
+    else { sugTitle = j.title; $('sugtx').textContent = `Suggested title: ${j.title}`; $('sugok').hidden = false; }
+  } catch (e) { $('sugtx').textContent = 'Could not suggest a title: ' + e.message; } finally { $('sugbtn').disabled = false; }
+}
+$('sugbtn').onclick = suggestTitle;
+$('sugno').onclick = () => { $('sugbar').hidden = true; };
+$('sugok').onclick = async () => { // applying a suggestion is the user's own rename
+  if (!sugFor || !sugTitle) return; await api(`/api/threads/${sugFor}`, { method: 'PATCH', body: JSON.stringify({ title: sugTitle }) });
+  $('sugbar').hidden = true; await refreshThreads();
+};
+async function undoTitle(changeId) {
+  const r = await api(`/api/auto/titles/${changeId}/undo`, { method: 'POST' }); const j = await r.json().catch(() => ({}));
+  toast(r.ok ? 'Title restored. It will not be renamed automatically again.' : (j.error || 'Could not undo')); await refreshThreads();
+}
+$('autottl').onclick = async () => { // restore the title that was replaced automatically on this chat
+  const r = await api('/api/auto/titles?limit=50'); if (!r.ok) return;
+  const c = (await r.json()).titles.find((x) => x.threadId === threadId && !x.undoneAt); if (c) undoTitle(c.id);
+};
+let titleSeen = null;
 let autoSeen = null;
 async function pollAutoMoves() { // a short toast, with Undo, when the background sorter filed something
   try {
@@ -735,13 +772,20 @@ async function pollAutoMoves() { // a short toast, with Undo, when the backgroun
     if (!moves.length) return; autoSeen = moves[0].id;
     for (const m of moves.slice(0, 3).reverse()) toast(`Sorted “${m.title}” into ${m.projectName}`, 'Undo', () => undoMove(m.id));
   } catch {}
+  try { // renames the background titler made
+    const r = await api('/api/auto/titles?limit=10' + (titleSeen ? `&after=${titleSeen}` : '')); if (!r.ok) return;
+    const { titles } = await r.json();
+    if (titleSeen === null) { titleSeen = titles[0]?.id ?? 0; return; }
+    if (!titles.length) return; titleSeen = titles[0].id;
+    for (const c of titles.slice(0, 3).reverse()) toast(`Renamed “${c.oldTitle.slice(0, 40)}” to “${c.newTitle}”`, 'Undo', () => undoTitle(c.id));
+  } catch {}
 }
 async function refreshThreads() {
   const [r, pr] = await Promise.all([api('/api/threads'), api('/api/projects')]); if (!r.ok) return;
   threadList = await r.json(); projects = pr.ok ? await pr.json() : [];
   if (store.get('seenInit') !== '1') { for (const t of threadList) if (!(t.id in seen)) seen[t.id] = t.lastSeq; store.set('seen', JSON.stringify(seen)); store.set('seenInit', '1'); } // existing chats start as read
   const unread = threadList.filter((t) => ledState(t) === 'unread').length;
-  document.title = (unread ? `(${unread}) ` : '') + 'Remuda';
+  document.title = (unread ? `(${unread}) ` : '') + PRODUCT_NAME;
   drawThreads(); pollAutoMoves();
 }
 function drawThreads() {
@@ -834,10 +878,10 @@ function orgState() { // Organize is always visible; greyed with a hint until th
 }
 const agLabel = () => {
   $('agThrV').textContent = $('agThr').value + '%';
-  const a = mgr.auto; $('agStat').textContent = mgr.autoOrganize && a ? `Sorted ${a.moved}${a.failed ? ` · ${a.failed} failed` : ''}` : '';
+  const a = mgr.auto; $('agStat').textContent = (mgr.autoOrganize || mgr.autoTitle) && a ? [mgr.autoOrganize && `Sorted ${a.moved}`, mgr.autoTitle && `Renamed ${a.renamed}`, a.failed && `${a.failed} failed`].filter(Boolean).join(' · ') : '';
 };
 $('agThr').oninput = agLabel;
-const mgrForm = () => ({ enabled: $('mgOn').checked, baseUrl: $('mgUrl').value.trim(), model: $('mgModel').value.trim(), apiKeyEnv: $('mgEnv').value.trim(), maxChars: $('mgMax').value ? Number($('mgMax').value) : undefined, autoOrganize: $('agOn').checked, autoThreshold: Number($('agThr').value) });
+const mgrForm = () => ({ enabled: $('mgOn').checked, baseUrl: $('mgUrl').value.trim(), model: $('mgModel').value.trim(), apiKeyEnv: $('mgEnv').value.trim(), maxChars: $('mgMax').value ? Number($('mgMax').value) : undefined, autoOrganize: $('agOn').checked, autoTitle: $('atOn').checked, autoThreshold: Number($('agThr').value) });
 function keyLine() {
   const n = $('mgEnv').value.trim();
   $('mgKey').textContent = !n ? 'No key: the endpoint is called without one.'
@@ -855,7 +899,7 @@ function showTab(tab) {
 }
 async function openSettings(tab) {
   await loadSettings();
-  $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgMax').value = mgr.maxChars || 400; $('agOn').checked = !!mgr.autoOrganize; $('agThr').value = mgr.autoThreshold || 90; agLabel();
+  $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgMax').value = mgr.maxChars || 400; $('agOn').checked = !!mgr.autoOrganize; $('atOn').checked = !!mgr.autoTitle; $('agThr').value = mgr.autoThreshold || 90; agLabel();
   $('mgErr').textContent = ''; $('mgTestR').textContent = ''; $('mgSaved').textContent = ''; keyLine();
   $('mgSrc').textContent = mgr.source === 'saved' ? 'Saved in this hub; overrides the config file.' : mgr.source === 'config' ? 'From the config file; Save stores your own.' : 'Not configured yet.';
   $('gm').hidden = false; showTab(typeof tab === 'string' ? tab : setTab);

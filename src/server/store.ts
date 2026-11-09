@@ -14,7 +14,10 @@ export type ThreadRow = {
   projectSource: ProjectSource;
   /** The user dismissed or undid an automatic sort: never auto-sort this chat again. */
   autoDismissed: boolean;
+  /** Who named the chat: the user, the auto-titler, or nobody (the first words of the first message). */
+  titleSource: 'user' | 'auto' | 'default';
 };
+export type TitleChange = { id: number; ts: number; threadId: string; oldTitle: string; newTitle: string; undoneAt: number | null };
 export type AutoMove = {
   id: number; ts: number; threadId: string; title: string; projectId: string; projectName: string; confidence: number; reason: string;
   /** Set once the user undid the move. */
@@ -41,7 +44,7 @@ const THREAD_COLS =
   'id, agent_id AS agentId, title, created_at AS createdAt, project_id AS projectId, ' +
   '(SELECT COALESCE(MAX(seq), 0) FROM events WHERE events.thread_id = threads.id) AS lastSeq, ' +
   '(SELECT COALESCE(MAX(ts), 0) FROM events WHERE events.thread_id = threads.id) AS lastAt, ' +
-  'project_source AS projectSource, auto_dismissed AS autoDismissed';
+  "project_source AS projectSource, auto_dismissed AS autoDismissed, COALESCE(title_source, 'default') AS titleSource";
 
 const toThread = (r: unknown): ThreadRow => ({ ...(r as ThreadRow), autoDismissed: !!(r as { autoDismissed: number }).autoDismissed });
 
@@ -73,6 +76,13 @@ export class Store {
     if (!cols.some((c) => c.name === 'project_source')) this.db.exec('ALTER TABLE threads ADD COLUMN project_source TEXT');
     if (!cols.some((c) => c.name === 'auto_dismissed')) this.db.exec('ALTER TABLE threads ADD COLUMN auto_dismissed INTEGER NOT NULL DEFAULT 0');
     if (!cols.some((c) => c.name === 'auto_checked_seq')) this.db.exec('ALTER TABLE threads ADD COLUMN auto_checked_seq INTEGER');
+    // Auto-title (0.6.8): who named a chat, the state last asked about, and an audit log of automatic renames.
+    if (!cols.some((c) => c.name === 'title_source')) this.db.exec('ALTER TABLE threads ADD COLUMN title_source TEXT');
+    if (!cols.some((c) => c.name === 'title_checked_seq')) this.db.exec('ALTER TABLE threads ADD COLUMN title_checked_seq INTEGER');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS title_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, thread_id TEXT NOT NULL, old_title TEXT NOT NULL, new_title TEXT NOT NULL, undone_at INTEGER);
+    `);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS auto_moves (
         id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, thread_id TEXT NOT NULL, project_id TEXT NOT NULL,
@@ -275,6 +285,72 @@ export class Store {
     this.db.prepare('UPDATE threads SET project_id=?, project_source=? WHERE id=?').run(projectId, source, threadId);
   }
 
+  /** A rename. By hand (the default) it marks the title as the user's, which the auto-titler never overwrites. */
+  setThreadTitle(threadId: string, title: string, source: 'user' | 'auto' | 'default' = 'user'): void {
+    this.db.prepare('UPDATE threads SET title=?, title_source=? WHERE id=?').run(title.slice(0, 120), source, threadId);
+  }
+
+  /** Chats whose title the auto-titler may look at: not named by the user or by it, an assistant reply, quiet, and changed since last asked. */
+  titleCandidates(settledBefore: number, limit = 10): AutoCandidate[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM (
+           SELECT id, title,
+             (SELECT COALESCE(MAX(seq), 0) FROM events e WHERE e.thread_id = threads.id) AS lastSeq,
+             (SELECT COALESCE(MAX(ts), 0) FROM events e WHERE e.thread_id = threads.id) AS lastAt,
+             title_checked_seq AS checked, created_at
+           FROM threads
+           WHERE (title_source IS NULL OR title_source = 'default')
+             AND EXISTS (SELECT 1 FROM events e WHERE e.thread_id = threads.id AND e.type IN ('TEXT_MESSAGE_START', 'TEXT_MESSAGE_SNAPSHOT'))
+         ) WHERE lastAt <= ? AND (checked IS NULL OR lastSeq > checked)
+         ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(settledBefore, limit) as AutoCandidate[];
+  }
+
+  markTitleChecked(threadId: string, seq: number): void {
+    this.db.prepare('UPDATE threads SET title_checked_seq=? WHERE id=?').run(seq, threadId);
+  }
+
+  /** Rename a chat on the auto-titler's say-so, and log the old title. Refuses a title the user set, or no change. */
+  autoTitle(threadId: string, newTitle: string): TitleChange | undefined {
+    const t = this.getThread(threadId);
+    if (!t || t.titleSource === 'user' || t.titleSource === 'auto' || !newTitle.trim() || newTitle === t.title) return undefined;
+    this.db.exec('BEGIN');
+    try {
+      const r = this.db.prepare("UPDATE threads SET title=?, title_source='auto' WHERE id=? AND (title_source IS NULL OR title_source='default')").run(newTitle.slice(0, 120), threadId);
+      if (Number(r.changes) !== 1) { this.db.exec('ROLLBACK'); return undefined; }
+      const ins = this.db.prepare('INSERT INTO title_changes (ts, thread_id, old_title, new_title) VALUES (?,?,?,?)').run(Date.now(), threadId, t.title, newTitle.slice(0, 120));
+      this.db.exec('COMMIT');
+      return this.getTitleChange(Number(ins.lastInsertRowid));
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  getTitleChange(id: number): TitleChange | undefined {
+    return this.db.prepare('SELECT id, ts, thread_id AS threadId, old_title AS oldTitle, new_title AS newTitle, undone_at AS undoneAt FROM title_changes WHERE id=?').get(id) as TitleChange | undefined;
+  }
+
+  listTitleChanges(limit = 30, afterId = 0): TitleChange[] {
+    return this.db
+      .prepare('SELECT id, ts, thread_id AS threadId, old_title AS oldTitle, new_title AS newTitle, undone_at AS undoneAt FROM title_changes WHERE id > ? ORDER BY id DESC LIMIT ?')
+      .all(afterId, Math.min(100, Math.max(1, limit))) as TitleChange[];
+  }
+
+  /** Restore the old title and mark it as the user's, so the auto-titler does not rename the chat again. */
+  undoTitleChange(id: number): { ok: true; change: TitleChange } | { ok: false; status: 404 | 409; error: string } {
+    const c = this.getTitleChange(id);
+    if (!c) return { ok: false, status: 404, error: 'unknown automatic rename' };
+    if (c.undoneAt) return { ok: false, status: 409, error: 'already undone' };
+    const t = this.getThread(c.threadId);
+    if (!t || t.title !== c.newTitle || t.titleSource !== 'auto') return { ok: false, status: 409, error: 'the chat was renamed since, so there is nothing to undo' };
+    this.setThreadTitle(c.threadId, c.oldTitle, 'user');
+    this.db.prepare('UPDATE title_changes SET undone_at=? WHERE id=?').run(Date.now(), id);
+    return { ok: true, change: this.getTitleChange(id)! };
+  }
+
   setAutoDismissed(threadId: string, dismissed: boolean): void {
     this.db.prepare('UPDATE threads SET auto_dismissed=? WHERE id=?').run(dismissed ? 1 : 0, threadId);
   }
@@ -360,7 +436,7 @@ export class Store {
     this.db
       .prepare('INSERT INTO threads (id, agent_id, title, created_at, project_id, project_source) VALUES (?,?,?,?,?,?)')
       .run(id, agentId, title.slice(0, 80), createdAt, projectId, projectId ? 'user' : null);
-    return { id, agentId, title: title.slice(0, 80), createdAt, projectId, lastSeq: 0, lastAt: 0, projectSource: projectId ? 'user' : null, autoDismissed: false };
+    return { id, agentId, title: title.slice(0, 80), createdAt, projectId, lastSeq: 0, lastAt: 0, projectSource: projectId ? 'user' : null, autoDismissed: false, titleSource: 'default' };
   }
 
   getThread(id: string): ThreadRow | undefined {

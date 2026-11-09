@@ -14,8 +14,21 @@ export type SuggestProjectInput = {
 };
 export type ProjectSuggestion = { projectId: string | null; confidence: number; reason: string };
 
+export type SuggestTitleInput = { title: string; turns: { role: 'user' | 'assistant'; text: string }[] };
+
+/** A model's title, cleaned: one line, no quotes or markdown, at most 6 words and 60 characters; undefined when nothing usable. */
+export function cleanTitle(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  let s = raw.split('\n')[0]!.replace(/[*_`#>]/g, '').replace(/^[\s"'“”‘’«»]+|[\s"'“”‘’«»]+$/g, '').replace(/[.:;,!\s]+$/g, '').replace(/\s+/g, ' ').trim();
+  const words = s.split(' ').filter(Boolean);
+  if (words.length > 6) s = words.slice(0, 6).join(' ');
+  if (!s || s.length > 60) return undefined;
+  return s;
+}
+
 export interface Manager {
   suggestProject(input: SuggestProjectInput, opts?: { signal?: AbortSignal }): Promise<ProjectSuggestion>;
+  suggestTitle(input: SuggestTitleInput, opts?: { signal?: AbortSignal }): Promise<{ title: string | null }>;
   /** A tiny round trip, to check the URL, key and model before anything real is sent. */
   ping(): Promise<{ model: string }>;
 }
@@ -24,6 +37,10 @@ const SYSTEM =
   'You file chats into projects. Answer with one JSON object and nothing else: ' +
   '{"projectId": <one of the given ids, or null if none fits>, "confidence": <0..1>, "reason": "<one short sentence>"}. ' +
   'Never invent an id. Prefer null over a weak match.';
+
+const TITLE_SYSTEM =
+  'You name chats. Answer with one JSON object and nothing else: {"title": "<a short descriptive title, at most 6 words, in the same language as the chat, no quotes, no trailing punctuation>"}. ' +
+  'Describe what the chat is about, not how it starts. If you cannot tell, use {"title": null}.';
 
 /** The first JSON object in a model answer, tolerating code fences and chatter around it. */
 export function parseJsonObject(text: string): Record<string, unknown> | undefined {
@@ -57,6 +74,12 @@ export function makeManager(cfg: ManagerConfig, env = process.env): Manager | un
     async ping() {
       const r = await complete([{ role: 'user', content: 'Reply with the single word: ok' }], undefined, { max_tokens: 8 });
       return { model: r.model };
+    },
+    async suggestTitle(input, opts) {
+      const turns = input.turns.slice(0, 4).map((x) => `${x.role}: ${clip(x.text)}`).join('\n');
+      const r = await complete([{ role: 'system', content: TITLE_SYSTEM }, { role: 'user', content: `Current title: ${clip(input.title)}\n${turns}` }], opts?.signal);
+      const out = parseJsonObject(r.text);
+      return { title: cleanTitle(out?.title) ?? null };
     },
     async suggestProject(input, opts) {
       const turns = input.turns.slice(0, 4).map((t) => `${t.role}: ${clip(t.text)}`).join('\n');

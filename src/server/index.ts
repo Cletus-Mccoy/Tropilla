@@ -10,6 +10,7 @@ import type { Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
 import { makeManager, type Manager } from '../core/manager.ts';
 import { checkAgent, describeAgent } from './describe.ts';
+import { PRODUCT_NAME } from '../core/product.ts';
 import { AutoOrganizer, type AutoOptions } from './auto-organize.ts';
 import { Jobs } from './jobs.ts';
 import { Store } from './store.ts';
@@ -38,7 +39,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
   // The management LLM: the config file gives the defaults, settings saved from the UI override them.
   // The key is only ever an env var name; it is read from the environment and never stored.
-  type SavedManager = Partial<Pick<ManagerConfig, 'enabled' | 'baseUrl' | 'model' | 'apiKeyEnv' | 'maxChars'>> & { autoOrganize?: boolean; /** percent, 50 to 100 */ autoThreshold?: number };
+  type SavedManager = Partial<Pick<ManagerConfig, 'enabled' | 'baseUrl' | 'model' | 'apiKeyEnv' | 'maxChars'>> & { autoOrganize?: boolean; autoTitle?: boolean; /** percent, 50 to 100 */ autoThreshold?: number };
   const savedManager = (): SavedManager | undefined => {
     try { const s = store.getSetting('manager'); return s ? (JSON.parse(s) as SavedManager) : undefined; } catch { return undefined; }
   };
@@ -55,14 +56,14 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   rebuildManager();
   const jobs = new Jobs();
   /** Automatic sorting is off unless the saved settings turn it on, and it needs a working management LLM. */
-  const autoSettings = () => { const a = savedManager(); return { enabled: a?.autoOrganize === true, threshold: Math.min(100, Math.max(50, a?.autoThreshold ?? 90)) / 100 }; };
+  const autoSettings = () => { const a = savedManager(); return { enabled: a?.autoOrganize === true, titles: a?.autoTitle === true, threshold: Math.min(100, Math.max(50, a?.autoThreshold ?? 90)) / 100 }; };
   const managerView = () => {
     const e = effectiveManager();
     return {
       enabled: !!e && e.enabled !== false, baseUrl: e?.baseUrl ?? '', model: e?.model ?? '', apiKeyEnv: e?.apiKeyEnv ?? '', maxChars: e?.maxChars ?? 400,
       keySet: !!(e?.apiKeyEnv && process.env[e.apiKeyEnv]), ready: !!manager, source: savedManager() ? 'saved' : cfg.manager ? 'config' : 'none',
-      autoOrganize: autoSettings().enabled, autoThreshold: Math.round(autoSettings().threshold * 100),
-      auto: { busy: auto.busy, moved: auto.stats.moved, failed: auto.stats.failed, checked: auto.stats.checked, backoffUntil: auto.backoffUntil },
+      autoOrganize: autoSettings().enabled, autoTitle: autoSettings().titles, autoThreshold: Math.round(autoSettings().threshold * 100),
+      auto: { busy: auto.busy, moved: auto.stats.moved, renamed: auto.stats.renamed, failed: auto.stats.failed, checked: auto.stats.checked, backoffUntil: auto.backoffUntil },
     };
   };
   /** Validate settings coming from the UI. Returns the cleaned object or an error message. */
@@ -85,6 +86,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       out.maxChars = n;
     }
     out.autoOrganize = m.autoOrganize === true;
+    out.autoTitle = m.autoTitle === true;
     if (m.autoThreshold !== undefined && m.autoThreshold !== null && m.autoThreshold !== '') {
       const n = Number(m.autoThreshold);
       if (!Number.isInteger(n) || n < 50 || n > 100) return 'autoThreshold must be a whole number from 50 to 100';
@@ -219,19 +221,40 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (tp && req.method === 'PATCH') {
         if (!store.getThread(tp[1]!)) return json(res, 404, { error: 'unknown thread' });
         const body = await readBody(req);
-        const hasProject = 'projectId' in body, hasDismiss = 'autoDismissed' in body;
-        if (!hasProject && !hasDismiss) return json(res, 400, { error: 'projectId or autoDismissed is required' });
+        const hasProject = 'projectId' in body, hasDismiss = 'autoDismissed' in body, hasTitle = 'title' in body;
+        if (!hasProject && !hasDismiss && !hasTitle) return json(res, 400, { error: 'projectId, autoDismissed or title is required' });
+        if (hasTitle && (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 120)) return json(res, 400, { error: 'title must be 1 to 120 characters' });
         if (hasProject && body.projectId !== null && (typeof body.projectId !== 'string' || !store.getProject(body.projectId))) {
           return json(res, 400, { error: 'projectId must be an existing project id or null' });
         }
         if (hasDismiss && typeof body.autoDismissed !== 'boolean') return json(res, 400, { error: 'autoDismissed must be true or false' });
         if (hasProject) store.setThreadProject(tp[1]!, body.projectId as string | null); // a move by hand also marks the chat as decided
         if (hasDismiss) store.setAutoDismissed(tp[1]!, body.autoDismissed as boolean);
+        if (hasTitle) store.setThreadTitle(tp[1]!, (body.title as string).trim()); // a rename by hand: the auto-titler never overwrites it
         return json(res, 200, store.getThread(tp[1]!));
       }
       if (req.method === 'GET' && path === '/api/auto/moves') {
         const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
         return json(res, 200, { moves: store.listAutoMoves(num('limit') ?? 30, num('after') ?? 0) });
+      }
+      if (req.method === 'GET' && path === '/api/auto/titles') {
+        const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
+        return json(res, 200, { titles: store.listTitleChanges(num('limit') ?? 30, num('after') ?? 0) });
+      }
+      const ut = path.match(/^\/api\/auto\/titles\/(\d+)\/undo$/);
+      if (ut && req.method === 'POST') {
+        const r = store.undoTitleChange(Number(ut[1]));
+        return r.ok ? json(res, 200, { change: r.change, thread: store.getThread(r.change.threadId) }) : json(res, r.status, { error: r.error });
+      }
+      if (req.method === 'POST' && path === '/api/manage/suggest-title') {
+        if (!manager) return json(res, 503, { error: 'the management LLM is not configured' });
+        const { threadId } = await readBody(req);
+        const th = typeof threadId === 'string' ? store.getThread(threadId) : undefined;
+        if (!th) return json(res, 404, { error: 'unknown thread' });
+        try {
+          const r = await manager.suggestTitle({ title: th.title, turns: store.history(th.id).slice(0, 4) }); // a suggestion only: the user applies it
+          return json(res, 200, { title: r.title });
+        } catch (err) { return json(res, 502, { error: String((err as Error).message) }); }
       }
       const um = path.match(/^\/api\/auto\/moves\/(\d+)\/undo$/);
       if (um && req.method === 'POST') {
@@ -410,5 +433,5 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const cfg = loadConfig(process.argv[2]);
   const { server } = await createHub(cfg);
-  server.listen(cfg.port, cfg.host, () => console.log(`remuda listening on ${cfg.host}:${cfg.port} (${cfg.agents.length} agents)`));
+  server.listen(cfg.port, cfg.host, () => console.log(`${PRODUCT_NAME.toLowerCase()} listening on ${cfg.host}:${cfg.port} (${cfg.agents.length} agents)`));
 }

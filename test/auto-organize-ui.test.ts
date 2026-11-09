@@ -11,8 +11,8 @@ test('Settings has an Auto-organize section: a toggle (saved with the other mana
   assert.match(sec, /<input type="checkbox" id="agOn"> Sort chats automatically/);
   assert.match(sec, /<input id="agThr" type="range" min="50" max="100" step="5" value="90"/, 'range 50 to 100, default 90');
   assert.match(sec, /never creates one/, 'a one-line explanation that says it only uses existing projects');
-  assert.match(html, /autoOrganize: \$\('agOn'\)\.checked, autoThreshold: Number\(\$\('agThr'\)\.value\)/, 'sent with PUT /api/settings');
-  assert.match(html, /\$\('agOn'\)\.checked = !!mgr\.autoOrganize; \$\('agThr'\)\.value = mgr\.autoThreshold \|\| 90/);
+  assert.match(html, /autoOrganize: \$\('agOn'\)\.checked, autoTitle: \$\('atOn'\)\.checked, autoThreshold: Number\(\$\('agThr'\)\.value\)/, 'sent with PUT /api/settings');
+  assert.match(html, /\$\('agOn'\)\.checked = !!mgr\.autoOrganize; \$\('atOn'\)\.checked = !!mgr\.autoTitle; \$\('agThr'\)\.value = mgr\.autoThreshold \|\| 90/);
   assert.match(html, /\$\('agThr'\)\.oninput = agLabel/, 'the percent label follows the slider');
 });
 

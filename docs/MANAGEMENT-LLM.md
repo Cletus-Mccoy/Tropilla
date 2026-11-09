@@ -48,6 +48,16 @@ Optional, **off by default**, and only while the management LLM itself is enable
 - **Visibility and undo:** an auto-sorted chat shows an **auto** marker on its sidebar row and in the chat header. The Organize modal has an **Auto-sorted** list (newest first) with reason, confidence and **Undo**; a short toast with Undo appears when something moves. Undo puts the chat back to No project and marks it dismissed so it is not sorted again; it refuses (409) when the user has moved the chat since. Every automatic move is kept in the `auto_moves` audit table (`GET /api/auto/moves`, `POST /api/auto/moves/:id/undo`).
 - **Organize modal ordering:** what still needs a decision is on top, newest processed first, so a new arrival is visible without scrolling; decided, failed and no-suggestion rows sit in a collapsed **Done (n)** group. A sticky header shows the progress bar and `To review: n · Done: m · Failed: k`; rows that arrive while you have scrolled down do not make the list jump, and a "jump to newest" hint appears instead. Dismiss in Organize is remembered by the hub (`PATCH /api/threads/:id {autoDismissed: true}`).
 
+## Auto-title (0.6.8)
+
+Optional, **off by default**: Settings, Management LLM tab, "Rename chats automatically" (saved as `autoTitle` with the other manager settings). It runs on the same queue as auto-organize: one model call at a time, the same rate limit and back-off, the same data minimisation (title and first turns, cut to the configured length), and it stops cleanly when switched off.
+
+- **What it renames:** chats nobody has named (not the user, not this worker) that have settled with at least one assistant reply and whose title is a placeholder: empty or generic ("New chat", "hello"), longer than 60 characters or multi-line (a pasted prompt), or just the first words of the first message (cut off, or longer than six words). A short first message that is its own title is left alone, and so is any real title, with no model call at all.
+- **The title:** at most 6 words and 60 characters, in the language of the chat, no quotes or markdown (`cleanTitle` enforces it; an unusable answer is dropped).
+- **Never overwrites a title the user set:** `titleSource` is `user` (a rename by hand through `PATCH /api/threads/:id {title}`, or applying a suggestion), `auto` or `default` (the first words of the first message). Only `default` chats are ever renamed automatically, and a chat is not asked about again until it changes.
+- **Undo and audit:** every automatic rename is logged in the `title_changes` table (`GET /api/auto/titles`). Undo (`POST /api/auto/titles/:id/undo`, from the toast or the chat header's "auto title · undo") restores the previous title and marks it as the user's, so it is not renamed again; it refuses (409) when the chat was renamed since.
+- **By hand:** a **Suggest title** button in the chat header (`POST /api/manage/suggest-title`) works whether or not automatic renaming is on. It only suggests: a bar offers Rename or Dismiss, and Rename counts as the user's own rename.
+
 ## Project proposals (planned)
 
 Organize only moves chats into projects that exist, so on a fresh install it has nothing to offer. A later stage lets the management LLM **propose new projects** from the ungrouped chats.

@@ -77,7 +77,7 @@ test('the page has the favicon links, the mark in the sidebar header and the wor
   const brand = between('<div class="brand">', '</div>');
   assert.match(brand, /<source media="\(prefers-color-scheme: dark\)" srcset="\/assets\/mark-on-dark\.png">/);
   assert.match(brand, /<img class="brandmark" src="\/assets\/mark-on-light\.png"/);
-  assert.match(brand, /<span class="bn">Remuda<small>Multi-agent harness<\/small><\/span>/, 'the name and tagline stay next to the mark');
+  assert.match(brand, /<span class="bn"><span data-product>Remuda<\/span><small>Multi-agent harness<\/small><\/span>/, 'the name and tagline stay next to the mark');
   assert.match(html, /function logoPic\(\)[\s\S]*prefers-color-scheme: dark[\s\S]*logo-on-dark\.png[\s\S]*logo-on-light\.png[\s\S]*Remuda: multi-agent harness/);
   assert.match(html, /hero\.append\(logoPic\(\), el\('h1'/, 'the landing state shows the wordmark');
   const login = between('<div id="login">', '</form>');

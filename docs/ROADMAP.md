@@ -17,12 +17,16 @@ files, the event log is the source of truth, and nothing in the code knows how i
 
 - [x] Login screen that remembers the token (it was only readable from `?token=`, so a plain URL gave "unauthorized" and an empty agent list).
 - [x] Sidebar with all chats, switch between them, history replays from the event log, new chat with agent picker.
-- [ ] Rename / delete / pin chats, search chats, group chats into **projects** (a project = a default agent, a system prompt, and a set of chats).
+- [ ] Rename / delete / pin chats, group chats into **projects** (a project = a default agent, a system prompt, and a set of chats). Projects themselves shipped in 0.4.
+- [ ] **Chat search**, in two steps:
+  - *Own chats*: a search box in the sidebar. Titles filter instantly; full text goes through a SQLite FTS5 index over user messages, assistant text (including `TEXT_MESSAGE_SNAPSHOT` revisions) and tool names/arguments, kept up to date as events are stored. `GET /api/search?q=&agent=&project=&after=` returns thread, message and a highlighted snippet, and a hit opens the chat scrolled to that message. Scope by user once accounts exist (phase 2); stay inside the one SQLite file, nothing leaves the server.
+  - *Integration with the agents' own history*: let the hub list and search chats that were started elsewhere (Agent Zero contexts, OpenClaw sessions, Hermes sessions) through an optional `history()` capability on a connector, and **attach** to one so it continues in Remuda with the same context. The same attach path fixes chats that lose their link after a nudge or a restart. Imported chats are indexed like native ones and marked with their origin.
 - [x] Render markdown and code blocks (a tiny sanitising renderer, still no build step), copy buttons.
 - [x] Connectors page: what each agent streams, non-secret settings, live reachability check (credentials never leave the server).
 - [x] Favicon, deep links (`#connectors`, `#t=<thread>`), live status line, collapsible thinking, tool cards.
 - [x] Agent Zero: no more garbled partial-JSON text (unfinished escapes held back, revisions sent as `TEXT_MESSAGE_SNAPSHOT`).
-- [ ] Mobile layout pass, keyboard shortcuts, stop/retry/edit-last-message.
+- [x] Stop and Nudge buttons (0.5): Stop tells Agent Zero itself to pause, Nudge uses A0's native nudge or stop plus "continue"; markdown tables render.
+- [ ] Mobile layout pass, keyboard shortcuts, retry/edit-last-message.
 - [ ] Attach files and images where the agent supports it (`openai-compat` image parts first).
 - [ ] Per-run cost/usage and duration shown from the `CUSTOM usage` events.
 - [ ] Reconnect banner and automatic resume after a dropped connection (server side already supports `Last-Event-ID`).

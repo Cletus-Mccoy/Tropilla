@@ -257,6 +257,19 @@
   footer textarea:focus-visible { box-shadow:none !important; } footer button { height:38px; padding:0 18px; }
   .hero { margin-top:7vh; } .card { border-radius:var(--r-lg); } .card:hover { box-shadow:0 6px 20px color-mix(in srgb, var(--acc) 14%, transparent); }
 
+  .autotag { display:inline-block; font:600 10.5px/16px ui-sans-serif, system-ui, sans-serif; letter-spacing:.04em; text-transform:uppercase; padding:0 6px; border-radius:999px; color:var(--acc); background:color-mix(in srgb, var(--acc) 13%, transparent); border:1px solid color-mix(in srgb, var(--acc) 35%, transparent); vertical-align:1px; }
+  .th .t small span.autotag { display:inline-block; overflow:visible; white-space:nowrap; font-size:10.5px; }
+  button.autotag { height:auto; cursor:pointer; padding:0 8px; } button.autotag:hover { background:color-mix(in srgb, var(--acc) 22%, transparent); border-color:color-mix(in srgb, var(--acc) 35%, transparent); } button.autotag[hidden] { display:none; }
+  .ohead { position:sticky; top:-16px; z-index:3; margin:-16px -18px 0; padding:16px 18px 12px; background:var(--bg); display:flex; flex-direction:column; gap:10px; box-shadow:0 10px 10px -12px rgba(0,0,0,.3); }
+  #ojump { align-self:flex-start; } #ojump[hidden] { display:none; }
+  #odone > summary { cursor:pointer; color:var(--mut); font-size:13px; font-weight:600; padding:6px 2px; user-select:none; } #odone[open] > summary { margin-bottom:8px; } #odone[hidden] { display:none; } #odl { display:flex; flex-direction:column; gap:8px; }
+  .orow.fresh { animation:fresh 3.2s ease-out; } @keyframes fresh { from { box-shadow:0 0 0 2px color-mix(in srgb, var(--acc) 55%, transparent); background:color-mix(in srgb, var(--acc) 14%, var(--card)); } to { box-shadow:0 0 0 2px transparent; } }
+  .asec { display:flex; flex-direction:column; gap:10px; padding:14px; border:1px solid var(--line); border-radius:var(--r-lg); background:color-mix(in srgb, var(--card) 55%, transparent); }
+  .asec .ah { display:flex; align-items:baseline; justify-content:space-between; gap:10px; } .asec .ah strong { font-size:14px; font-weight:650; } #alist { display:flex; flex-direction:column; gap:8px; }
+  .fld.rng b { color:var(--fg); font-weight:650; } input[type=range] { padding:0; height:24px; accent-color:var(--acc); background:none; border:0; box-shadow:none; }
+  #toasts { position:fixed; left:336px; bottom:calc(var(--foot-h, 78px) + 26px); z-index:60; display:flex; flex-direction:column; gap:8px; max-width:min(420px, calc(100vw - 32px)); pointer-events:none; } #toasts > * { pointer-events:auto; }
+  .toast { display:flex; align-items:center; gap:10px; padding:10px 12px 10px 14px; background:var(--bg); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--pop); font-size:13.5px; animation:pop .16s var(--ease); } .toast > span { flex:1; }
+  @media (max-width:760px) { #toasts { left:14px; right:14px; bottom:calc(var(--foot-h, 78px) + 76px); max-width:none; } }
   @media (max-width:760px) {
     #sm, .ov { padding:5vh 10px 10px; } .sbox { max-height:88vh; } #fab { right:14px; } header { padding:10px 14px; } main { padding-left:14px; padding-right:14px; }
   }
@@ -276,6 +289,7 @@
   <div id="rz" title="Drag to resize, double-click to reset"></div>
   <div class="side-foot"><button id="logout" class="ghost">Sign out</button></div>
 </aside>
+<div id="toasts" aria-live="polite"></div>
 <div id="fab">
   <div id="fabcard" role="dialog" aria-label="New chat" hidden>
     <div class="fh"><strong>Start a new chat</strong><span class="sub">Pick an agent and a project</span></div>
@@ -311,6 +325,12 @@
       <label class="fld">Key env var (its name only, never the key)<input id="mgEnv" placeholder="REMUDA_MANAGER_KEY" autocomplete="off" spellcheck="false"></label>
       <div class="sub" id="mgKey"></div>
       <label class="fld">Characters sent per message<input id="mgMax" type="number" min="50" max="4000" step="50"></label>
+      <div class="asec" id="agSec">
+        <div class="ah"><strong>Auto-organize</strong><span class="sub" id="agStat"></span></div>
+        <label class="chk"><input type="checkbox" id="agOn"> Sort chats automatically</label>
+        <label class="fld rng"><span>Only at or above <b id="agThrV">90%</b> confidence</span><input id="agThr" type="range" min="50" max="100" step="5" value="90" aria-label="Confidence threshold in percent"></label>
+        <div class="sub">Moves quiet chats into existing projects, never creates one. Lower confidence stays in Organize.</div>
+      </div>
       <div class="mrow"><button id="mgTest">Test connection</button><span id="mgTestR" class="sub"></span></div>
       <div id="mgErr" class="err"></div>
       <div class="sub" id="mgSrc"></div>
@@ -323,13 +343,21 @@
     <div class="mh"><strong>Organize chats</strong><button id="oclose" class="ghost mini" aria-label="Close">✕</button></div>
     <div class="mbody">
       <p class="sub" id="ointro"></p>
-      <div class="pbar" id="obar" hidden><div id="ofill"></div></div>
-      <div class="sub" id="ostat"></div>
-      <div class="mrow">
-        <button id="ostart" class="primary">Suggest projects</button><button id="ocancel" hidden>Cancel</button>
-        <span id="oacc" class="mrow" hidden>Accept all at or above <input id="othr" type="number" min="0" max="100" step="5" value="70" style="width:76px">%<button id="oall">Accept</button></span>
+      <div class="ohead" id="ohead">
+        <div class="pbar" id="obar" hidden><div id="ofill"></div></div>
+        <div class="sub" id="ostat"></div>
+        <div class="mrow">
+          <button id="ostart" class="primary">Suggest projects</button><button id="ocancel" hidden>Cancel</button>
+          <span id="oacc" class="mrow" hidden>Accept all at or above <input id="othr" type="number" min="0" max="100" step="5" value="70" style="width:76px">%<button id="oall">Accept</button></span>
+        </div>
+        <button id="ojump" class="primary mini" hidden></button>
       </div>
       <div id="olist"></div>
+      <details id="odone" hidden><summary id="odoneS">Done (0)</summary><div id="odl"></div></details>
+      <div class="asec" id="autoSec">
+        <div class="ah"><strong>Auto-sorted</strong><span class="sub">Recent automatic moves</span></div>
+        <div id="alist"></div>
+      </div>
     </div>
     <div class="mfoot"><span class="sub">Closing this window does not stop a running job.</span></div>
   </div>
@@ -347,7 +375,7 @@
   </div>
 </div>
 <div id="chat">
-  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><div class="grp"><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
+  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><div class="grp"><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="Sorted into this project automatically. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
   <main id="log"><div class="col" id="msgs"></div><div class="col"><div id="live"><i></i><span id="livetx"></span></div></div></main>
   <footer id="foot"><div class="col">
     <textarea id="input" rows="1" placeholder="Message the agent  (Enter to send, Shift+Enter for a new line)"></textarea>
@@ -659,14 +687,16 @@ function markActive() { for (const b of document.querySelectorAll('.th')) b.clas
 const patchThread = (id, projectId) => api(`/api/threads/${id}`, { method: 'PATCH', body: JSON.stringify({ projectId }) });
 function syncMove(t) { // header picker + new-chat picker follow the current data
   const opts = [new Option('No project', ''), ...projects.map((p) => new Option(p.name, p.id))];
-  $('move').replaceChildren(...opts); $('move').value = t?.projectId || ''; $('movew').hidden = !t;
+  $('move').replaceChildren(...opts); $('move').value = t?.projectId || ''; $('movew').hidden = !t; $('autohdr').hidden = !(t && t.projectSource === 'auto');
   const keep = $('proj').value || (projRestored ? '' : store.get('lastProj')); projRestored = true;
   $('proj').replaceChildren(new Option('No project', ''), ...projects.map((p) => new Option(p.name, p.id)));
   $('proj').value = projects.some((p) => p.id === keep) ? keep : '';
 }
 function threadBtn(t) {
   const b = el('button', 'th'); b.dataset.id = t.id; b.draggable = true;
-  const tt = el('div', 't'); tt.append(el('span', '', t.title), el('small', '', `${agentName(t.agentId)} · ${new Date(t.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`));
+  const sm = el('small', '', `${agentName(t.agentId)} · ${new Date(t.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`);
+  if (t.projectSource === 'auto') { const a = el('span', 'autotag', 'auto'); a.title = 'Sorted into this project automatically. Undo it under Organize chats, Auto-sorted.'; sm.append(' ', a); }
+  const tt = el('div', 't'); tt.append(el('span', '', t.title), sm);
   const w = el('span', 'avw'); w.append(avatar(t.agentId), ledEl(ledState(t))); b.append(w, tt); b.onclick = () => openThread(t);
   b.ondragstart = (e) => { dragging = true; e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; b.classList.add('drag'); };
   b.ondragend = () => { dragging = false; b.classList.remove('drag'); };
@@ -690,13 +720,29 @@ function projectGroup(p, list) {
   add.onclick = (e) => { e.stopPropagation(); newChat(p.id); };
   dropTarget(h, p.id); g.append(h, body); return g;
 }
+function toast(text, actionLabel, onAction) {
+  const t = el('div', 'toast'); t.append(el('span', '', text));
+  if (actionLabel) { const b = el('button', 'ghost mini', actionLabel); b.onclick = () => { t.remove(); onAction(); }; t.append(b); }
+  const x = el('button', 'ghost mini', '✕'); x.setAttribute('aria-label', 'Dismiss'); x.onclick = () => t.remove(); t.append(x);
+  $('toasts').append(t); setTimeout(() => t.remove(), 9000);
+}
+let autoSeen = null;
+async function pollAutoMoves() { // a short toast, with Undo, when the background sorter filed something
+  try {
+    const r = await api('/api/auto/moves?limit=10' + (autoSeen ? `&after=${autoSeen}` : '')); if (!r.ok) return;
+    const { moves } = await r.json();
+    if (autoSeen === null) { autoSeen = moves[0]?.id ?? 0; return; } // the first look only sets the baseline
+    if (!moves.length) return; autoSeen = moves[0].id;
+    for (const m of moves.slice(0, 3).reverse()) toast(`Sorted “${m.title}” into ${m.projectName}`, 'Undo', () => undoMove(m.id));
+  } catch {}
+}
 async function refreshThreads() {
   const [r, pr] = await Promise.all([api('/api/threads'), api('/api/projects')]); if (!r.ok) return;
   threadList = await r.json(); projects = pr.ok ? await pr.json() : [];
   if (store.get('seenInit') !== '1') { for (const t of threadList) if (!(t.id in seen)) seen[t.id] = t.lastSeq; store.set('seen', JSON.stringify(seen)); store.set('seenInit', '1'); } // existing chats start as read
   const unread = threadList.filter((t) => ledState(t) === 'unread').length;
   document.title = (unread ? `(${unread}) ` : '') + 'Remuda';
-  drawThreads();
+  drawThreads(); pollAutoMoves();
 }
 function drawThreads() {
   const groups = projects.map((p) => projectGroup(p, threadList.filter((t) => t.projectId === p.id)));
@@ -786,7 +832,12 @@ function orgState() { // Organize is always visible; greyed with a hint until th
   const on = !!mgr.ready; $('orgbtn').classList.toggle('off', !on); $('orgbtn').setAttribute('aria-disabled', on ? 'false' : 'true');
   $('orghint').hidden = on;
 }
-const mgrForm = () => ({ enabled: $('mgOn').checked, baseUrl: $('mgUrl').value.trim(), model: $('mgModel').value.trim(), apiKeyEnv: $('mgEnv').value.trim(), maxChars: $('mgMax').value ? Number($('mgMax').value) : undefined });
+const agLabel = () => {
+  $('agThrV').textContent = $('agThr').value + '%';
+  const a = mgr.auto; $('agStat').textContent = mgr.autoOrganize && a ? `Sorted ${a.moved}${a.failed ? ` · ${a.failed} failed` : ''}` : '';
+};
+$('agThr').oninput = agLabel;
+const mgrForm = () => ({ enabled: $('mgOn').checked, baseUrl: $('mgUrl').value.trim(), model: $('mgModel').value.trim(), apiKeyEnv: $('mgEnv').value.trim(), maxChars: $('mgMax').value ? Number($('mgMax').value) : undefined, autoOrganize: $('agOn').checked, autoThreshold: Number($('agThr').value) });
 function keyLine() {
   const n = $('mgEnv').value.trim();
   $('mgKey').textContent = !n ? 'No key: the endpoint is called without one.'
@@ -804,7 +855,7 @@ function showTab(tab) {
 }
 async function openSettings(tab) {
   await loadSettings();
-  $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgMax').value = mgr.maxChars || 400;
+  $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgMax').value = mgr.maxChars || 400; $('agOn').checked = !!mgr.autoOrganize; $('agThr').value = mgr.autoThreshold || 90; agLabel();
   $('mgErr').textContent = ''; $('mgTestR').textContent = ''; $('mgSaved').textContent = ''; keyLine();
   $('mgSrc').textContent = mgr.source === 'saved' ? 'Saved in this hub; overrides the config file.' : mgr.source === 'config' ? 'From the config file; Save stores your own.' : 'Not configured yet.';
   $('gm').hidden = false; showTab(typeof tab === 'string' ? tab : setTab);
@@ -897,14 +948,57 @@ async function fetchJob() {
   if (r.status === 503) { job = null; await loadSettings(); }
 }
 async function openOrganize() {
-  $('om').hidden = false; await refreshThreads(); await fetchJob(); drawJob(); pollJob();
+  $('om').hidden = false; await refreshThreads(); await fetchJob();
+  baseline = new Set((job?.results ?? []).map((r) => r.threadId)); seenRows.clear(); newSince = 0; // what is already there does not flash
+  drawJob(); pollJob(); drawAuto();
+}
+async function undoMove(id) {
+  const r = await api(`/api/auto/moves/${id}/undo`, { method: 'POST' }); const j = await r.json().catch(() => ({}));
+  if (!r.ok) toast(j.error || 'Could not undo');
+  else toast('Undone: the chat is back in No project and will not be sorted again');
+  await refreshThreads(); if (!$('om').hidden) drawAuto();
+}
+async function drawAuto() { // the audit log of automatic moves, newest first, each with Undo
+  const r = await api('/api/auto/moves?limit=20'); const box = $('alist');
+  if (!r.ok) return box.replaceChildren(el('div', 'sub', 'Could not load the list'));
+  const { moves } = await r.json();
+  if (!moves.length) return box.replaceChildren(el('div', 'sub', mgr.autoOrganize ? 'Nothing sorted automatically yet.' : 'Automatic sorting is off. Turn it on in Settings, Management LLM.'));
+  box.replaceChildren(...moves.map((m) => {
+    const row = el('div', 'orow'), tx = el('div', 'tx'), act = el('div', 'act');
+    tx.append(el('b', '', m.title), el('small', '', `→ ${m.projectName}${m.reason ? ' · ' + m.reason : ''} · ${ago(m.ts)}`));
+    act.append(el('span', 'conf', Math.round(m.confidence * 100) + '%'));
+    if (m.undoneAt) act.append(el('span', 'sub', 'Undone'));
+    else { const u = el('button', 'ghost mini', 'Undo'); u.onclick = () => { u.disabled = true; undoMove(m.id); }; act.append(u); }
+    row.classList.toggle('done', !!m.undoneAt); row.append(tx, act); return row;
+  }));
 }
 const closeOrganize = () => { $('om').hidden = true; clearTimeout(jobTimer); }; // the job keeps running on the server
 function pollJob() {
   clearTimeout(jobTimer);
   if (!$('om').hidden && jobRunning()) jobTimer = setTimeout(async () => { await fetchJob(); await refreshThreads(); drawJob(); pollJob(); }, 1000);
 }
-const pending = (r) => r.project && !r.error && !dismissed.has(r.threadId) && threadNow(r.threadId) && !threadNow(r.threadId).projectId;
+const pending = (r) => r.project && !r.error && !dismissed.has(r.threadId) && threadNow(r.threadId) && !threadNow(r.threadId).projectId && !threadNow(r.threadId).autoDismissed;
+// Order: what still needs a decision is on top, newest processed first, so a new arrival is visible without scrolling; decided,
+// failed and no-suggestion rows sit in a collapsed "Done" group below. Rows that arrive while you have scrolled down do not make
+// the list jump, and a "jump to newest" hint appears instead.
+let baseline = new Set(), doneOpen = false, newSince = 0; const seenRows = new Set();
+function orgRow(r, fresh) {
+  const now = threadNow(r.threadId), row = el('div', 'orow' + (fresh ? ' fresh' : '')), tx = el('div', 'tx'), act = el('div', 'act');
+  tx.append(el('b', '', r.title));
+  const moved = now?.projectId ? projects.find((p) => p.id === now.projectId) : null;
+  if (r.error) tx.append(el('small', '', 'Failed: ' + r.error));
+  else if (moved) tx.append(el('small', '', 'In ' + moved.name));
+  else if (!r.project) tx.append(el('small', '', 'No suggestion' + (r.reason ? ': ' + r.reason : '')));
+  else tx.append(el('small', '', '→ ' + r.project.name + (r.reason ? ' · ' + r.reason : '')));
+  if (r.project && !r.error) act.append(el('span', 'conf', Math.round(r.confidence * 100) + '%'));
+  if (pending(r)) {
+    const ok = el('button', 'primary mini', 'Accept'), no = el('button', 'ghost mini', 'Dismiss');
+    ok.onclick = async () => { ok.disabled = true; await patchThread(r.threadId, r.project.id); await refreshThreads(); drawJob(); };
+    no.onclick = () => { dismissed.add(r.threadId); api(`/api/threads/${r.threadId}`, { method: 'PATCH', body: JSON.stringify({ autoDismissed: true }) }); drawJob(); };
+    act.append(ok, no);
+  } else if (dismissed.has(r.threadId) || threadNow(r.threadId)?.autoDismissed) act.append(el('span', 'sub', 'Dismissed'));
+  row.classList.toggle('done', !pending(r)); row.append(tx, act); return row;
+}
 function drawJob() {
   const ungrouped = threadList.filter((t) => !t.projectId).length;
   const running = jobRunning();
@@ -913,32 +1007,32 @@ function drawJob() {
   $('ostart').hidden = running; $('ostart').textContent = job ? 'Run again' : 'Suggest projects'; $('ostart').disabled = !projects.length || !ungrouped;
   $('ocancel').hidden = !running;
   $('obar').hidden = !job; $('ofill').style.width = job && job.total ? Math.round((100 * job.done) / job.total) + '%' : job ? '100%' : '0';
-  $('ostat').textContent = !job ? '' : job.status === 'running' ? `Working: ${job.done} of ${job.total}${job.failed ? ` · ${job.failed} failed` : ''}`
-    : job.status === 'cancelled' ? `Cancelled after ${job.done} of ${job.total}` : `Finished: ${job.done} of ${job.total} checked${job.failed ? ` · ${job.failed} failed` : ''}`;
-  const rows = job ? job.results : [];
-  $('oacc').hidden = !rows.some(pending);
-  $('olist').replaceChildren(...rows.map((r) => {
-    const now = threadNow(r.threadId), row = el('div', 'orow'), tx = el('div', 'tx'), act = el('div', 'act');
-    tx.append(el('b', '', r.title));
-    const moved = now?.projectId ? projects.find((p) => p.id === now.projectId) : null;
-    if (r.error) tx.append(el('small', '', 'Failed: ' + r.error));
-    else if (moved) tx.append(el('small', '', 'In ' + moved.name));
-    else if (!r.project) tx.append(el('small', '', 'No suggestion' + (r.reason ? ': ' + r.reason : '')));
-    else tx.append(el('small', '', '→ ' + r.project.name + (r.reason ? ' · ' + r.reason : '')));
-    if (r.project && !r.error) act.append(el('span', 'conf', Math.round(r.confidence * 100) + '%'));
-    if (pending(r)) {
-      const ok = el('button', 'primary mini', 'Accept'), no = el('button', 'ghost mini', 'Dismiss');
-      ok.onclick = async () => { ok.disabled = true; await patchThread(r.threadId, r.project.id); await refreshThreads(); drawJob(); };
-      no.onclick = () => { dismissed.add(r.threadId); drawJob(); };
-      act.append(ok, no);
-    } else if (dismissed.has(r.threadId)) act.append(el('span', 'sub', 'Dismissed'));
-    row.classList.toggle('done', !pending(r)); row.append(tx, act); return row;
-  }));
+  const rows = job ? [...job.results].reverse() : []; // newest processed first
+  const todo = rows.filter(pending), done = rows.filter((r) => !pending(r));
+  $('ostat').textContent = !job ? '' : (running ? `Working ${job.done} of ${job.total} · ` : job.status === 'cancelled' ? `Cancelled after ${job.done} of ${job.total} · ` : '')
+    + `To review: ${todo.length} · Done: ${done.length}${job.failed ? ` · Failed: ${job.failed}` : ''}`;
+  $('oacc').hidden = !todo.length;
+  const sc = $('om').querySelector('.mbody'), before = sc.scrollTop, h0 = sc.scrollHeight;
+  const fresh = (r) => !baseline.has(r.threadId) && !seenRows.has(r.threadId);
+  const arrived = todo.filter(fresh).length;
+  $('olist').replaceChildren(...todo.map((r) => orgRow(r, fresh(r))));
+  $('odl').replaceChildren(...done.map((r) => orgRow(r, false)));
+  $('odone').hidden = !done.length; $('odoneS').textContent = `Done (${done.length})`; $('odone').open = doneOpen;
+  for (const r of rows) seenRows.add(r.threadId);
+  if (before > 8) { sc.scrollTop = before + (sc.scrollHeight - h0); newSince += arrived; } // keep what you are looking at where it is
+  showJump(sc);
 }
+function showJump(sc) {
+  const j = $('ojump'); if (sc.scrollTop <= 40) newSince = 0;
+  j.hidden = !(newSince > 0 && sc.scrollTop > 120); j.textContent = `↑ ${newSince} new to review`;
+}
+$('odone').ontoggle = () => { doneOpen = $('odone').open; };
+$('om').querySelector('.mbody').onscroll = (e) => showJump(e.currentTarget);
+$('ojump').onclick = () => { newSince = 0; $('om').querySelector('.mbody').scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); $('ojump').hidden = true; };
 $('ostart').onclick = async () => {
   $('ostart').disabled = true;
   const r = await api('/api/manage/jobs', { method: 'POST', body: JSON.stringify({ type: 'organize' }) }); const j = await r.json();
-  dismissed.clear();
+  dismissed.clear(); baseline = new Set(); seenRows.clear(); newSince = 0; // every new result is highlighted as it arrives
   if (r.ok || r.status === 409) job = j.job; else $('ostat').textContent = j.error || 'Could not start';
   drawJob(); pollJob();
 };
@@ -1045,6 +1139,7 @@ $('new').onclick = () => { remember(); fab(false); newChat($('proj').value || un
 })();
 setInterval(() => { if (!document.hidden && !dragging && token && $('login').style.display !== 'flex') refreshThreads(); }, 4000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && token) refreshThreads(); });
+$('autohdr').onclick = openOrganize;
 $('move').onchange = async () => { if (!threadId) return; await patchThread(threadId, $('move').value || null); await refreshThreads(); };
 $('menu').onclick = () => document.body.classList.toggle('nav');
 $('input').oninput = autosize;

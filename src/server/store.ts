@@ -5,7 +5,22 @@ import type { ChatTurn } from '../core/connector.ts';
 import type { AnyStoredEvent } from '../core/events.ts';
 import { sectionsToText, unwrapHeading } from '../core/unwrap.ts';
 
-export type ThreadRow = { id: string; agentId: string; title: string; createdAt: number; projectId: string | null; lastSeq: number };
+/** Who put a chat in its project: the user (also for "no project" they chose), or the auto-organizer. Null = nobody yet. */
+export type ProjectSource = 'user' | 'auto' | null;
+export type ThreadRow = {
+  id: string; agentId: string; title: string; createdAt: number; projectId: string | null; lastSeq: number;
+  /** Time of the last event (0 for a chat without any). */
+  lastAt: number;
+  projectSource: ProjectSource;
+  /** The user dismissed or undid an automatic sort: never auto-sort this chat again. */
+  autoDismissed: boolean;
+};
+export type AutoMove = {
+  id: number; ts: number; threadId: string; title: string; projectId: string; projectName: string; confidence: number; reason: string;
+  /** Set once the user undid the move. */
+  undoneAt: number | null;
+};
+export type AutoCandidate = { id: string; title: string; lastSeq: number; lastAt: number };
 export type ProjectRow = { id: string; name: string; createdAt: number; /** Chats in the project; only set by listProjects. */ chats?: number };
 export type SearchHit = {
   threadId: string; title: string; agentId: string; projectId: string | null;
@@ -24,7 +39,11 @@ type Pending = { kind: 'user' | 'assistant' | 'tool'; seq: number; ts: number; t
 
 const THREAD_COLS =
   'id, agent_id AS agentId, title, created_at AS createdAt, project_id AS projectId, ' +
-  '(SELECT COALESCE(MAX(seq), 0) FROM events WHERE events.thread_id = threads.id) AS lastSeq';
+  '(SELECT COALESCE(MAX(seq), 0) FROM events WHERE events.thread_id = threads.id) AS lastSeq, ' +
+  '(SELECT COALESCE(MAX(ts), 0) FROM events WHERE events.thread_id = threads.id) AS lastAt, ' +
+  'project_source AS projectSource, auto_dismissed AS autoDismissed';
+
+const toThread = (r: unknown): ThreadRow => ({ ...(r as ThreadRow), autoDismissed: !!(r as { autoDismissed: number }).autoDismissed });
 
 /** SQLite event log. The log is the source of truth; history is derived from it. */
 export class Store {
@@ -50,6 +69,15 @@ export class Store {
     // Existing databases predate projects: add the column once.
     const cols = this.db.prepare('PRAGMA table_info(threads)').all() as { name: string }[];
     if (!cols.some((c) => c.name === 'project_id')) this.db.exec('ALTER TABLE threads ADD COLUMN project_id TEXT');
+    // Auto-organize (0.6.7): who filed a chat, whether the user turned automatic sorting off for it, and the last state we asked about.
+    if (!cols.some((c) => c.name === 'project_source')) this.db.exec('ALTER TABLE threads ADD COLUMN project_source TEXT');
+    if (!cols.some((c) => c.name === 'auto_dismissed')) this.db.exec('ALTER TABLE threads ADD COLUMN auto_dismissed INTEGER NOT NULL DEFAULT 0');
+    if (!cols.some((c) => c.name === 'auto_checked_seq')) this.db.exec('ALTER TABLE threads ADD COLUMN auto_checked_seq INTEGER');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS auto_moves (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, thread_id TEXT NOT NULL, project_id TEXT NOT NULL,
+        project_name TEXT NOT NULL, confidence REAL NOT NULL, reason TEXT NOT NULL, undone_at INTEGER);
+    `);
     this.searchEnabled = this.initSearch();
     if (this.searchEnabled) this.backfillSearch();
   }
@@ -237,31 +265,111 @@ export class Store {
 
   /** Deleting a project never deletes chats: they go back to "no project". */
   deleteProject(id: string): void {
-    this.db.prepare('UPDATE threads SET project_id=NULL WHERE project_id=?').run(id);
+    // Chats the auto-organizer filed there become eligible again; chats the user put there keep their "user decided" mark.
+    this.db.prepare("UPDATE threads SET project_id=NULL, project_source=CASE WHEN project_source='user' THEN 'user' ELSE NULL END WHERE project_id=?").run(id);
     this.db.prepare('DELETE FROM projects WHERE id=?').run(id);
   }
 
-  setThreadProject(threadId: string, projectId: string | null): void {
-    this.db.prepare('UPDATE threads SET project_id=? WHERE id=?').run(projectId, threadId);
+  /** A move by the user (the default) also marks the chat as decided, so the auto-organizer leaves it alone, even when they ungroup it. */
+  setThreadProject(threadId: string, projectId: string | null, source: ProjectSource = 'user'): void {
+    this.db.prepare('UPDATE threads SET project_id=?, project_source=? WHERE id=?').run(projectId, source, threadId);
+  }
+
+  setAutoDismissed(threadId: string, dismissed: boolean): void {
+    this.db.prepare('UPDATE threads SET auto_dismissed=? WHERE id=?').run(dismissed ? 1 : 0, threadId);
+  }
+
+  /**
+   * Chats the auto-organizer may look at: no project, nobody decided for them, not dismissed, at least one assistant reply,
+   * quiet since `settledBefore`, and changed since the last time they were checked.
+   */
+  autoCandidates(settledBefore: number, limit = 10): AutoCandidate[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM (
+           SELECT id, title,
+             (SELECT COALESCE(MAX(seq), 0) FROM events e WHERE e.thread_id = threads.id) AS lastSeq,
+             (SELECT COALESCE(MAX(ts), 0) FROM events e WHERE e.thread_id = threads.id) AS lastAt,
+             auto_checked_seq AS checked, created_at
+           FROM threads
+           WHERE project_id IS NULL AND project_source IS NULL AND auto_dismissed = 0
+             AND EXISTS (SELECT 1 FROM events e WHERE e.thread_id = threads.id AND e.type IN ('TEXT_MESSAGE_START', 'TEXT_MESSAGE_SNAPSHOT'))
+         ) WHERE lastAt <= ? AND (checked IS NULL OR lastSeq > checked)
+         ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(settledBefore, limit) as AutoCandidate[];
+  }
+
+  /** Remember the state of the chat we asked about, so an unchanged chat is not asked about again (also after a restart). */
+  markAutoChecked(threadId: string, seq: number): void {
+    this.db.prepare('UPDATE threads SET auto_checked_seq=? WHERE id=?').run(seq, threadId);
+  }
+
+  /** File a chat into an existing project on the auto-organizer's say-so, and log it. Refuses anything the guards forbid. */
+  autoMove(threadId: string, projectId: string, confidence: number, reason: string): AutoMove | undefined {
+    const p = this.getProject(projectId);
+    if (!p) return undefined;
+    this.db.exec('BEGIN');
+    try {
+      const r = this.db
+        .prepare("UPDATE threads SET project_id=?, project_source='auto' WHERE id=? AND project_id IS NULL AND project_source IS NULL AND auto_dismissed=0")
+        .run(projectId, threadId);
+      if (Number(r.changes) !== 1) { this.db.exec('ROLLBACK'); return undefined; }
+      const ins = this.db
+        .prepare('INSERT INTO auto_moves (ts, thread_id, project_id, project_name, confidence, reason) VALUES (?,?,?,?,?,?)')
+        .run(Date.now(), threadId, projectId, p.name, confidence, reason.slice(0, 200));
+      this.db.exec('COMMIT');
+      return this.getAutoMove(Number(ins.lastInsertRowid));
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  getAutoMove(id: number): AutoMove | undefined {
+    return this.db
+      .prepare(`SELECT m.id, m.ts, m.thread_id AS threadId, COALESCE((SELECT title FROM threads WHERE id = m.thread_id), '(deleted chat)') AS title,
+                       m.project_id AS projectId, m.project_name AS projectName, m.confidence, m.reason, m.undone_at AS undoneAt
+                FROM auto_moves m WHERE m.id=?`)
+      .get(id) as AutoMove | undefined;
+  }
+
+  /** Recent automatic moves, newest first; `afterId` returns only newer ones (for the toast). */
+  listAutoMoves(limit = 30, afterId = 0): AutoMove[] {
+    return this.db
+      .prepare(`SELECT m.id, m.ts, m.thread_id AS threadId, COALESCE((SELECT title FROM threads WHERE id = m.thread_id), '(deleted chat)') AS title,
+                       m.project_id AS projectId, m.project_name AS projectName, m.confidence, m.reason, m.undone_at AS undoneAt
+                FROM auto_moves m WHERE m.id > ? ORDER BY m.id DESC LIMIT ?`)
+      .all(afterId, Math.min(100, Math.max(1, limit))) as AutoMove[];
+  }
+
+  /** Put the chat back to "no project", mark it dismissed so it is not sorted again, and mark the log entry. */
+  undoAutoMove(id: number): { ok: true; move: AutoMove } | { ok: false; status: 404 | 409; error: string } {
+    const m = this.getAutoMove(id);
+    if (!m) return { ok: false, status: 404, error: 'unknown automatic move' };
+    if (m.undoneAt) return { ok: false, status: 409, error: 'already undone' };
+    const t = this.getThread(m.threadId);
+    if (!t || t.projectId !== m.projectId || t.projectSource !== 'auto') return { ok: false, status: 409, error: 'the chat was moved since, so there is nothing to undo' };
+    this.db.prepare('UPDATE threads SET project_id=NULL, project_source=NULL, auto_dismissed=1 WHERE id=?').run(m.threadId);
+    this.db.prepare('UPDATE auto_moves SET undone_at=? WHERE id=?').run(Date.now(), id);
+    return { ok: true, move: this.getAutoMove(id)! };
   }
 
   createThread(id: string, agentId: string, title: string, projectId: string | null = null): ThreadRow {
     const createdAt = Date.now();
     this.db
-      .prepare('INSERT INTO threads (id, agent_id, title, created_at, project_id) VALUES (?,?,?,?,?)')
-      .run(id, agentId, title.slice(0, 80), createdAt, projectId);
-    return { id, agentId, title: title.slice(0, 80), createdAt, projectId, lastSeq: 0 };
+      .prepare('INSERT INTO threads (id, agent_id, title, created_at, project_id, project_source) VALUES (?,?,?,?,?,?)')
+      .run(id, agentId, title.slice(0, 80), createdAt, projectId, projectId ? 'user' : null);
+    return { id, agentId, title: title.slice(0, 80), createdAt, projectId, lastSeq: 0, lastAt: 0, projectSource: projectId ? 'user' : null, autoDismissed: false };
   }
 
   getThread(id: string): ThreadRow | undefined {
     const r = this.db.prepare(`SELECT ${THREAD_COLS} FROM threads WHERE id=?`).get(id);
-    return r as ThreadRow | undefined;
+    return r ? toThread(r) : undefined;
   }
 
   listThreads(): ThreadRow[] {
-    return this.db
-      .prepare(`SELECT ${THREAD_COLS} FROM threads ORDER BY created_at DESC LIMIT 500`)
-      .all() as ThreadRow[];
+    return this.db.prepare(`SELECT ${THREAD_COLS} FROM threads ORDER BY created_at DESC LIMIT 500`).all().map(toThread);
   }
 
   nextSeq(threadId: string): number {

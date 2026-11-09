@@ -10,12 +10,13 @@ import type { Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
 import { makeManager, type Manager } from '../core/manager.ts';
 import { checkAgent, describeAgent } from './describe.ts';
+import { AutoOrganizer, type AutoOptions } from './auto-organize.ts';
 import { Jobs } from './jobs.ts';
 import { Store } from './store.ts';
 
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
 
-export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store } = {}): Promise<{ server: Server; store: Store }> {
+export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions } = {}): Promise<{ server: Server; store: Store }> {
   const token = opts.token ?? (cfg.tokenEnv ? process.env[cfg.tokenEnv] : undefined);
   if (!token && !isLoopback(cfg.host)) {
     throw new Error(`refusing to bind ${cfg.host} without auth: set tokenEnv in the config (or bind to 127.0.0.1)`);
@@ -37,7 +38,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
   // The management LLM: the config file gives the defaults, settings saved from the UI override them.
   // The key is only ever an env var name; it is read from the environment and never stored.
-  type SavedManager = Partial<Pick<ManagerConfig, 'enabled' | 'baseUrl' | 'model' | 'apiKeyEnv' | 'maxChars'>>;
+  type SavedManager = Partial<Pick<ManagerConfig, 'enabled' | 'baseUrl' | 'model' | 'apiKeyEnv' | 'maxChars'>> & { autoOrganize?: boolean; /** percent, 50 to 100 */ autoThreshold?: number };
   const savedManager = (): SavedManager | undefined => {
     try { const s = store.getSetting('manager'); return s ? (JSON.parse(s) as SavedManager) : undefined; } catch { return undefined; }
   };
@@ -53,11 +54,15 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   };
   rebuildManager();
   const jobs = new Jobs();
+  /** Automatic sorting is off unless the saved settings turn it on, and it needs a working management LLM. */
+  const autoSettings = () => { const a = savedManager(); return { enabled: a?.autoOrganize === true, threshold: Math.min(100, Math.max(50, a?.autoThreshold ?? 90)) / 100 }; };
   const managerView = () => {
     const e = effectiveManager();
     return {
       enabled: !!e && e.enabled !== false, baseUrl: e?.baseUrl ?? '', model: e?.model ?? '', apiKeyEnv: e?.apiKeyEnv ?? '', maxChars: e?.maxChars ?? 400,
       keySet: !!(e?.apiKeyEnv && process.env[e.apiKeyEnv]), ready: !!manager, source: savedManager() ? 'saved' : cfg.manager ? 'config' : 'none',
+      autoOrganize: autoSettings().enabled, autoThreshold: Math.round(autoSettings().threshold * 100),
+      auto: { busy: auto.busy, moved: auto.stats.moved, failed: auto.stats.failed, checked: auto.stats.checked, backoffUntil: auto.backoffUntil },
     };
   };
   /** Validate settings coming from the UI. Returns the cleaned object or an error message. */
@@ -79,12 +84,24 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (!Number.isInteger(n) || n < 50 || n > 4000) return 'maxChars must be a whole number from 50 to 4000';
       out.maxChars = n;
     }
+    out.autoOrganize = m.autoOrganize === true;
+    if (m.autoThreshold !== undefined && m.autoThreshold !== null && m.autoThreshold !== '') {
+      const n = Number(m.autoThreshold);
+      if (!Number.isInteger(n) || n < 50 || n > 100) return 'autoThreshold must be a whole number from 50 to 100';
+      out.autoThreshold = n;
+    }
     return { ...out, baseUrl, model, apiKeyEnv: env };
   };
   const bus = new EventEmitter();
   bus.setMaxListeners(0);
   const active = new Map<string, AbortController>(); // threadId -> running run
   const activeRun = new Map<string, string>(); // threadId -> runId of that run
+  const auto = new AutoOrganizer(
+    store,
+    { manager: () => manager, settings: autoSettings, ratePerMin: () => effectiveManager()?.ratePerMin, busy: () => !!jobs.running(), isRunning: (id) => active.has(id) },
+    opts.auto,
+  );
+  auto.sync(); // the backlog is looked at on start when automatic sorting was left on
 
   const authorized = (req: IncomingMessage): boolean => {
     if (!token) return true;
@@ -201,12 +218,25 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       const tp = path.match(/^\/api\/threads\/([\w-]+)$/);
       if (tp && req.method === 'PATCH') {
         if (!store.getThread(tp[1]!)) return json(res, 404, { error: 'unknown thread' });
-        const { projectId } = await readBody(req);
-        if (projectId !== null && (typeof projectId !== 'string' || !store.getProject(projectId))) {
+        const body = await readBody(req);
+        const hasProject = 'projectId' in body, hasDismiss = 'autoDismissed' in body;
+        if (!hasProject && !hasDismiss) return json(res, 400, { error: 'projectId or autoDismissed is required' });
+        if (hasProject && body.projectId !== null && (typeof body.projectId !== 'string' || !store.getProject(body.projectId))) {
           return json(res, 400, { error: 'projectId must be an existing project id or null' });
         }
-        store.setThreadProject(tp[1]!, projectId);
+        if (hasDismiss && typeof body.autoDismissed !== 'boolean') return json(res, 400, { error: 'autoDismissed must be true or false' });
+        if (hasProject) store.setThreadProject(tp[1]!, body.projectId as string | null); // a move by hand also marks the chat as decided
+        if (hasDismiss) store.setAutoDismissed(tp[1]!, body.autoDismissed as boolean);
         return json(res, 200, store.getThread(tp[1]!));
+      }
+      if (req.method === 'GET' && path === '/api/auto/moves') {
+        const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
+        return json(res, 200, { moves: store.listAutoMoves(num('limit') ?? 30, num('after') ?? 0) });
+      }
+      const um = path.match(/^\/api\/auto\/moves\/(\d+)\/undo$/);
+      if (um && req.method === 'POST') {
+        const r = store.undoAutoMove(Number(um[1]));
+        return r.ok ? json(res, 200, { move: r.move, thread: store.getThread(r.move.threadId) }) : json(res, r.status, { error: r.error });
       }
       if (path === '/api/settings' && req.method === 'GET') return json(res, 200, { manager: managerView() });
       if (path === '/api/settings' && req.method === 'PUT') {
@@ -218,6 +248,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           store.setSetting('manager', JSON.stringify(m));
         }
         rebuildManager();
+        auto.sync(); // switching it off stops the worker and drops a call in flight
         return json(res, 200, { manager: managerView() });
       }
       if (req.method === 'POST' && path === '/api/manage/test') {
@@ -245,6 +276,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           if (type !== 'organize') return json(res, 400, { error: 'unknown job type' });
           const live = jobs.running();
           if (live) return json(res, 409, { error: 'a job is already running', job: live });
+          if (auto.busy) return json(res, 409, { error: 'automatic sorting is working right now, try again in a moment' });
           if (!store.listProjects().length) return json(res, 400, { error: 'create a project first: there is nothing to sort chats into' });
           return json(res, 202, { job: jobs.startOrganize(store, manager, effectiveManager()?.ratePerMin) });
         }
@@ -370,6 +402,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       json(res, 500, { error: String((err as Error).message ?? err) });
     }
   });
+  server.on('close', () => auto.stop());
   return { server, store };
 }
 

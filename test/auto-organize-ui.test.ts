@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+// The UI is one page with no build step, so these tests read web/index.html as text.
+const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+const between = (from: string, to: string) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+
+test('Settings has an Auto-organize section: a toggle (saved with the other manager settings) and a 50 to 100 percent slider', () => {
+  const sec = between('<div class="asec" id="agSec">', '<div class="mrow"><button id="mgTest">');
+  assert.match(sec, /<input type="checkbox" id="agOn"> Sort chats automatically/);
+  assert.match(sec, /<input id="agThr" type="range" min="50" max="100" step="5" value="90"/, 'range 50 to 100, default 90');
+  assert.match(sec, /never creates one/, 'a one-line explanation that says it only uses existing projects');
+  assert.match(html, /autoOrganize: \$\('agOn'\)\.checked, autoThreshold: Number\(\$\('agThr'\)\.value\)/, 'sent with PUT /api/settings');
+  assert.match(html, /\$\('agOn'\)\.checked = !!mgr\.autoOrganize; \$\('agThr'\)\.value = mgr\.autoThreshold \|\| 90/);
+  assert.match(html, /\$\('agThr'\)\.oninput = agLabel/, 'the percent label follows the slider');
+});
+
+test('auto-sorted chats carry a small "auto" marker in the sidebar and in the chat header', () => {
+  assert.match(html, /if \(t\.projectSource === 'auto'\) \{ const a = el\('span', 'autotag', 'auto'\);/);
+  assert.match(html, /<button id="autohdr" class="autotag" hidden title="Sorted into this project automatically/);
+  assert.match(html, /\$\('autohdr'\)\.hidden = !\(t && t\.projectSource === 'auto'\)/);
+  assert.match(html, /\.th \.t small span\.autotag \{ display:inline-block;/, 'the marker is inline, not a stretched row');
+});
+
+test('the Organize modal lists recent automatic moves with reason, confidence and an Undo button', () => {
+  const om = between('<div id="om"', '<div id="pm"');
+  assert.match(om, /<div class="asec" id="autoSec">[\s\S]*<strong>Auto-sorted<\/strong>[\s\S]*<div id="alist">/);
+  assert.match(html, /async function drawAuto\(\)[\s\S]*\/api\/auto\/moves\?limit=20[\s\S]*m\.reason[\s\S]*'conf'[\s\S]*'Undo'/);
+  assert.match(html, /\/api\/auto\/moves\/\$\{id\}\/undo/);
+  assert.match(html, /Nothing sorted automatically yet\./);
+  assert.match(html, /Automatic sorting is off\. Turn it on in Settings, Management LLM\./);
+  assert.match(html, /\$\('autohdr'\)\.onclick = openOrganize/, 'the header marker leads to the list');
+});
+
+test('a short toast with Undo appears when the background sorter files a chat', () => {
+  assert.match(html, /<div id="toasts" aria-live="polite">/);
+  assert.match(html, /async function pollAutoMoves\(\)[\s\S]*if \(autoSeen === null\) \{ autoSeen = moves\[0\]\?\.id \?\? 0; return; \}[\s\S]*toast\(`Sorted “\$\{m\.title\}” into \$\{m\.projectName\}`, 'Undo'/);
+  assert.match(html, /drawThreads\(\); pollAutoMoves\(\);/, 'checked on every refresh, and the first look only sets the baseline');
+  assert.match(html, /#toasts \{ position:fixed; left:336px; bottom:calc\(var\(--foot-h, 78px\) \+ 26px\)/, 'above the composer, clear of the New chat button');
+});
+
+test('dismissing a suggestion in Organize is remembered by the hub, so automatic sorting leaves that chat alone', () => {
+  assert.match(html, /dismissed\.add\(r\.threadId\); api\(`\/api\/threads\/\$\{r\.threadId\}`, \{ method: 'PATCH', body: JSON\.stringify\(\{ autoDismissed: true \}\) \}\)/);
+  assert.match(html, /!threadNow\(r\.threadId\)\.autoDismissed/, 'also after a reload');
+});
+
+test('Organize: newest processed first, undecided above decided, a sticky summary, a stable scroll position and a Done group', () => {
+  const om = between('<div id="om"', '<div id="pm"');
+  assert.match(om, /<div class="ohead" id="ohead">[\s\S]*id="obar"[\s\S]*id="ostat"[\s\S]*id="ostart"[\s\S]*id="ojump"/, 'progress, summary and actions in one sticky header');
+  assert.match(om, /<details id="odone" hidden><summary id="odoneS">Done \(0\)<\/summary><div id="odl"><\/div><\/details>/, 'a collapsed Done group');
+  assert.match(html, /\.ohead \{ position:sticky; top:-16px;/);
+  assert.match(html, /const rows = job \? \[\.\.\.job\.results\]\.reverse\(\) : \[\]; \/\/ newest processed first/);
+  assert.match(html, /const todo = rows\.filter\(pending\), done = rows\.filter\(\(r\) => !pending\(r\)\);/);
+  assert.match(html, /`To review: \$\{todo\.length\} · Done: \$\{done\.length\}\$\{job\.failed \? ` · Failed: \$\{job\.failed\}` : ''\}`/);
+  assert.match(html, /\$\('olist'\)\.replaceChildren\(\.\.\.todo\.map[\s\S]*\$\('odl'\)\.replaceChildren\(\.\.\.done\.map/, 'decided rows leave the pending list');
+  assert.match(html, /if \(before > 8\) \{ sc\.scrollTop = before \+ \(sc\.scrollHeight - h0\); newSince \+= arrived; \}/, 'rows added above do not make the list jump');
+  assert.match(html, /j\.hidden = !\(newSince > 0 && sc\.scrollTop > 120\)/, 'the jump hint only shows after scrolling down');
+  assert.match(html, /\.orow\.fresh \{ animation:fresh 3\.2s ease-out; \}/, 'new arrivals are highlighted and fade');
+  assert.match(html, /baseline = new Set\(\(job\?\.results \?\? \[\]\)\.map/, 'what is already there when the modal opens does not flash');
+  assert.match(html, /\$\('odone'\)\.ontoggle = \(\) => \{ doneOpen = \$\('odone'\)\.open; \}/, 'the Done group stays open or closed across updates');
+});

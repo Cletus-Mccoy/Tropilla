@@ -1,6 +1,6 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -152,6 +152,21 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (path === '/favicon.svg' || path === '/favicon.ico') {
         res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' });
         return res.end(readFileSync(join(WEB_DIR, 'favicon.svg')));
+      }
+      // Logo and icon images from web/assets: flat names only (lowercase letters, digits and dashes, .png or .svg), so no
+      // directory traversal is possible; the page needs them before it has a token.
+      const asset = /^\/assets\/([a-z0-9][a-z0-9-]*\.(png|svg))$/.exec(path);
+      if (asset && (req.method === 'GET' || req.method === 'HEAD')) {
+        const file = join(WEB_DIR, 'assets', asset[1]!);
+        if (!existsSync(file)) return json(res, 404, { error: 'not found' });
+        const body = readFileSync(file);
+        res.writeHead(200, {
+          'content-type': asset[2] === 'png' ? 'image/png' : 'image/svg+xml',
+          'content-length': body.length,
+          'cache-control': 'public, max-age=86400',
+          'x-content-type-options': 'nosniff',
+        });
+        return res.end(req.method === 'HEAD' ? undefined : body);
       }
       if (!authorized(req)) return json(res, 401, { error: 'unauthorized' });
 

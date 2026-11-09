@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="web/assets/logo-on-dark.png">
+    <img src="web/assets/logo-on-light.png" alt="Remuda: multi-agent harness" width="360">
+  </picture>
+</p>
+
 # Remuda
 
 > One chat for all your AI agents, and you can see what each one is doing.

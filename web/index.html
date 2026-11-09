@@ -125,6 +125,12 @@
   .mfoot { display:flex; align-items:center; gap:10px; padding:10px 16px; border-top:1px solid var(--line); } .mfoot .sp { flex:1; }
   .fld { display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--mut); } .fld input { color:var(--fg); font-size:14px; }
   .chk { display:flex; align-items:center; gap:8px; font-size:14px; } .chk input { width:auto; }
+  .prow { display:flex; gap:8px; align-items:center; } .prow input { flex:1; }
+  .pitem { display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid var(--line); border-radius:10px; margin-bottom:8px; background:var(--card); }
+  .pitem .pnm { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; font-size:14px; }
+  .pitem .pct { color:var(--mut); font-size:12.5px; white-space:nowrap; } .pitem input { flex:1; min-width:0; }
+  .pitem .pbtn { border:1px solid var(--line); background:none; color:var(--mut); padding:3px 9px; border-radius:8px; font-size:12.5px; cursor:pointer; } .pitem .pbtn:hover { color:var(--fg); background:var(--line); }
+  .pitem .pbtn.danger { color:var(--bad); } .pitem.confirm { flex-wrap:wrap; border-color:var(--bad); } .pitem .pwarn { flex-basis:100%; font-size:13px; }
   .mrow { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
   .pbar { height:8px; border-radius:999px; background:var(--card); border:1px solid var(--line); overflow:hidden; } .pbar > div { height:100%; width:0; background:var(--acc); transition:width .25s; }
   .orow { border:1px solid var(--line); border-radius:12px; padding:9px 12px; display:flex; gap:10px; align-items:center; background:var(--card); }
@@ -180,7 +186,7 @@
     <button id="new" class="primary">+ New chat</button>
     <div class="note">These choices are for the next new chat only. The open chat keeps its agent; change its project in the bar above the chat.</div>
   </div>
-  <div class="label row"><span>Projects &amp; chats</span><span class="rowbtns"><button id="orgbtn" class="ghost mini" hidden title="Let the management LLM suggest a project for chats that have none">Organize</button><button id="newproj" class="ghost mini" title="Create a project">+ Project</button></span></div>
+  <div class="label row"><span>Projects &amp; chats</span><span class="rowbtns"><button id="orgbtn" class="ghost mini" hidden title="Let the management LLM suggest a project for chats that have none">Organize</button><button id="newproj" class="ghost mini" title="Create a project">+ Project</button><button id="manproj" class="ghost mini" title="Manage projects" aria-label="Manage projects">✎</button></span></div>
   <div id="threads"></div>
   <div id="rz" title="Drag to resize, double-click to reset"></div>
   <div class="side-foot"><button id="connbtn" class="ghost">Connectors</button><button id="logout" class="ghost">Sign out</button></div>
@@ -208,7 +214,7 @@
       <div id="mgErr" class="err"></div>
       <div class="sub" id="mgSrc"></div>
     </div>
-    <div class="mfoot"><button id="mgOrg" class="ghost">Organize chats…</button><span class="sp"></span><span id="mgSaved" class="sub"></span><button id="mgSave" class="primary">Save</button></div>
+    <div class="mfoot"><button id="mgProj" class="ghost">Projects…</button><button id="mgOrg" class="ghost">Organize chats…</button><span class="sp"></span><span id="mgSaved" class="sub"></span><button id="mgSave" class="primary">Save</button></div>
   </div>
 </div>
 <div id="om" class="ov" hidden>
@@ -225,6 +231,18 @@
       <div id="olist"></div>
     </div>
     <div class="mfoot"><span class="sub">Closing this window does not stop a running job.</span></div>
+  </div>
+</div>
+<div id="pm" class="ov" hidden>
+  <div class="sbox mbox" role="dialog" aria-modal="true" aria-label="Projects">
+    <div class="mh"><strong>Projects</strong><button id="pclose" class="ghost mini" aria-label="Close projects">✕</button></div>
+    <div class="mbody">
+      <form id="pform" class="prow"><input id="pnew" placeholder="New project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name"><button id="padd" class="primary" type="submit">Create</button></form>
+      <div class="err" id="perr"></div>
+      <div id="plist" role="list"></div>
+      <p class="sub" id="pempty" hidden>No projects yet. A project groups chats in the sidebar; create one above.</p>
+    </div>
+    <div class="mfoot"><span class="sub">Deleting a project never deletes its chats: they move to "No project".</span></div>
   </div>
 </div>
 <div id="chat">
@@ -558,16 +576,12 @@ function projectGroup(p, list) {
   const h = el('div', 'ph'); const caret = el('span', 'caret', open ? '▾' : '▸');
   const acts = el('span', 'pa');
   const add = el('button', '', '＋'); add.title = 'New chat in this project';
-  const ren = el('button', '', '✎'); ren.title = 'Rename project';
-  const del = el('button', '', '✕'); del.title = 'Delete project (chats are kept)';
-  acts.append(add, ren, del);
+  acts.append(add);
   const states = list.map(ledState); const agg = states.includes('run') ? 'run' : states.includes('unread') ? 'unread' : '';
   h.append(caret, el('span', 'pn', p.name), ...(!open && agg ? [ledEl(agg)] : []), el('small', '', String(list.length)), acts);
   const body = el('div', 'pl' + (open ? '' : ' hide')); body.append(...list.map(threadBtn));
   h.onclick = () => { open ? collapsed.add(p.id) : collapsed.delete(p.id); store.set('collapsed', JSON.stringify([...collapsed])); refreshThreads(); };
   add.onclick = (e) => { e.stopPropagation(); newChat(p.id); };
-  ren.onclick = async (e) => { e.stopPropagation(); const n = prompt('Project name', p.name); if (n && n.trim()) { await api(`/api/projects/${p.id}`, { method: 'PATCH', body: JSON.stringify({ name: n }) }); refreshThreads(); } };
-  del.onclick = async (e) => { e.stopPropagation(); if (confirm(`Delete project "${p.name}"? Its ${list.length} chat(s) are kept and moved to "No project".`)) { await api(`/api/projects/${p.id}`, { method: 'DELETE' }); refreshThreads(); } };
   dropTarget(h, p.id); g.append(h, body); return g;
 }
 async function refreshThreads() {
@@ -646,7 +660,7 @@ document.addEventListener('keydown', (e) => {
 
 // ---- settings and the management LLM (docs/MANAGEMENT-LLM.md) ----
 let mgr = { enabled: false, ready: false };
-const modalOpen = () => !$('gm').hidden || !$('om').hidden || searchOpen();
+const modalOpen = () => !$('gm').hidden || !$('om').hidden || !$('pm').hidden || searchOpen();
 async function loadSettings() {
   try { const r = await api('/api/settings'); if (r.ok) mgr = (await r.json()).manager; } catch {}
   $('orgbtn').hidden = !mgr.ready;
@@ -685,6 +699,58 @@ $('mgSave').onclick = async () => {
 $('setbtn').onclick = openSettings; $('gclose').onclick = closeSettings;
 $('gm').onmousedown = (e) => { if (e.target === $('gm')) closeSettings(); };
 $('mgOrg').onclick = () => { closeSettings(); openOrganize(); };
+$('mgProj').onclick = () => { closeSettings(); openProjects(false); };
+
+// ---- projects: create, rename and delete in a modal ----
+let pEdit = null, pConfirm = null;
+const closeProjects = () => { $('pm').hidden = true; pEdit = pConfirm = null; };
+async function openProjects(focusNew) {
+  pEdit = pConfirm = null; $('perr').textContent = ''; $('pm').hidden = false; await refreshThreads(); drawProjects();
+  if (focusNew !== false) $('pnew').focus();
+}
+function drawProjects() {
+  const list = $('plist'); list.replaceChildren(); $('pempty').hidden = projects.length > 0;
+  for (const p of projects) {
+    const n = p.chats ?? threadList.filter((t) => t.projectId === p.id).length;
+    const row = el('div', 'pitem'); row.setAttribute('role', 'listitem');
+    if (pEdit === p.id) {
+      const inp = el('input'); inp.value = p.name; inp.maxLength = 60; inp.setAttribute('aria-label', `Rename ${p.name}`);
+      const save = el('button', 'pbtn', 'Save'), cancel = el('button', 'pbtn', 'Cancel');
+      const go = async () => { const name = inp.value.trim(); if (!name) return; if (name !== p.name && !(await projectCall(`/api/projects/${p.id}`, 'PATCH', { name }))) return; pEdit = null; await refreshThreads(); drawProjects(); };
+      save.onclick = go; cancel.onclick = () => { pEdit = null; drawProjects(); };
+      inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); pEdit = null; drawProjects(); } };
+      row.append(inp, save, cancel); list.append(row); setTimeout(() => { inp.focus(); inp.select(); });
+      continue;
+    }
+    row.append(el('span', 'pnm', p.name), el('span', 'pct', `${n} chat${n === 1 ? '' : 's'}`));
+    if (pConfirm === p.id) {
+      row.classList.add('confirm');
+      row.append(el('div', 'pwarn', n ? `Delete "${p.name}"? Its ${n} chat${n === 1 ? ' is' : 's are'} kept and moved to "No project".` : `Delete "${p.name}"? It has no chats.`));
+      const yes = el('button', 'pbtn danger', 'Delete project'), no = el('button', 'pbtn', 'Keep it');
+      yes.onclick = async () => { if (!(await projectCall(`/api/projects/${p.id}`, 'DELETE'))) return; pConfirm = null; await refreshThreads(); drawProjects(); };
+      no.onclick = () => { pConfirm = null; drawProjects(); };
+      row.append(yes, no); list.append(row); setTimeout(() => no.focus());
+      continue;
+    }
+    const ren = el('button', 'pbtn', 'Rename'), del = el('button', 'pbtn danger', 'Delete');
+    ren.onclick = () => { pEdit = p.id; pConfirm = null; drawProjects(); }; del.onclick = () => { pConfirm = p.id; pEdit = null; drawProjects(); };
+    row.append(ren, del); list.append(row);
+  }
+}
+async function projectCall(url, method, body) {
+  $('perr').textContent = '';
+  const r = await api(url, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+  if (r.ok) return true;
+  const j = await r.json().catch(() => ({})); $('perr').textContent = j.error || `Failed (${r.status})`; return false;
+}
+$('pform').onsubmit = async (e) => {
+  e.preventDefault(); const name = $('pnew').value.trim(); if (!name) return;
+  $('perr').textContent = ''; const r = await api('/api/projects', { method: 'POST', body: JSON.stringify({ name }) });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); $('perr').textContent = j.error || 'Could not create the project'; return; }
+  const p = await r.json(); collapsed.delete(p.id); $('pnew').value = ''; await refreshThreads(); $('proj').value = p.id; drawProjects(); $('pnew').focus();
+};
+$('newproj').onclick = () => openProjects(true); $('manproj').onclick = () => openProjects(false);
+$('pclose').onclick = closeProjects; $('pm').onmousedown = (e) => { if (e.target === $('pm')) closeProjects(); };
 
 // ---- organize chats: a background job of suggestions that you accept or dismiss ----
 let job = null, jobTimer = null; const dismissed = new Set();
@@ -751,7 +817,7 @@ $('orgbtn').onclick = openOrganize; $('oclose').onclick = closeOrganize;
 $('om').onmousedown = (e) => { if (e.target === $('om')) closeOrganize(); };
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (!$('om').hidden) { e.preventDefault(); closeOrganize(); } else if (!$('gm').hidden) { e.preventDefault(); closeSettings(); }
+  if (!$('pm').hidden) { e.preventDefault(); closeProjects(); } else if (!$('om').hidden) { e.preventDefault(); closeOrganize(); } else if (!$('gm').hidden) { e.preventDefault(); closeSettings(); }
 });
 
 async function showConnectors() {
@@ -830,7 +896,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && to
 $('back').onclick = () => (prevThread ? openThread(prevThread) : newChat());
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && inConn && !modalOpen()) $('back').click(); });
 $('move').onchange = async () => { if (!threadId) return; await patchThread(threadId, $('move').value || null); await refreshThreads(); };
-$('newproj').onclick = async () => { const n = prompt('New project name'); if (!n || !n.trim()) return; const r = await api('/api/projects', { method: 'POST', body: JSON.stringify({ name: n }) }); if (r.ok) { const p = await r.json(); collapsed.delete(p.id); await refreshThreads(); $('proj').value = p.id; } };
 $('menu').onclick = () => document.body.classList.toggle('nav');
 $('input').oninput = autosize;
 $('input').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };

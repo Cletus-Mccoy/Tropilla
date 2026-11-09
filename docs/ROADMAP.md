@@ -26,6 +26,7 @@ files, the event log is the source of truth, and nothing in the code knows how i
 - [x] Favicon, deep links (`#connectors`, `#t=<thread>`), live status line, collapsible thinking, tool cards.
 - [x] Agent Zero: no more garbled partial-JSON text (unfinished escapes held back, revisions sent as `TEXT_MESSAGE_SNAPSHOT`).
 - [x] Chat UX (0.6.2): the agent and project pickers in the sidebar sit in a labelled **New chat** block that says it only affects the next new chat; the open chat has a bar with its agent as a read-only chip and a labelled **Project** picker that moves it.
+- [x] Projects modal (0.6.3): creating, renaming and deleting projects happens in a **Projects** modal (the sidebar's **+ Project**, the pencil next to it, or Projects… in Settings), consistent with search, settings and organize. Each row shows its chat count; rename is inline (Enter saves, Esc cancels), delete asks first and says its chats are kept and move to No project. The sidebar keeps only the small + to start a chat inside a project, and the browser prompt/confirm dialogs are gone. `GET /api/projects` now includes a `chats` count.
 - [x] Agent Zero tool results and answers that arrive as `{"heading","content"}` JSON (also while it streams) show as a heading plus readable text/code (0.6).
 - [x] Stop and Nudge buttons (0.5): Stop tells Agent Zero itself to pause, Nudge uses A0's native nudge or stop plus "continue"; markdown tables render.
 - [ ] Mobile layout pass, keyboard shortcuts, retry/edit-last-message.

@@ -87,6 +87,25 @@ test('API: start a chat inside a project, move it, rename and delete the project
   close();
 });
 
+test('API: the project list carries chat counts, and deleting a project ungroups its chats without deleting them', async () => {
+  const { call, close } = await api();
+  const proj = (await call('POST', '/api/projects', { name: 'Counted' })).json;
+  const empty = (await call('POST', '/api/projects', { name: 'Empty' })).json;
+  await call('POST', '/api/runs', { agentId: 'mock', message: 'one', projectId: proj.id });
+  await call('POST', '/api/runs', { agentId: 'mock', message: 'two', projectId: proj.id });
+  const list = (await call('GET', '/api/projects')).json as { id: string; chats: number }[];
+  assert.equal(list.find((x) => x.id === proj.id)?.chats, 2);
+  assert.equal(list.find((x) => x.id === empty.id)?.chats, 0);
+  assert.equal((await call('PATCH', `/api/projects/${proj.id}`, { name: '   ' })).status, 400, 'a blank rename is refused');
+  assert.equal((await call('PATCH', '/api/projects/unknown', { name: 'x' })).status, 404);
+  assert.equal((await call('DELETE', `/api/projects/${proj.id}`)).status, 200);
+  const threads = (await call('GET', '/api/threads')).json as { projectId: string | null }[];
+  assert.equal(threads.length, 2, 'both chats survive');
+  assert.ok(threads.every((x) => x.projectId === null), 'and are ungrouped');
+  assert.deepEqual((await call('GET', '/api/projects')).json.map((x: { id: string }) => x.id), [empty.id]);
+  close();
+});
+
 test('threads report lastSeq and whether a run is active (for the status LED)', async () => {
   const { createServer } = await import('node:http');
   const slow = createServer(async (req, res) => {

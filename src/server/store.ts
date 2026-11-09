@@ -6,7 +6,7 @@ import type { AnyStoredEvent } from '../core/events.ts';
 import { sectionsToText, unwrapHeading } from '../core/unwrap.ts';
 
 export type ThreadRow = { id: string; agentId: string; title: string; createdAt: number; projectId: string | null; lastSeq: number };
-export type ProjectRow = { id: string; name: string; createdAt: number };
+export type ProjectRow = { id: string; name: string; createdAt: number; /** Chats in the project; only set by listProjects. */ chats?: number };
 export type SearchHit = {
   threadId: string; title: string; agentId: string; projectId: string | null;
   kind: 'user' | 'assistant' | 'tool'; seq: number; ts: number;
@@ -223,7 +223,12 @@ export class Store {
   }
 
   listProjects(): ProjectRow[] {
-    return this.db.prepare('SELECT id, name, created_at AS createdAt FROM projects ORDER BY name COLLATE NOCASE').all() as ProjectRow[];
+    return this.db
+      .prepare(
+        'SELECT p.id, p.name, p.created_at AS createdAt, (SELECT COUNT(*) FROM threads t WHERE t.project_id = p.id) AS chats ' +
+          'FROM projects p ORDER BY p.name COLLATE NOCASE',
+      )
+      .all() as ProjectRow[];
   }
 
   renameProject(id: string, name: string): void {

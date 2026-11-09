@@ -177,8 +177,19 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
   const session = new A0Session({ baseUrl, username, password });
 
   return {
+    // Aborting the request does not stop A0 (it works on server-side), and the abort also cancels the
+    // in-flight poll, so this cannot live in run(): the hub calls it after aborting.
+    async stop(threadId: string) {
+      await session.call('pause', { paused: true, context: threadId });
+    },
+    // A0's own "nudge": breaks the agent out of its current step and lets it re-evaluate.
+    async nudge(threadId: string) {
+      await session.call('nudge', { ctxid: threadId, context: threadId });
+    },
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       const context = input.threadId;
+      // A previous Stop leaves the context paused, which would swallow this message.
+      await session.call('pause', { paused: false, context }, input.signal).catch(() => undefined);
       // A0 puts a greeting into a new context (it can appear after this poll), so a log offset is not
       // enough: this run starts at the user item for OUR message (see itemsAfterNewUserMessage).
       const base = await session.call('poll', { context, log_from: 0 }, input.signal);
@@ -188,10 +199,7 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
       const mapper = new A0LogMapper(input.runId);
       const started = Date.now();
       while (!mapper.finished) {
-        if (input.signal.aborted) {
-          await session.call('pause', { paused: true, context }, undefined).catch(() => undefined);
-          throw new Error('cancelled');
-        }
+        if (input.signal.aborted) throw new Error('cancelled'); // the hub then calls stop()
         if (Date.now() - started > maxMs) throw new Error('agent-zero run timed out');
         await new Promise((r) => setTimeout(r, pollMs));
         const p = await session.call('poll', { context, log_from: 0 }, input.signal);

@@ -20,6 +20,16 @@ export type RunInput = {
  */
 export interface Connector {
   run(input: RunInput): AsyncIterable<HubEventBody>;
+  /**
+   * Tell the agent itself to stop. The hub aborts the request first, but an agent that keeps its own
+   * session (Agent Zero) carries on working after a disconnect unless it is told. Best effort.
+   */
+  stop?(threadId: string): Promise<void>;
+  /**
+   * Poke an agent that looks stuck, using its native mechanism. Without it the hub falls back to
+   * stopping the run and sending "continue".
+   */
+  nudge?(threadId: string): Promise<void>;
 }
 
 export type AgentConfig = {

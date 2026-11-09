@@ -35,6 +35,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const bus = new EventEmitter();
   bus.setMaxListeners(0);
   const active = new Map<string, AbortController>(); // threadId -> running run
+  const activeRun = new Map<string, string>(); // threadId -> runId of that run
 
   const authorized = (req: IncomingMessage): boolean => {
     if (!token) return true;
@@ -53,6 +54,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const agent = cfg.agents.find((a) => a.id === agentId)!;
     const ac = new AbortController();
     active.set(threadId, ac);
+    activeRun.set(threadId, runId);
     const push = (body: HubEventBody) =>
       emit({ ...body, seq: store.nextSeq(threadId), threadId, runId, ts: Date.now() } as AnyStoredEvent);
     const history = agent.history === 'none' ? [] : store.history(threadId).slice(0, -1); // exclude the message just stored
@@ -64,7 +66,15 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       push({ type: 'RUN_ERROR', message: ac.signal.aborted ? 'cancelled' : String((err as Error).message ?? err) });
     } finally {
       active.delete(threadId);
+      activeRun.delete(threadId);
     }
+  }
+
+  /** Abort the request, then tell the agent itself to stop (best effort: some keep working after a disconnect). */
+  async function stopRun(threadId: string) {
+    active.get(threadId)?.abort();
+    const agentId = store.getThread(threadId)?.agentId;
+    await (agentId ? connectors.get(agentId)?.stop?.(threadId) : undefined)?.catch?.(() => undefined);
   }
 
   const json = (res: ServerResponse, code: number, body: unknown) => {
@@ -161,13 +171,36 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         return json(res, 202, { threadId, runId });
       }
 
-      const m = path.match(/^\/api\/threads\/([\w-]+)\/(events|cancel)$/);
+      const m = path.match(/^\/api\/threads\/([\w-]+)\/(events|cancel|nudge)$/);
       if (m) {
         const threadId = m[1]!;
         if (!store.getThread(threadId)) return json(res, 404, { error: 'unknown thread' });
         if (m[2] === 'cancel' && req.method === 'POST') {
-          active.get(threadId)?.abort();
+          await stopRun(threadId);
           return json(res, 202, { ok: true });
+        }
+        if (m[2] === 'nudge' && req.method === 'POST') {
+          if (!active.has(threadId)) return json(res, 409, { error: 'nothing is running on this thread' });
+          const agentId = store.getThread(threadId)!.agentId;
+          const c = connectors.get(agentId)!;
+          if (c.nudge) {
+            try {
+              await c.nudge(threadId);
+            } catch (err) {
+              return json(res, 502, { error: `nudge failed: ${String((err as Error).message ?? err)}` });
+            }
+            emit({ type: 'ACTIVITY', activity: 'Nudged', seq: store.nextSeq(threadId), threadId, runId: activeRun.get(threadId)!, ts: Date.now() });
+            return json(res, 202, { ok: true, mode: 'native' });
+          }
+          // No native nudge: end this run and ask the agent to carry on in a new one.
+          await stopRun(threadId);
+          for (let i = 0; i < 100 && active.has(threadId); i++) await new Promise((r) => setTimeout(r, 100));
+          if (active.has(threadId)) return json(res, 409, { error: 'the run did not stop in time' });
+          const message = 'Please continue where you left off.';
+          const runId = randomUUID();
+          emit({ type: 'USER_MESSAGE', text: message, seq: store.nextSeq(threadId), threadId, runId, ts: Date.now() });
+          void runAgent(threadId, runId, agentId, message);
+          return json(res, 202, { ok: true, mode: 'resend', runId });
         }
         if (m[2] === 'events' && req.method === 'GET') {
           const after = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0) || 0;

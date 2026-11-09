@@ -112,6 +112,11 @@
   .cn .hd { display:flex; gap:12px; align-items:center; margin-bottom:10px; } .cn .hd .sp { margin-left:auto; flex-shrink:0; }
   .cn h3 { margin:0; font-size:16px; } .sub { color:var(--mut); font-size:13px; }
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 10px; } .chip { border:1px solid var(--line); border-radius:999px; padding:1px 10px; font-size:12px; color:var(--mut); background:var(--bg); }
+  .tbl { overflow-x:auto; margin:8px 0; max-width:100%; }
+  table.md { border-collapse:collapse; font-size:13px; min-width:50%; }
+  table.md th, table.md td { padding:6px 12px; border:1px solid var(--line); text-align:left; vertical-align:top; }
+  table.md th { background:var(--card); font-weight:600; white-space:nowrap; }
+  table.md tbody tr:nth-child(even) td { background:rgba(127,127,127,.06); }
   table.kv { border-collapse:collapse; width:100%; font-size:13px; } table.kv td { padding:4px 0; border-top:1px solid var(--line); vertical-align:top; word-break:break-all; } table.kv td:first-child { color:var(--mut); width:34%; padding-right:10px; word-break:normal; }
   .badge { font-size:12px; padding:2px 10px; border-radius:999px; border:1px solid var(--line); color:var(--mut); } .badge.ok { color:var(--ok); border-color:var(--ok); } .badge.bad { color:var(--bad); border-color:var(--bad); }
 
@@ -144,7 +149,7 @@
   <section id="conn"><div class="col" id="connlist"></div></section>
   <footer id="foot"><div class="col">
     <textarea id="input" rows="1" placeholder="Message the agent  (Enter to send, Shift+Enter for a new line)"></textarea>
-    <button id="send" class="primary">Send</button><button id="stop" hidden>Stop</button>
+    <button id="send" class="primary">Send</button><button id="nudge" hidden title="Poke the agent if it looks stuck">Nudge</button><button id="stop" hidden>Stop</button>
   </div></footer>
 </div>
 <div id="login"><form id="loginform">
@@ -186,10 +191,23 @@ function inline(s) {
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   return s;
 }
+// GFM tables: a header row, a separator row of dashes (with optional alignment colons), then body rows.
+const cells = (row) => { let r = row.trim(); if (r.startsWith('|')) r = r.slice(1); if (r.endsWith('|') && !r.endsWith('\\|')) r = r.slice(0, -1);
+  return r.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')); };
+const isSep = (row) => row !== undefined && row.includes('-') && /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(row) && row.includes('|');
+const tableAt = (lines, i) => lines[i] !== undefined && lines[i].includes('|') && isSep(lines[i + 1]) && cells(lines[i]).length === cells(lines[i + 1]).length;
+function table(lines, i) { // returns [html, nextIndex]
+  const head = cells(lines[i]); const al = cells(lines[i + 1]).map((c) => (c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : c.startsWith(':') ? 'left' : ''));
+  const td = (tag, c, k) => `<${tag}${al[k] ? ` style="text-align:${al[k]}"` : ''}>${inline(c || '')}</${tag}>`;
+  let j = i + 2; const rows = [];
+  while (j < lines.length && lines[j].trim() && lines[j].includes('|')) { const c = cells(lines[j++]); rows.push(`<tr>${head.map((_, k) => td('td', c[k], k)).join('')}</tr>`); }
+  return [`<div class="tbl"><table class="md"><thead><tr>${head.map((c, k) => td('th', c, k)).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`, j];
+}
 function markdown(src) {
   const out = []; const lines = src.split('\n'); let i = 0;
   while (i < lines.length) {
     const l = lines[i];
+    if (tableAt(lines, i)) { const [html, next] = table(lines, i); out.push(html); i = next; continue; }
     if (/^```/.test(l)) { const code = []; i++; while (i < lines.length && !lines[i].startsWith('```')) code.push(lines[i++]); i++;
       out.push(`<div class="codebox"><button class="ghost cp">Copy</button><pre><code>${esc(code.join('\n'))}</code></pre></div>`); continue; }
     const h = l.match(/^(#{1,3})\s+(.*)/); if (h) { out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); i++; continue; }
@@ -197,7 +215,7 @@ function markdown(src) {
     if (/^\s*\d+[.)]\s+/.test(l)) { const it = []; while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) it.push(`<li>${inline(lines[i++].replace(/^\s*\d+[.)]\s+/, ''))}</li>`); out.push(`<ol>${it.join('')}</ol>`); continue; }
     if (l.startsWith('>')) { const q = []; while (i < lines.length && lines[i].startsWith('>')) q.push(inline(lines[i++].replace(/^>\s?/, ''))); out.push(`<blockquote>${q.join('<br>')}</blockquote>`); continue; }
     if (!l.trim()) { i++; continue; }
-    const p = []; while (i < lines.length && lines[i].trim() && !/^(```|#{1,3}\s|\s*[-*]\s|\s*\d+[.)]\s|>)/.test(lines[i])) p.push(inline(lines[i++]));
+    const p = []; while (i < lines.length && lines[i].trim() && !/^(```|#{1,3}\s|\s*[-*]\s|\s*\d+[.)]\s|>)/.test(lines[i]) && !tableAt(lines, i)) p.push(inline(lines[i++]));
     out.push(`<p>${p.join('<br>')}</p>`);
   }
   return out.join('');
@@ -215,14 +233,14 @@ function agentBody() { // the assistant turn for this run, created on first cont
 let paint = false;
 function repaint(m) { m.node.innerHTML = markdown(m.raw); if (!paint) { paint = true; requestAnimationFrame(() => { paint = false; scroll(); }); } }
 function live(text) { $('live').classList.toggle('on', !!text); if (text) $('livetx').textContent = text; }
-function endRun() { runOpen = false; live(''); $('stop').hidden = true; $('send').hidden = false;
+function endRun() { runOpen = false; live(''); $('stop').hidden = true; $('nudge').hidden = true; $('send').hidden = false;
   for (const d of document.querySelectorAll('details.think[open]')) d.open = false;
   for (const s of document.querySelectorAll('.tool .st.run')) { s.className = 'st done'; s.textContent = 'done'; } }
 
 function render(e) {
   switch (e.type) {
     case 'USER_MESSAGE': { const { body } = turn('user'); body.append(el('div', 'bubble', e.text)); els = { agent: els.agent }; scroll(); break; }
-    case 'RUN_STARTED': runOpen = true; els = { agent: els.agent }; $('stop').hidden = false; $('send').hidden = true; live('Working…'); break;
+    case 'RUN_STARTED': runOpen = true; els = { agent: els.agent }; $('stop').hidden = false; $('nudge').hidden = false; $('send').hidden = true; live('Working…'); break;
     case 'RUN_FINISHED': endRun(); refreshThreads(); break;
     case 'RUN_ERROR': endRun(); agentBody().append(e.message === 'cancelled' ? el('div', 'raw', 'Stopped.') : el('div', 'err', 'Error: ' + e.message)); refreshThreads(); break;
     case 'STEP_STARTED': live(e.name); break;
@@ -399,6 +417,11 @@ $('loginform').onsubmit = (e) => { e.preventDefault(); token = $('tokenin').valu
 $('logout').onclick = () => { store.set('hubToken', ''); token = ''; follower?.abort(); showLogin(); };
 $('send').onclick = send;
 $('stop').onclick = () => threadId && api(`/api/threads/${threadId}/cancel`, { method: 'POST' });
+$('nudge').onclick = async () => {
+  if (!threadId) return; const b = $('nudge'); b.disabled = true;
+  try { const r = await api(`/api/threads/${threadId}/nudge`, { method: 'POST' }); if (!r.ok) { const j = await r.json().catch(() => ({})); live(j.error || 'Nudge failed'); } }
+  finally { setTimeout(() => (b.disabled = false), 1500); }
+};
 $('new').onclick = () => newChat($('proj').value || undefined); $('connbtn').onclick = showConnectors;
 (() => { // sidebar width: drag the right edge, remembered per browser, double-click resets
   const MIN = 240, MAX = 560, DEF = 320, root = document.documentElement;

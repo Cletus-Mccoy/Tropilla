@@ -10,16 +10,23 @@ An LLM connection the hub uses for its own housekeeping, separate from the agent
 - **Off by default.** No `manager` block, or `enabled: false`, means the routes answer 503 and the UI shows no management buttons. Nothing is sent anywhere until the owner turns it on.
 - **Data minimisation.** A task gets only what it needs: the chat title and the first few turns, each cut to `maxChars` (default 400), plus project *names*. No tool output, no reasoning, no other chats, no credentials. Say so in the UI next to the switch.
 - **Suggestions, not actions.** The model proposes, the user confirms with one click (which uses the existing `PATCH /api/threads/:id`), and every accepted change is undoable the same way. A made-up id from the model counts as "no suggestion". Auto-applying can come later as an opt-in per task, only above a confidence threshold.
-- **Background and rate-limited.** Calls are fire-and-forget jobs run one at a time from a small queue with a per-minute cap and a timeout, so a burst of new chats cannot flood the gateway or slow the chat path. A failed call is dropped and shown as "no suggestion", never retried in a loop.
+- **Background and rate-limited.** Calls are fire-and-forget jobs run one at a time from a small queue with a per-minute cap (`manager.ratePerMin`, default 30) and a timeout, so a burst of new chats cannot flood the gateway or slow the chat path. A failed call is recorded on that chat and shown as failed, never retried in a loop. *Shipped in 0.6.2 for the organize job.*
 - **No tool use, no streaming.** Plain `chat/completions`, `temperature: 0`, JSON answer parsed defensively (`parseJsonObject`).
 
 ## Where it fits in the code
 
 `src/core/manager.ts` defines `interface Manager` with one method per task and `makeManager(cfg)` for the OpenAI-compatible implementation. A new use is a new method plus a route under `/api/manage/*`; the queue, key handling, truncation and parsing are shared. The hub creates the manager once in `createHub` from `cfg.manager`.
 
+## In the UI (0.6.2)
+
+- **Settings** (gear in the sidebar header): enabled, base URL, model, the *name* of the env var that holds the key (with "is set on the hub" / "is NOT set"), characters sent per message, **Test connection** (tests the form as typed, before saving). Saved settings live in the hub's SQLite `settings` table and override the config file; the key itself is never stored or returned. Names that are not valid env var names (a pasted key, for instance) are rejected.
+- **Organize chats** (button in the sidebar next to "+ Project", only while the manager is on, and in Settings): runs a background job over chats without a project and fills a list of suggestions as they arrive, with a progress bar. Each row has Accept (moves the chat) and Dismiss; "Accept all at or above N%" accepts in bulk. Nothing is moved without an accept. Closing the window leaves the job running; reopening shows its current state; Cancel stops it.
+
+API (all need the manager on, else 503): `GET/PUT /api/settings`, `POST /api/manage/test`, `POST /api/manage/jobs {type:'organize'}` (409 while one is running, 400 with no projects), `GET /api/manage/jobs/:id` (`latest` works too), `POST /api/manage/jobs/:id/cancel`, and the single-chat `POST /api/manage/suggest-project`. Jobs live in memory (the last five), so a hub restart forgets them; suggestions are cheap to ask for again.
+
 ## Stages
 
-1. **Suggest a project for an ungrouped chat.** *Backend shipped in 0.6.1:* `POST /api/manage/suggest-project {threadId}` returns `{project: {id, name} | null, confidence, reason}`. Next: a "Suggest" button on a chat with no project, and a sidebar hint for chats that have a confident suggestion.
+1. **Suggest a project for ungrouped chats.** *Shipped:* the endpoint (0.6.1), settings, the organize job and its modal (0.6.2). Next: a "Suggest" hint on a single chat without a project and a sidebar hint for chats that have a confident suggestion.
 2. **Auto-titles and summaries.** A better title once a chat has a few turns (the first message is a poor title), and a one-line summary shown in search results and the sidebar. Stored next to the thread, regenerable.
 3. **Search query rewriting.** Turn a natural-language question into an FTS5 query (synonyms, dates), run it, and show both. Also the entry point for searching imported agent history.
 4. **Digest.** A daily or weekly "what did my agents do" summary over chats and runs, read-only.

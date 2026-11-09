@@ -45,6 +45,7 @@ export class Store {
         PRIMARY KEY (thread_id, seq));
       CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
     // Existing databases predate projects: add the column once.
     const cols = this.db.prepare('PRAGMA table_info(threads)').all() as { name: string }[];
@@ -198,6 +199,16 @@ export class Store {
       )
       .all(...args) as SearchHit[];
     return rows.map((r) => ({ ...r, snippet: escapeHtml(r.snippet).replaceAll(MARK_OPEN, '<mark>').replaceAll(MARK_CLOSE, '</mark>') }));
+  }
+
+  /** Small non-secret hub settings (the management LLM block). Secrets are never stored here. */
+  getSetting(key: string): string | undefined {
+    return (this.db.prepare('SELECT value FROM settings WHERE key=?').get(key) as { value: string } | undefined)?.value;
+  }
+
+  setSetting(key: string, value: string | null): void {
+    if (value === null) this.db.prepare('DELETE FROM settings WHERE key=?').run(key);
+    else this.db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value').run(key, value);
   }
 
   createProject(id: string, name: string): ProjectRow {

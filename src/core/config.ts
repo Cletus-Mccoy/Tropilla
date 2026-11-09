@@ -24,6 +24,8 @@ export type ManagerConfig = {
   /** Characters of each message sent to the model (default 400). */
   maxChars?: number;
   timeoutMs?: number;
+  /** Background jobs make at most this many calls a minute (default 30). */
+  ratePerMin?: number;
 };
 
 const DEFAULTS = { host: '127.0.0.1', port: 8787, dataDir: './data', allowedHosts: [] as string[] };

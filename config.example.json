@@ -4,7 +4,7 @@
   "dataDir": "./data",
   "tokenEnv": "REMUDA_TOKEN",
   "allowedHosts": [],
-  "manager": { "enabled": false, "baseUrl": "http://litellm.example:4000/v1", "model": "small-model", "apiKeyEnv": "REMUDA_MANAGER_KEY" },
+  "manager": { "enabled": false, "baseUrl": "http://litellm.example:4000/v1", "model": "small-model", "apiKeyEnv": "REMUDA_MANAGER_KEY", "ratePerMin": 30 },
   "agents": [
     {
       "id": "hermes",

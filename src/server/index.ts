@@ -5,11 +5,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtinConnectors } from '../connectors/index.ts';
-import { isLoopback, loadConfig, type HubConfig } from '../core/config.ts';
+import { isLoopback, loadConfig, type HubConfig, type ManagerConfig } from '../core/config.ts';
 import type { Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
-import { makeManager } from '../core/manager.ts';
+import { makeManager, type Manager } from '../core/manager.ts';
 import { checkAgent, describeAgent } from './describe.ts';
+import { Jobs } from './jobs.ts';
 import { Store } from './store.ts';
 
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
@@ -25,7 +26,6 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const mod = await import(spec);
     Object.assign(factories, mod.connectors);
   }
-  const manager = cfg.manager ? makeManager(cfg.manager) : undefined;
   const connectors = new Map<string, Connector>();
   for (const a of cfg.agents) {
     const make = factories[a.type];
@@ -34,6 +34,53 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   }
 
   const store = opts.store ?? new Store(cfg.dataDir);
+
+  // The management LLM: the config file gives the defaults, settings saved from the UI override them.
+  // The key is only ever an env var name; it is read from the environment and never stored.
+  type SavedManager = Partial<Pick<ManagerConfig, 'enabled' | 'baseUrl' | 'model' | 'apiKeyEnv' | 'maxChars'>>;
+  const savedManager = (): SavedManager | undefined => {
+    try { const s = store.getSetting('manager'); return s ? (JSON.parse(s) as SavedManager) : undefined; } catch { return undefined; }
+  };
+  const effectiveManager = (): ManagerConfig | undefined => {
+    const saved = savedManager();
+    if (!cfg.manager && !saved) return undefined;
+    return { baseUrl: '', model: '', ...cfg.manager, ...saved };
+  };
+  let manager: Manager | undefined;
+  const rebuildManager = () => {
+    const e = effectiveManager();
+    manager = e && e.enabled !== false && e.baseUrl && e.model ? makeManager(e) : undefined;
+  };
+  rebuildManager();
+  const jobs = new Jobs();
+  const managerView = () => {
+    const e = effectiveManager();
+    return {
+      enabled: !!e && e.enabled !== false, baseUrl: e?.baseUrl ?? '', model: e?.model ?? '', apiKeyEnv: e?.apiKeyEnv ?? '', maxChars: e?.maxChars ?? 400,
+      keySet: !!(e?.apiKeyEnv && process.env[e.apiKeyEnv]), ready: !!manager, source: savedManager() ? 'saved' : cfg.manager ? 'config' : 'none',
+    };
+  };
+  /** Validate settings coming from the UI. Returns the cleaned object or an error message. */
+  const checkManagerInput = (raw: unknown): SavedManager | string => {
+    if (!raw || typeof raw !== 'object') return 'manager settings are required';
+    const m = raw as Record<string, unknown>;
+    const out: SavedManager = { enabled: m.enabled === true };
+    const baseUrl = typeof m.baseUrl === 'string' ? m.baseUrl.trim() : '';
+    const model = typeof m.model === 'string' ? m.model.trim() : '';
+    if (baseUrl) {
+      try { if (!/^https?:$/.test(new URL(baseUrl).protocol)) return 'baseUrl must be an http(s) URL'; } catch { return 'baseUrl must be a valid URL'; }
+    }
+    if (out.enabled && (!baseUrl || !model)) return 'baseUrl and model are required to turn the management LLM on';
+    if (model.length > 200) return 'model is too long';
+    const env = typeof m.apiKeyEnv === 'string' ? m.apiKeyEnv.trim() : '';
+    if (env && !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(env)) return 'apiKeyEnv must be the NAME of an environment variable (letters, digits, underscore), not a key';
+    if (m.maxChars !== undefined && m.maxChars !== null && m.maxChars !== '') {
+      const n = Number(m.maxChars);
+      if (!Number.isInteger(n) || n < 50 || n > 4000) return 'maxChars must be a whole number from 50 to 4000';
+      out.maxChars = n;
+    }
+    return { ...out, baseUrl, model, apiKeyEnv: env };
+  };
   const bus = new EventEmitter();
   bus.setMaxListeners(0);
   const active = new Map<string, AbortController>(); // threadId -> running run
@@ -141,6 +188,51 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         }
         store.setThreadProject(tp[1]!, projectId);
         return json(res, 200, store.getThread(tp[1]!));
+      }
+      if (path === '/api/settings' && req.method === 'GET') return json(res, 200, { manager: managerView() });
+      if (path === '/api/settings' && req.method === 'PUT') {
+        const body = await readBody(req);
+        if (body.manager === null) store.setSetting('manager', null); // back to the config file's values
+        else {
+          const m = checkManagerInput(body.manager);
+          if (typeof m === 'string') return json(res, 400, { error: m });
+          store.setSetting('manager', JSON.stringify(m));
+        }
+        rebuildManager();
+        return json(res, 200, { manager: managerView() });
+      }
+      if (req.method === 'POST' && path === '/api/manage/test') {
+        const body = await readBody(req);
+        let m = manager;
+        if (body.manager !== undefined) { // test the form as typed, before it is saved
+          const c = checkManagerInput({ ...body.manager, enabled: true });
+          if (typeof c === 'string') return json(res, 400, { error: c });
+          m = makeManager({ ...c, baseUrl: c.baseUrl!, model: c.model!, enabled: true, timeoutMs: 15_000 });
+        }
+        if (!m) return json(res, 503, { error: 'the management LLM is not configured' });
+        const t0 = Date.now();
+        try {
+          const r = await m.ping();
+          return json(res, 200, { ok: true, ms: Date.now() - t0, model: r.model });
+        } catch (err) {
+          return json(res, 200, { ok: false, ms: Date.now() - t0, error: String((err as Error).message ?? err).slice(0, 200) });
+        }
+      }
+      const jb = path.match(/^\/api\/manage\/jobs(?:\/([\w-]+)(?:\/(cancel))?)?$/);
+      if (jb) {
+        if (!manager) return json(res, 503, { error: 'the management LLM is not configured' });
+        if (!jb[1] && req.method === 'POST') {
+          const { type } = await readBody(req);
+          if (type !== 'organize') return json(res, 400, { error: 'unknown job type' });
+          const live = jobs.running();
+          if (live) return json(res, 409, { error: 'a job is already running', job: live });
+          if (!store.listProjects().length) return json(res, 400, { error: 'create a project first: there is nothing to sort chats into' });
+          return json(res, 202, { job: jobs.startOrganize(store, manager, effectiveManager()?.ratePerMin) });
+        }
+        const job = jb[1] ? jobs.get(jb[1]) : undefined;
+        if (!job) return json(res, 404, { error: 'unknown job' });
+        if (jb[2] === 'cancel' && req.method === 'POST') return json(res, 202, { job: jobs.cancel(job.id) });
+        if (!jb[2] && req.method === 'GET') return json(res, 200, { job });
       }
       if (req.method === 'POST' && path === '/api/manage/suggest-project') {
         if (!manager) return json(res, 503, { error: 'the management LLM is not configured' });

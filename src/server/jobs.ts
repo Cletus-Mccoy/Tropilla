@@ -1,0 +1,87 @@
+import { randomUUID } from 'node:crypto';
+import type { Manager } from '../core/manager.ts';
+import type { Store } from './store.ts';
+
+export type OrganizeResult = {
+  threadId: string;
+  title: string;
+  /** What the model proposes: a project, or null for "no project fits". Never applied by the hub itself. */
+  project: { id: string; name: string } | null;
+  confidence: number;
+  reason: string;
+  error?: string;
+};
+
+export type Job = {
+  id: string;
+  type: 'organize';
+  status: 'running' | 'done' | 'cancelled';
+  total: number;
+  done: number;
+  failed: number;
+  startedAt: number;
+  finishedAt?: number;
+  results: OrganizeResult[];
+};
+
+const KEEP = 5;
+const MAX_CHATS = 200;
+
+/**
+ * In-memory background jobs for the management LLM. One job runs at a time and works through its chats
+ * one call after another with a pause in between (concurrency 1, a per-minute cap), so a long list can
+ * neither flood the gateway nor slow the chat path. A job only collects suggestions; the user applies them.
+ */
+export class Jobs {
+  private jobs = new Map<string, Job>();
+  private aborts = new Map<string, AbortController>();
+  private latestId: string | undefined;
+
+  get(id: string): Job | undefined {
+    return this.jobs.get(id === 'latest' ? (this.latestId ?? '') : id);
+  }
+
+  running(): Job | undefined {
+    return [...this.jobs.values()].find((j) => j.status === 'running');
+  }
+
+  /** Start suggesting a project for every chat that has none. The caller has checked that projects exist. */
+  startOrganize(store: Store, manager: Manager, ratePerMin = 30): Job {
+    const projects = store.listProjects().map((p) => ({ id: p.id, name: p.name }));
+    const chats = store.listThreads().filter((t) => !t.projectId).slice(0, MAX_CHATS);
+    const job: Job = { id: randomUUID(), type: 'organize', status: 'running', total: chats.length, done: 0, failed: 0, startedAt: Date.now(), results: [] };
+    const ac = new AbortController();
+    this.jobs.set(job.id, job);
+    this.aborts.set(job.id, ac);
+    this.latestId = job.id;
+    for (const old of [...this.jobs.keys()].slice(0, -KEEP)) this.jobs.delete(old);
+    const gap = Math.max(0, Math.round(60_000 / Math.max(1, ratePerMin)));
+    void this.run(job, chats, projects, store, manager, gap, ac);
+    return job;
+  }
+
+  cancel(id: string): Job | undefined {
+    const job = this.get(id);
+    if (job?.status === 'running') this.aborts.get(job.id)?.abort();
+    return job;
+  }
+
+  private async run(job: Job, chats: { id: string; title: string }[], projects: { id: string; name: string }[], store: Store, manager: Manager, gap: number, ac: AbortController) {
+    for (const [i, t] of chats.entries()) {
+      if (ac.signal.aborted) break;
+      try {
+        const s = await manager.suggestProject({ title: t.title, turns: store.history(t.id).slice(0, 4), projects }, { signal: ac.signal });
+        job.results.push({ threadId: t.id, title: t.title, project: projects.find((p) => p.id === s.projectId) ?? null, confidence: s.confidence, reason: s.reason });
+      } catch (err) {
+        if (ac.signal.aborted) break;
+        job.failed++;
+        job.results.push({ threadId: t.id, title: t.title, project: null, confidence: 0, reason: '', error: String((err as Error).message ?? err).slice(0, 200) });
+      }
+      job.done++;
+      if (i < chats.length - 1 && gap) await new Promise<void>((r) => { const h = setTimeout(r, gap); ac.signal.addEventListener('abort', () => { clearTimeout(h); r(); }, { once: true }); });
+    }
+    job.status = ac.signal.aborted ? 'cancelled' : 'done';
+    job.finishedAt = Date.now();
+    this.aborts.delete(job.id);
+  }
+}

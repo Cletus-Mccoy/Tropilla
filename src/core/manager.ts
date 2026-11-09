@@ -15,7 +15,9 @@ export type SuggestProjectInput = {
 export type ProjectSuggestion = { projectId: string | null; confidence: number; reason: string };
 
 export interface Manager {
-  suggestProject(input: SuggestProjectInput): Promise<ProjectSuggestion>;
+  suggestProject(input: SuggestProjectInput, opts?: { signal?: AbortSignal }): Promise<ProjectSuggestion>;
+  /** A tiny round trip, to check the URL, key and model before anything real is sent. */
+  ping(): Promise<{ model: string }>;
 }
 
 const SYSTEM =
@@ -37,25 +39,36 @@ export function makeManager(cfg: ManagerConfig, env = process.env): Manager | un
   const max = cfg.maxChars ?? 400;
   const clip = (s: string) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
+  /** One chat completion. Plain, no tools, no streaming; never retried. */
+  async function complete(messages: { role: string; content: string }[], signal?: AbortSignal, extra: Record<string, unknown> = {}) {
+    const timeout = AbortSignal.timeout(cfg.timeoutMs ?? 30_000);
+    const res = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+      headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
+      body: JSON.stringify({ model: cfg.model, temperature: 0, stream: false, messages, ...extra }),
+    });
+    if (!res.ok) throw new Error(`manager upstream ${res.status}`);
+    const body = (await res.json()) as { model?: string; choices?: { message?: { content?: string } }[] };
+    return { text: body.choices?.[0]?.message?.content ?? '', model: body.model ?? cfg.model };
+  }
+
   return {
-    async suggestProject(input) {
+    async ping() {
+      const r = await complete([{ role: 'user', content: 'Reply with the single word: ok' }], undefined, { max_tokens: 8 });
+      return { model: r.model };
+    },
+    async suggestProject(input, opts) {
       const turns = input.turns.slice(0, 4).map((t) => `${t.role}: ${clip(t.text)}`).join('\n');
       const projects = input.projects.map((p) => `- ${p.id}: ${p.name}`).join('\n');
-      const res = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        signal: AbortSignal.timeout(cfg.timeoutMs ?? 30_000),
-        headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
-        body: JSON.stringify({
-          model: cfg.model, temperature: 0, stream: false,
-          messages: [
-            { role: 'system', content: SYSTEM },
-            { role: 'user', content: `Projects:\n${projects}\n\nChat title: ${clip(input.title)}\n${turns}` },
-          ],
-        }),
-      });
-      if (!res.ok) throw new Error(`manager upstream ${res.status}`);
-      const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-      const out = parseJsonObject(body.choices?.[0]?.message?.content ?? '');
+      const r = await complete(
+        [
+          { role: 'system', content: SYSTEM },
+          { role: 'user', content: `Projects:\n${projects}\n\nChat title: ${clip(input.title)}\n${turns}` },
+        ],
+        opts?.signal,
+      );
+      const out = parseJsonObject(r.text);
       const id = typeof out?.projectId === 'string' && input.projects.some((p) => p.id === out.projectId) ? out.projectId : null;
       const c = Number(out?.confidence);
       return { projectId: id, confidence: id && Number.isFinite(c) ? Math.min(1, Math.max(0, c)) : 0, reason: String(out?.reason ?? '').slice(0, 200) };

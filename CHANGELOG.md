@@ -2,11 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
-## Unreleased
+## 0.8.4
 
+- `tools/capture-hermes.ts` reports every step (timeouts included), allows the model turn 180 s, creates an empty throwaway session without a model and probes other surfaces read-only.
 - **Hermes, from the live capture:** read-back follows the API's `limit`/`offset` paging (`data` + `pagination`), the reply's `token_count` now gives exact output tokens in the generation stats, and the docs record the verified shapes. The 409 for a session owned by another surface is still unverified (the capture never wrote to a real session).
-
-- `tools/capture-hermes.ts`: every step reports on its own (a timeout is printed, the next step still runs); the model turn is allowed 180 s; an empty throwaway session is created without a model so the message-list shape is captured even when the model is slow; it lists `/api/sessions` and reads (never writes) up to two sessions from another surface to settle the 409 question; both throwaway sessions are deleted at the end.
 
 ## 0.8.3
 

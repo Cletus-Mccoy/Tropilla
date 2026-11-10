@@ -73,6 +73,9 @@
   .tabs [role=tab][aria-selected=true] { color:var(--fg); border-bottom-color:var(--acc); }
   .mbody[hidden], .mfoot[hidden] { display:none; }
   #mgSrc:empty { display:none; }
+  #syncbar { display:flex; align-items:center; gap:10px; padding:7px 20px; border-bottom:1px solid var(--line); font-size:13px; color:var(--mut); background:color-mix(in srgb, var(--acc) 5%, var(--bg)); } #syncbar[hidden], #syncbar [hidden] { display:none; } #syncbar > span { flex:1; min-width:0; }
+  #syncbtn { width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; color:var(--mut); } #syncbtn[hidden] { display:none; } #syncbtn.spin svg { animation:spin .8s linear infinite; } @keyframes spin { to { transform:rotate(360deg); } }
+  .fromtag { font-size:11px; color:var(--mut); margin-top:3px; } .turn.user .fromtag { text-align:right; }
   .gstat { margin-top:6px; font-size:12px; color:var(--mut); } .gstat > summary { cursor:pointer; list-style:none; display:inline-block; border-radius:6px; padding:1px 2px; } .gstat > summary::-webkit-details-marker { display:none; } .gstat > summary:hover { color:var(--fg); }
   .gstat .gdet, .totpop { display:flex; flex-direction:column; gap:3px; margin-top:6px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-md, 10px); background:var(--card); max-width:340px; } .gdet > div, .totpop > div { display:flex; justify-content:space-between; gap:16px; } .gdet b, .totpop b { font-weight:600; color:var(--fg); }
   body.nostats .gstat { display:none; } .tot { color:var(--mut); font-size:12px; } .tot[hidden], .totpop[hidden] { display:none; } header .grp { position:relative; } .totpop { position:absolute; top:calc(100% + 8px); right:0; z-index:40; min-width:230px; box-shadow:var(--pop); font-size:12.5px; }
@@ -412,7 +415,8 @@
   </div>
 </div>
 <div id="chat">
-  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><button id="sugbtn" class="ghost mini iconbtn" hidden aria-label="Suggest a title" title="Suggest a title (asks the Wrangler)"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6-5.6-1.9 5.6-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg></button><button id="autottl" class="autotag" hidden title="The Wrangler named this chat. Click to restore the previous title.">auto title · undo</button><div class="grp"><button id="tot" class="ghost mini tot" hidden title="Totals for this chat"></button><div id="totpop" class="totpop" role="dialog" aria-label="Chat totals" hidden></div><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="The Wrangler sorted this chat into this project. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
+  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><button id="sugbtn" class="ghost mini iconbtn" hidden aria-label="Suggest a title" title="Suggest a title (asks the Wrangler)"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6-5.6-1.9 5.6-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg></button><button id="autottl" class="autotag" hidden title="The Wrangler named this chat. Click to restore the previous title.">auto title · undo</button><div class="grp"><button id="syncbtn" class="ghost mini iconbtn" hidden aria-label="Refresh from agent" title="Refresh from agent: read back what was typed in the agent itself"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg></button><button id="tot" class="ghost mini tot" hidden title="Totals for this chat"></button><div id="totpop" class="totpop" role="dialog" aria-label="Chat totals" hidden></div><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="The Wrangler sorted this chat into this project. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
+  <div id="syncbar" role="status" hidden><span id="synctx"></span><button id="syncundo" class="ghost mini" hidden>Undo</button><button id="syncfresh" class="primary mini" hidden>Start fresh</button><button id="syncx" class="ghost mini" aria-label="Dismiss">✕</button></div>
   <div id="sugbar" hidden><span id="sugtx"></span><button id="sugok" class="primary mini" hidden>Rename</button><button id="sugno" class="ghost mini">Dismiss</button></div>
   <main id="log"><div class="col" id="msgs"></div><div class="col"><div id="live"><i></i><span id="livetx"></span></div></div></main>
   <footer id="foot"><div class="col"><button id="tobottom" aria-hidden="true" tabindex="-1" aria-label="Go to the latest message" title="Go to the latest message"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><i class="newdot" hidden></i></button>
@@ -693,13 +697,13 @@ function endRun() { runOpen = false; live(''); $('stop').hidden = true; $('nudge
 
 function render(e) {
   switch (e.type) {
-    case 'USER_MESSAGE': { const { t, body } = turn('user'); t.dataset.seq = e.seq; body.append(el('div', 'bubble', e.text)); els = { agent: els.agent }; scroll(); break; }
+    case 'USER_MESSAGE': { const { t, body } = turn('user'); t.dataset.seq = e.seq; body.append(el('div', 'bubble', e.text)); if (e.fromAgent) body.append(el('div', 'fromtag', 'from agent')); els = { agent: els.agent }; scroll(); break; }
     case 'RUN_STARTED': runOpen = true; els = { agent: els.agent, runId: e.runId }; $('stop').hidden = false; $('nudge').hidden = false; $('send').hidden = true; live('Working…'); break;
     case 'RUN_FINISHED': endRun(); refreshThreads(); scheduleStats(); break;
     case 'RUN_ERROR': endRun(); agentBody().append(e.message === 'cancelled' ? el('div', 'raw', 'Stopped.') : el('div', 'err', 'Error: ' + e.message)); refreshThreads(); scheduleStats(); break;
     case 'STEP_STARTED': live(e.name); break;
     case 'ACTIVITY': live(e.activity); break;
-    case 'TEXT_MESSAGE_START': { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); els[e.messageId] = { node, raw: '' }; break; }
+    case 'TEXT_MESSAGE_START': { if (e.fromAgent && !els.turn) agentBody().append(el('div', 'fromtag', 'from agent')); const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); els[e.messageId] = { node, raw: '' }; break; }
     case 'TEXT_MESSAGE_CONTENT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); return { node, raw: '' }; })()); m.raw += e.delta; repaint(m); break; }
     case 'TEXT_MESSAGE_SNAPSHOT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); return { node, raw: '' }; })()); m.raw = e.text; repaint(m); break; }
     case 'REASONING_CONTENT': {
@@ -762,7 +766,7 @@ $('home').onclick = (e) => {
 };
 function newChat(projectId) {
   if (location.hash) history.replaceState(null, '', location.pathname);
-  follower?.abort(); threadId = null; threadAgent = null; clearLog(); setView('chat'); markActive();
+  follower?.abort(); threadId = null; threadAgent = null; clearLog(); setView('chat'); markActive(); clearInterval(syncTimer); showSync(''); $('syncbtn').hidden = true;
   if (typeof projectId === 'string' && projects.some((p) => p.id === projectId)) $('proj').value = projectId; // a project's + uses that project; otherwise keep the last choice
   const hero = el('div', 'hero'); hero.append(logoPic(), el('h1', '', 'What should we work on?'), el('p', '', 'Pick an agent to start a new conversation.'));
   const cards = el('div', 'cards');
@@ -772,7 +776,7 @@ function newChat(projectId) {
 function openThread(t) {
   history.replaceState(null, '', '#t=' + t.id);
   threadId = t.id; threadAgent = t.agentId; clearLog(t.agentId);
-  $('title').textContent = t.title; $('sub').textContent = agentName(t.agentId); setView('chat'); syncMove(t); markActive(); follow(t.id, t.agentId);
+  $('title').textContent = t.title; $('sub').textContent = agentName(t.agentId); setView('chat'); syncMove(t); markActive(); follow(t.id, t.agentId); armSync();
 }
 function markActive() { for (const b of document.querySelectorAll('.th')) b.classList.toggle('on', b.dataset.id === threadId); }
 const patchThread = (id, projectId, via) => api(`/api/threads/${id}`, { method: 'PATCH', body: JSON.stringify({ projectId, ...(via ? { via } : {}) }) });
@@ -1036,6 +1040,40 @@ document.querySelector('#gm [role=tablist]').onkeydown = (e) => { // arrows, Hom
   e.preventDefault(); showTab(tabs[i].dataset.tab); tabs[i].focus();
 };
 $('gm').onmousedown = (e) => { if (e.target === $('gm')) closeSettings(); };
+
+// ---- read-through sync: what was typed or produced directly in an agent that keeps its own session (docs/SYNC.md) ----
+const canSync = (id) => !!agents.find((a) => a.id === id)?.canSync;
+let syncTimer = 0, syncGone = false, syncBatch = null;
+function showSync(text, o = {}) { $('syncbar').hidden = !text; $('synctx').textContent = text || ''; $('syncundo').hidden = !o.undo; $('syncfresh').hidden = !o.fresh; }
+async function syncChat(manual) {
+  const id = threadId; if (!id || !canSync(threadAgent) || runOpen) return;
+  if (manual) $('syncbtn').classList.add('spin');
+  try {
+    const r = await api(`/api/threads/${id}/sync`, { method: 'POST' }); if (id !== threadId) return;
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { if (manual) showSync(`Could not read from the agent: ${j.error || r.status}`); return; }
+    syncGone = j.status === 'gone';
+    if (j.status === 'imported') { syncBatch = j.batch; showSync(`Continued in the agent: ${j.imported} message${j.imported === 1 ? '' : 's'} added from it.`, { undo: true }); refreshThreads(); }
+    else if (syncGone) showSync('The agent session no longer exists or was reset. This transcript is kept here.', { fresh: true });
+    else if (manual) showSync('Already up to date with the agent.');
+  } finally { $('syncbtn').classList.remove('spin'); }
+}
+function armSync() { // a light poll while a chat of such an agent is open and the tab is visible
+  clearInterval(syncTimer); syncGone = false; showSync('');
+  $('syncbtn').hidden = !(threadId && canSync(threadAgent));
+  if (!threadId || !canSync(threadAgent)) return;
+  syncChat(false);
+  syncTimer = setInterval(() => { if (!document.hidden && !syncGone && !runOpen) syncChat(false); }, 20000);
+}
+$('syncbtn').onclick = () => syncChat(true);
+$('syncx').onclick = () => showSync('');
+$('syncundo').onclick = async () => {
+  const id = threadId; if (!id || syncBatch == null) return;
+  const r = await api(`/api/threads/${id}/sync/undo`, { method: 'POST', body: JSON.stringify({ batch: syncBatch }) });
+  showSync(r.ok ? 'Undone: those messages are hidden here and will not come back.' : 'Nothing to undo.');
+  if (r.ok) { const t = threadList.find((x) => x.id === id); if (t) openThread(t); }
+};
+$('syncfresh').onclick = () => { const a = threadAgent, p = threadList.find((x) => x.id === threadId)?.projectId; newChat(p || undefined); if (a) { $('agent').value = a; } };
 
 // ---- generation stats and usage (numbers only; docs/STATS.md) ----
 const fmtDur = (ms) => ms < 1000 ? `${Math.round(ms)} ms` : ms < 60000 ? `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
@@ -1357,7 +1395,7 @@ async function send() {
   const out = await r.json();
   if (!r.ok) return $('msgs').append(el('div', 'err', out.error));
   if (fresh) {
-    threadAgent = $('agent').value; clearLog(threadAgent); threadId = out.threadId; follow(threadId, threadAgent);
+    threadAgent = $('agent').value; clearLog(threadAgent); threadId = out.threadId; follow(threadId, threadAgent); armSync();
     await refreshThreads(); const t = threadList.find((x) => x.id === threadId);
     if (t) { $('title').textContent = t.title; $('sub').textContent = agentName(t.agentId); setView('chat'); syncMove(t); }
   }

@@ -3,6 +3,9 @@ import type { HubEventBody } from './events.ts';
 
 export type ChatTurn = { role: 'user' | 'assistant'; text: string };
 
+/** The agent's own record of a conversation, for read-through sync: `exists` is false when the agent has no such session any more. */
+export type AgentTranscript = { exists: boolean; turns: { role: 'user' | 'assistant'; text: string; /** ms since the epoch, when the agent says */ ts?: number }[] };
+
 export type RunInput = {
   threadId: string;
   runId: string;
@@ -31,6 +34,11 @@ export interface Connector {
    * stopping the run and sending "continue".
    */
   nudge?(threadId: string): Promise<void>;
+  /**
+   * Read the conversation back from an agent that keeps its own session (history: "none"), so messages typed or produced directly
+   * in the agent can be shown in the hub. Optional: connectors where the hub resends the history have nothing to read back.
+   */
+  transcript?(threadId: string, signal?: AbortSignal): Promise<AgentTranscript>;
 }
 
 export type AgentConfig = {

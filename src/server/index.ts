@@ -15,6 +15,7 @@ import { checkAgent, describeAgent } from './describe.ts';
 import { PRODUCT_NAME } from '../core/product.ts';
 import { AutoOrganizer, type AutoOptions } from './auto-organize.ts';
 import { Jobs } from './jobs.ts';
+import { reconcile, turnHash } from './sync.ts';
 import { Store } from './store.ts';
 
 /** A proposed project needs at least this many chats: two is a coincidence. */
@@ -64,6 +65,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   jobs.resumeInterrupted(store, manager, effectiveManager()?.ratePerMin); // a job that was running when the hub stopped carries on
   /** Automatic sorting is off unless the saved settings turn it on, and it needs a working management LLM. */
   let proposing = false; // one proposal call at a time
+  const syncing = new Set<string>(); // chats being read back from their agent right now
   const autoSettings = () => { const a = savedManager(); return { enabled: a?.autoOrganize === true, titles: a?.autoTitle === true, threshold: Math.min(100, Math.max(50, a?.autoThreshold ?? 90)) / 100 }; };
   /** The optional daily token cap for the management LLM (0 or unset: none). When today's use reaches it, the automatic features pause. */
   const dailyCap = () => Math.max(0, Number(savedManager()?.dailyTokenCap ?? 0)) || 0;
@@ -243,7 +245,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (!authorized(req)) return json(res, 401, { error: 'unauthorized' });
 
       if (req.method === 'GET' && path === '/api/agents') {
-        return json(res, 200, cfg.agents.map((a) => ({ id: a.id, name: a.name ?? a.id, type: a.type })));
+        return json(res, 200, cfg.agents.map((a) => ({ id: a.id, name: a.name ?? a.id, type: a.type, canSync: !!connectors.get(a.id)?.transcript })));
       }
       if (req.method === 'GET' && path === '/api/threads') return json(res, 200, store.listThreads().map((t) => ({ ...t, running: active.has(t.id) })));
       if (req.method === 'GET' && path === '/api/projects') return json(res, 200, store.listProjects());
@@ -282,6 +284,35 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (hasDismiss) store.setAutoDismissed(tp[1]!, body.autoDismissed as boolean);
         if (hasTitle) store.setThreadTitle(tp[1]!, (body.title as string).trim()); // a rename by hand: the auto-titler never overwrites it
         return json(res, 200, store.getThread(tp[1]!));
+      }
+      // Read-through sync (0.7.6, docs/SYNC.md): messages typed or produced directly in an agent that keeps its own session.
+      const sy = path.match(/^\/api\/threads\/([\w-]+)\/sync(?:\/(undo))?$/);
+      if (sy && req.method === 'POST') {
+        const id = sy[1]!, th = store.getThread(id);
+        if (!th) return json(res, 404, { error: 'unknown thread' });
+        if (sy[2] === 'undo') {
+          const { batch } = await readBody(req);
+          if (!Number.isInteger(batch)) return json(res, 400, { error: 'batch is required' });
+          const turns = store.batchTurns(id, batch);
+          return store.undoSync(id, batch, turns.map(turnHash)) ? json(res, 200, { ok: true }) : json(res, 409, { error: 'nothing to undo' });
+        }
+        const c = connectors.get(th.agentId);
+        if (!c?.transcript) return json(res, 200, { supported: false, status: 'in-sync', imported: 0 });
+        if (active.has(id) || syncing.has(id)) return json(res, 200, { supported: true, status: 'busy', imported: 0 });
+        syncing.add(id);
+        try {
+          const t = await c.transcript(id);
+          const r = reconcile(store.history(id), t, store.syncIgnored(id));
+          let imported = 0, batch: number | undefined;
+          if (r.status === 'missing' && r.missing.length) {
+            const before = store.nextSeq(id) - 1;
+            const out = store.importTurns(id, r.missing);
+            imported = out.count; batch = out.batch;
+            for (const e of store.events(id, before)) bus.emit(id, e); // an open chat shows them at once
+          }
+          return json(res, 200, { supported: true, status: imported ? 'imported' : r.status === 'missing' ? 'in-sync' : r.status, imported, batch, hubOnly: r.hubOnly, agentTurns: t.turns.length });
+        } catch (err) { return json(res, 502, { error: String((err as Error).message ?? err) }); }
+        finally { syncing.delete(id); }
       }
       // Generation stats (numbers only; see docs/STATS.md).
       const ts = path.match(/^\/api\/threads\/([\w-]+)\/stats$/);

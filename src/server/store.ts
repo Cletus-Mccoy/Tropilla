@@ -110,6 +110,11 @@ export class Store {
       CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, status TEXT NOT NULL, json TEXT NOT NULL, chats TEXT NOT NULL);
     `);
+    // Read-through sync (0.7.6): each import is a batch (its events use run id `sync-<id>`), so it can be undone without touching the log.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS sync_batches (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, ts INTEGER NOT NULL, count INTEGER NOT NULL, undone_at INTEGER);
+      CREATE TABLE IF NOT EXISTS sync_ignored (thread_id TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (thread_id, hash));
+    `);
     this.stats = new Stats(this.db);
     this.searchEnabled = this.initSearch();
     if (this.searchEnabled) this.backfillSearch();
@@ -595,9 +600,51 @@ export class Store {
     }
   }
 
+  /** The log of a chat, oldest first. Events of an undone sync import stay in the table (it is append-only) but are not returned. */
   events(threadId: string, after = 0): AnyStoredEvent[] {
     const rows = this.db.prepare('SELECT json FROM events WHERE thread_id=? AND seq>? ORDER BY seq').all(threadId, after) as { json: string }[];
-    return rows.map((r) => JSON.parse(r.json));
+    const undone = new Set((this.db.prepare('SELECT id FROM sync_batches WHERE thread_id=? AND undone_at IS NOT NULL').all(threadId) as { id: number }[]).map((b) => `sync-${b.id}`));
+    const all = rows.map((r) => JSON.parse(r.json) as AnyStoredEvent);
+    return undone.size ? all.filter((e) => !undone.has(e.runId)) : all;
+  }
+
+  /** Add the agent's turns that this chat lacks, as one batch of events marked `fromAgent`, with the agent's own timestamps when known. */
+  importTurns(threadId: string, turns: { role: 'user' | 'assistant'; text: string; ts?: number }[]): { batch: number; count: number } {
+    const now = Date.now();
+    this.db.exec('BEGIN');
+    try {
+      const b = this.db.prepare('INSERT INTO sync_batches (thread_id, ts, count) VALUES (?,?,?)').run(threadId, now, turns.length);
+      const batch = Number(b.lastInsertRowid), runId = `sync-${batch}`;
+      let i = 0;
+      for (const t of turns) {
+        const ts = t.ts ?? now, id = `${runId}-${i++}`;
+        const ev = (e: object) => this.append({ ...e, seq: this.nextSeq(threadId), threadId, runId, ts, fromAgent: true } as AnyStoredEvent);
+        if (t.role === 'user') ev({ type: 'USER_MESSAGE', text: t.text });
+        else { ev({ type: 'TEXT_MESSAGE_START', messageId: id, role: 'assistant' }); ev({ type: 'TEXT_MESSAGE_SNAPSHOT', messageId: id, text: t.text }); ev({ type: 'TEXT_MESSAGE_END', messageId: id }); }
+      }
+      this.db.exec('COMMIT');
+      return { batch, count: turns.length };
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+
+  syncIgnored(threadId: string): Set<string> {
+    return new Set((this.db.prepare('SELECT hash FROM sync_ignored WHERE thread_id=?').all(threadId) as { hash: string }[]).map((r) => r.hash));
+  }
+
+  /** Undo an import: its events are hidden, and the turns are remembered so the next sync does not bring them back. */
+  undoSync(threadId: string, batch: number, hashes: string[]): boolean {
+    const r = this.db.prepare('UPDATE sync_batches SET undone_at=? WHERE id=? AND thread_id=? AND undone_at IS NULL').run(Date.now(), batch, threadId);
+    if (Number(r.changes) !== 1) return false;
+    for (const h of hashes) this.db.prepare('INSERT OR IGNORE INTO sync_ignored (thread_id, hash) VALUES (?,?)').run(threadId, h);
+    return true;
+  }
+
+  /** The turns of one import batch, for undo. */
+  batchTurns(threadId: string, batch: number): { role: string; text: string }[] {
+    const rows = this.db.prepare('SELECT json FROM events WHERE thread_id=? AND run_id=? ORDER BY seq').all(threadId, `sync-${batch}`) as { json: string }[];
+    const out: { role: string; text: string }[] = [];
+    for (const r of rows) { const e = JSON.parse(r.json); if (e.type === 'USER_MESSAGE') out.push({ role: 'user', text: e.text }); else if (e.type === 'TEXT_MESSAGE_SNAPSHOT') out.push({ role: 'assistant', text: e.text }); }
+    return out;
   }
 
   /** Conversation turns reconstructed from the log. */

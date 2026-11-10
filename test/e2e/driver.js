@@ -194,6 +194,11 @@
       $('useShow').click(); await waitFor('the stats line to return', () => visible(document.querySelector('.turn.agent .gstat')));
       key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
     });
+    await step('read-through sync is only offered for agents that keep their own session (not the demo agent)', async () => {
+      if (!visible($('bar'))) throw new Error('no chat open');
+      if (!$('syncbtn').hidden) throw new Error('the Refresh from agent icon shows for an agent that has nothing to read back');
+      if (!$('syncbar').hidden) throw new Error('the continued-in-agent line shows without a sync');
+    });
     await step('the logo is a home link: a click opens the start state, closes modals and leaves the chat alone', async () => {
       const home = $('home');
       if (home.tagName !== 'A' || home.getAttribute('href') !== '/' || home.getAttribute('aria-label') !== 'Tropilla home') throw new Error('the logo is not an anchor to / labelled Tropilla home');

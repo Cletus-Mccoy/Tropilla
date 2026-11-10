@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { secret } from '../core/config.ts';
-import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
+import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { sectionsToText, unwrapHeading } from '../core/unwrap.ts';
 import { A0Session } from './agent-zero-session.ts';
@@ -149,6 +149,30 @@ export class A0LogMapper {
 
 }
 
+/**
+ * The conversation in an Agent Zero log, as turns: each user item starts a user turn, and the finished `response` items after it (up
+ * to the next user item) are that turn's answer. Responses before the first user item are A0's greeting in a new context: they are
+ * not part of the conversation and are left out.
+ */
+export function a0Turns(logs: (LogItem & { timestamp?: number })[]): AgentTranscript['turns'] {
+  const out: AgentTranscript['turns'] = [];
+  let answer: { text: string; ts?: number } | undefined, started = false;
+  const flush = () => { if (answer && answer.text.trim()) out.push({ role: 'assistant', text: answer.text, ...(answer.ts ? { ts: answer.ts } : {}) }); answer = undefined; };
+  const ms = (t: unknown) => (typeof t === 'number' && Number.isFinite(t) ? Math.round(t * 1000) : undefined);
+  for (const it of [...logs].sort((a, b) => a.no - b.no)) {
+    if (it.type === 'user') {
+      flush(); started = true;
+      const ts = ms(it.timestamp);
+      out.push({ role: 'user', text: it.content ?? '', ...(ts ? { ts } : {}) });
+    } else if (it.type === 'response' && started && it.kvps?.finished) {
+      const ts = answer?.ts ?? ms(it.timestamp); // an answer is dated by its first part
+      answer = { text: (answer?.text ?? '') + (it.content ?? ''), ...(ts ? { ts } : {}) };
+    }
+  }
+  flush();
+  return out;
+}
+
 export function countUserItems(logs: LogItem[]): number {
   return logs.filter((l) => l.type === 'user').length;
 }
@@ -190,6 +214,12 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
     // A0's own "nudge": breaks the agent out of its current step and lets it re-evaluate.
     async nudge(threadId: string) {
       await session.call('nudge', { ctxid: threadId, context: threadId });
+    },
+    // Read-through sync: what Agent Zero itself has logged for this context. A context that was deleted or reset has no user items.
+    async transcript(threadId: string, signal?: AbortSignal): Promise<AgentTranscript> {
+      const p = await session.call('poll', { context: threadId, log_from: 0 }, signal);
+      const turns = a0Turns(Array.isArray(p.logs) ? p.logs : []);
+      return { exists: turns.some((t) => t.role === 'user'), turns };
     },
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       const context = input.threadId;

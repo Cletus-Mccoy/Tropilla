@@ -2,6 +2,12 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.7.6
+
+- **Read-through sync for Agent Zero** ([docs/SYNC.md](docs/SYNC.md)): messages typed or produced directly in the agent show up in the hub chat. On opening a chat, with a **Refresh from agent** icon next to the title and by a light 20 s poll while the chat is open, the hub reads Agent Zero's own log for that context and adds the turns it lacks, matched by order and content (whitespace-insensitive), never duplicated, tagged **from agent** with the agent's own timestamps. The log stays append-only; **Undo** hides an import and keeps it from returning.
+- A thin line under the header says **Continued in the agent** when something was added; when the agent session was deleted or reset it says so, keeps the hub transcript untouched and offers **Start fresh**.
+- Other connectors: `openai-compat` resends the hub's history each turn, so continuing elsewhere is invisible and harmless; Hermes and OpenClaw read-back are documented, not built (see SYNC.md).
+
 ## 0.7.5
 
 - **Generation stats** ([docs/STATS.md](docs/STATS.md)): a finished reply gets one muted line (`12 s · 38 tok/s · 438 tok`, missing values left out, estimates marked `~`); click for first-output time, model, prompt and output tokens, tool calls and size. The chat header has one totals line with a popover of at most five rows (not on a phone). One switch, **Show generation stats in chats** (Settings → Usage, on by default).

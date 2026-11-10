@@ -29,6 +29,8 @@ export type StoredEvent = HubEventBody & {
   threadId: string;
   runId: string;
   ts: number;
+  /** Read back from the agent's own session (it was typed or produced there), not produced through this hub. */
+  fromAgent?: boolean;
 };
 
 /** Written by the hub when the user sends a message. */
@@ -39,6 +41,7 @@ export type UserMessageEvent = {
   threadId: string;
   runId: string;
   ts: number;
+  fromAgent?: boolean;
 };
 
 export type AnyStoredEvent = StoredEvent | UserMessageEvent;

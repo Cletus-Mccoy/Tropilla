@@ -108,6 +108,28 @@ export class Stats {
     };
   }
 
+  /** Per agent, for the home cards: replies and speed since local midnight, and how its latest run ended. Numbers only. */
+  overview(now = Date.now()): { agentId: string; repliesToday: number; tokPerSec: number | null; estimated: boolean; lastStatus: string | null }[] {
+    const d = new Date(now); d.setHours(0, 0, 0, 0);
+    const rows = this.db.prepare(
+      `SELECT agent_id AS agentId, COUNT(*) AS runs,
+              SUM(CASE WHEN completion_tokens IS NOT NULL AND duration_ms > COALESCE(ttft_ms,0) THEN completion_tokens ELSE 0 END) AS tok,
+              SUM(CASE WHEN completion_tokens IS NOT NULL AND duration_ms > COALESCE(ttft_ms,0) THEN duration_ms - COALESCE(ttft_ms,0) ELSE 0 END) AS genMs,
+              COALESCE(MAX(estimated),0) AS est
+       FROM message_stats WHERE ts >= ? AND status='ok' GROUP BY agent_id`,
+    ).all(d.getTime()) as { agentId: string; runs: number; tok: number; genMs: number; est: number }[];
+    const last = this.db.prepare('SELECT agent_id AS agentId, status FROM message_stats m WHERE ts = (SELECT MAX(ts) FROM message_stats WHERE agent_id = m.agent_id)').all() as { agentId: string; status: string }[];
+    const ids = new Set([...rows.map((r) => r.agentId), ...last.map((l) => l.agentId)]);
+    return [...ids].map((agentId) => {
+      const r = rows.find((x) => x.agentId === agentId);
+      return {
+        agentId, repliesToday: Number(r?.runs ?? 0), estimated: !!Number(r?.est ?? 0),
+        tokPerSec: r && Number(r.genMs) > 0 ? Math.round((Number(r.tok) / Number(r.genMs)) * 10000) / 10 : null,
+        lastStatus: last.find((l) => l.agentId === agentId)?.status ?? null,
+      };
+    });
+  }
+
   /** Delete what is older than `days`. Returns the number of rows removed. */
   prune(days: number, now = Date.now()): number {
     const cut = now - days * DAY; let n = 0;

@@ -314,6 +314,19 @@
       await waitFor('the reply to finish', finished, 30000); // the next step sends a message, which is ignored while a run is open
       await api(`/api/projects/${proj.id}`, { method: 'DELETE' }); await refreshThreads();
     });
+    await step('the home page shows one card per agent with its state, and the Board switch groups the same cards without leaving the screen', async () => {
+      $('home').click(); await waitFor('the new-chat screen', () => !!document.querySelector('#msgs .hero') && !location.hash);
+      await waitFor('the agent cards', () => document.querySelectorAll('#homecards .hc').length === document.querySelectorAll('#agent option').length && document.querySelectorAll('#homecards .hc').length > 0);
+      const first = document.querySelector('#homecards .hc');
+      if (!first.querySelector('.hcs')?.textContent) throw new Error('a card shows no state');
+      if (!first.querySelector('button')) throw new Error('a card has no New chat button');
+      const sw = document.querySelector('.boardsw input'); if (!sw || sw.checked) throw new Error('the Board switch is missing or on by default');
+      sw.click(); await waitFor('the board', () => !!document.querySelector('#homecards.board .bcol'));
+      if (document.querySelectorAll('#homecards .bcol').length !== 3) throw new Error('the board does not have three columns');
+      if (document.querySelectorAll('#homecards .bcol .hc').length !== document.querySelectorAll('#agent option').length) throw new Error('the board lost or duplicated a card');
+      const b = document.querySelector('#homecards').getBoundingClientRect(); if (b.right > innerWidth + 1 || b.left < -1) throw new Error('the board goes off screen');
+      sw.click(); await waitFor('the cards again', () => !document.querySelector('#homecards.board'));
+    });
     await step('the floating New chat button exists only inside a chat: absent on the new-chat screen, there as soon as the first message is sent, and the composer never moves', async () => {
       $('home').click(); await waitFor('the new-chat screen', () => !!document.querySelector('#msgs .hero') && !location.hash);
       if (visible($('fab'))) throw new Error('the New chat button shows on the new-chat screen, where you are already in a new chat');

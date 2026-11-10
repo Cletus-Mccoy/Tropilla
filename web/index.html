@@ -198,6 +198,12 @@
   .hero { text-align:center; margin:9vh auto 0; max-width:640px; }
   .hero h1 { font-size:26px; letter-spacing:-.02em; margin:0 0 6px; } .hero p { color:var(--mut); margin:0 0 22px; }
   .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:12px; text-align:left; }
+  .homebar { display:flex; justify-content:flex-end; margin:-6px 0 10px; } .boardsw { display:inline-flex; align-items:center; gap:6px; color:var(--mut); font-size:13px; cursor:pointer; }
+  .hc { display:flex; flex-direction:column; gap:6px; } .hch { display:flex; align-items:center; gap:10px; } .hch .av { margin:0; } .hch small { display:block; }
+  .hcs { display:flex; align-items:center; gap:6px; font-size:13px; } .hc.unreachable .hcs, .hc.failed .hcs { color:var(--bad, #c0392b); } .hcd { width:9px; height:9px; border-radius:50%; flex-shrink:0; background:var(--mut); } .hcd.run { background:var(--ok); animation:pulse 1.1s ease-in-out infinite; } .hcd.bad { background:var(--bad, #c0392b); }
+  .hcl { font-size:13px; color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .hcl.mut, .hcn { color:var(--mut); font-size:12px; } .hc .mini { align-self:flex-start; margin-top:2px; }
+  .board { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; text-align:left; align-items:start; } .bcol { display:flex; flex-direction:column; gap:10px; } .bcol h3 { margin:0; font-size:13px; color:var(--mut); font-weight:600; }
+  @media (max-width:700px) { .board { grid-template-columns:1fr; } }
   .card { border:1px solid var(--line); border-radius:14px; padding:14px; background:var(--card); cursor:pointer; box-shadow:var(--shadow); transition:transform .12s, border-color .12s; }
   .card:hover { transform:translateY(-2px); border-color:var(--acc); } .card .av { margin-bottom:8px; width:34px; height:34px; } .card b { display:block; } .card small { color:var(--mut); }
 
@@ -887,9 +893,51 @@ function newChat(projectId) {
   if (typeof projectId === 'string' && projects.some((p) => p.id === projectId)) $('proj').value = projectId; // a project's + uses that project; otherwise keep the last choice
   else if (open && projects.some((p) => p.id === open)) $('proj').value = open; // starting from a chat in a project: the new one goes there too
   const hero = el('div', 'hero'); hero.append(logoPic(), el('h1', '', 'What should we work on?'), el('p', '', 'Pick an agent to start a new conversation.'));
-  const cards = el('div', 'cards');
-  for (const a of agents) { const c = el('div', 'card'); c.append(avatar(a.id), el('b', '', a.name), el('small', '', a.type)); c.onclick = () => { $('agent').value = a.id; syncAgIcon(); $('input').focus(); for (const x of cards.children) x.style.borderColor = ''; c.style.borderColor = 'var(--acc)'; }; cards.append(c); }
-  hero.append(cards); $('msgs').append(hero); $('input').focus();
+  const bar = el('div', 'homebar'), sw = el('label', 'boardsw'), cb = el('input'); cb.type = 'checkbox'; cb.checked = store.get('homeBoard') === '1';
+  cb.onchange = () => { store.set('homeBoard', cb.checked ? '1' : '0'); drawHome(); };
+  sw.append(cb, el('span', '', 'Board')); sw.title = 'Group the agents by state: Idle, Running, Needs attention'; bar.append(sw);
+  const cards = el('div', 'cards'); cards.id = 'homecards'; hero.append(bar);
+  hero.append(cards); $('msgs').append(hero); drawHome(); $('input').focus();
+}
+// ---- home: one card per agent (state, last activity, today's numbers) and an optional board of the same cards ----
+let overview = [], reach = {}; // reach[agentId] = { ok, error, at }: the existing connector check, at most once a minute per agent
+const dur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`; };
+const homeState = (o) => reach[o.agentId] && reach[o.agentId].ok === false ? 'unreachable' : o.state; // idle | running | failed | unreachable
+function startChatWith(id) { $('agent').value = id; syncAgIcon(); $('input').focus(); }
+function homeCard(o) {
+  const a = agents.find((x) => x.id === o.agentId); if (!a) return null;
+  const st = homeState(o), c = el('div', 'card hc ' + st); c.dataset.agent = a.id;
+  const head = el('div', 'hch'); head.append(avatar(a.id)); const nm = el('div'); nm.append(el('b', '', a.name), el('small', '', a.type)); head.append(nm); c.append(head);
+  const sl = el('div', 'hcs'); sl.append(el('i', 'hcd ' + (st === 'running' ? 'run' : st === 'idle' ? 'idle' : 'bad')));
+  const label = st === 'running' ? `Running${o.runningSince ? ' · ' + dur(Date.now() - o.runningSince) : ''}` : st === 'unreachable' ? 'Unreachable' : st === 'failed' ? 'Last run failed' : 'Idle';
+  sl.append(el('span', '', label)); if (st === 'unreachable' && reach[a.id].error) sl.title = reach[a.id].error; c.append(sl);
+  const t = st === 'running' ? o.runningThread : o.lastThread;
+  if (t) c.append(el('div', 'hcl', st === 'running' ? t.title : `${o.lastAt ? ago(o.lastAt) + ' · ' : ''}${t.title}`));
+  else c.append(el('div', 'hcl mut', 'No chats yet'));
+  if (o.repliesToday) c.append(el('div', 'hcn', `${o.repliesToday} ${o.repliesToday === 1 ? 'reply' : 'replies'} today${o.tokPerSec != null ? ` · ${o.estimated ? '~' : ''}${o.tokPerSec} tok/s` : ''}`));
+  const nb = el('button', 'ghost mini', 'New chat'); nb.onclick = (e) => { e.stopPropagation(); startChatWith(a.id); }; c.append(nb);
+  const tid = st === 'running' ? o.runningThread?.id : o.lastThread?.id;
+  c.onclick = () => { const th = threadList.find((x) => x.id === tid); if (th) openThread(th); else startChatWith(a.id); };
+  return c;
+}
+function paintHome() {
+  const box = $('homecards'); if (!box) return;
+  const cards = overview.map(homeCard).filter(Boolean);
+  if (store.get('homeBoard') !== '1') { box.className = 'cards'; box.replaceChildren(...cards); return; }
+  box.className = 'board';
+  const cols = [['idle', 'Idle'], ['running', 'Running'], ['attn', 'Needs attention']].map(([k, title]) => {
+    const col = el('div', 'bcol'), mine = cards.filter((c) => { const st = homeState(overview.find((o) => o.agentId === c.dataset.agent)); return k === 'attn' ? st === 'failed' || st === 'unreachable' : st === k; });
+    col.append(el('h3', '', `${title} · ${mine.length}`), ...mine); return col;
+  });
+  box.replaceChildren(...cols);
+}
+async function drawHome() {
+  const box = $('homecards'); if (!box) return;
+  try { const r = await api('/api/overview'); if (r.ok) overview = await r.json(); } catch { /* keep the last picture */ }
+  paintHome();
+  const stale = overview.filter((o) => !reach[o.agentId] || Date.now() - reach[o.agentId].at > 60000);
+  await Promise.all(stale.map(async (o) => { try { const x = await (await api(`/api/connectors/${o.agentId}/check`)).json(); reach[o.agentId] = { ok: !!x.ok, error: x.error, at: Date.now() }; } catch { reach[o.agentId] = { ok: false, error: 'check failed', at: Date.now() }; } }));
+  if (stale.length) paintHome();
 }
 function openThread(t) {
   history.replaceState(null, '', '#t=' + t.id);
@@ -993,7 +1041,7 @@ async function refreshThreads() {
   if (store.get('seenInit') !== '1') { for (const t of threadList) if (!(t.id in seen)) seen[t.id] = t.lastSeq; store.set('seen', JSON.stringify(seen)); store.set('seenInit', '1'); } // existing chats start as read
   const unread = threadList.filter((t) => ledState(t) === 'unread').length;
   document.title = (unread ? `(${unread}) ` : '') + PRODUCT_NAME;
-  drawThreads(); pollAutoMoves(); syncReview();
+  drawThreads(); pollAutoMoves(); syncReview(); if (!threadId) drawHome();
 }
 async function syncReview() { // keeps the sidebar badge current without opening the modal
   if (!mgr.ready) return drawBadge();
@@ -1606,7 +1654,7 @@ async function refreshAgents() {
   const r = await api('/api/agents'); if (!r.ok) return; agents = await r.json();
   const keep = $('agent').value; $('agent').replaceChildren(...agents.map((a) => new Option(a.name, a.id))); if (agents.some((a) => a.id === keep)) $('agent').value = keep; syncAgIcon();
   drawThreads(); if (threadId) $('sub').textContent = agentName(threadAgent);
-  document.querySelectorAll('#msgs .hero .card').forEach((c, i) => { const a = agents[i]; if (!a) return; c.querySelector('.av')?.replaceWith(avatar(a.id)); const b = c.querySelector('b'); if (b) b.textContent = a.name; }); // the home cards, without rebuilding the page (Settings may be open)
+  drawHome(); // the home cards, without rebuilding the page (Settings may be open)
 }
 /** The Appearance row of a connector card: a display name, eight accessible colours, a custom hex with its contrast check, and Reset. */
 function appearance(c) {

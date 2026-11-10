@@ -2,6 +2,11 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.10.5
+
+- **Home: one card per agent.** Each card shows the state (Idle, Running with the chat title and elapsed time, Last run failed, or Unreachable from the connector check), the last activity (when and which chat), and one line of today's numbers (replies and tok/s, `~` when estimated). A click opens the agent's latest chat; **New chat** starts one with that agent. Running agents come first, then the most recently active. New `GET /api/overview`: numbers and titles only, no message text.
+- **Optional Board view.** A Board switch on the home page groups the same cards into Idle, Running and Needs attention (failed or unreachable). Remembered in the browser, off by default. It is a view, not a task board. Design: [docs/OVERVIEW-DESIGN.md](docs/OVERVIEW-DESIGN.md).
+
 ## 0.10.4
 
 - **Usage tab redesigned: one Period control and one table.** Today, 7, 30 or 90 days (remembered) drive a single table with a row per agent (replies, tokens, tok/s) and a Wrangler row (calls, tokens, errors). The three separate sections and the repeated "7 days" wording are gone; the filing line shows only when something was filed. `/api/stats` agent rows gain `tokens`.

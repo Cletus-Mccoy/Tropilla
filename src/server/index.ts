@@ -389,6 +389,23 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (req.method === 'GET' && path === '/api/agents') {
         return json(res, 200, cfg.agents.map(agentView));
       }
+      // Home cards: one row per agent, running first, then by last activity. Numbers and titles only, no message text.
+      if (req.method === 'GET' && path === '/api/overview') {
+        const threads = store.listThreads(), nums = store.stats.overview();
+        const rows = cfg.agents.map((a) => {
+          const mine = threads.filter((t) => t.agentId === a.id), runningT = mine.find((t) => active.has(t.id));
+          const lastT = [...mine].sort((x, y) => Math.max(y.lastAt, y.createdAt) - Math.max(x.lastAt, x.createdAt))[0];
+          const n = nums.find((x) => x.agentId === a.id);
+          return {
+            agentId: a.id, state: runningT ? 'running' : n?.lastStatus && n.lastStatus !== 'ok' && n.lastStatus !== 'cancelled' ? 'failed' : 'idle',
+            ...(runningT ? { runningThread: { id: runningT.id, title: runningT.title }, runningSince: runStartedAt.get(runningT.id) ?? Date.now() } : {}),
+            ...(lastT ? { lastThread: { id: lastT.id, title: lastT.title }, lastAt: Math.max(lastT.lastAt, lastT.createdAt) } : {}),
+            repliesToday: n?.repliesToday ?? 0, ...(n?.tokPerSec != null ? { tokPerSec: n.tokPerSec, estimated: n.estimated } : {}),
+          };
+        });
+        const rank = (r: { state: string }) => (r.state === 'running' ? 0 : 1);
+        return json(res, 200, rows.sort((x, y) => rank(x) - rank(y) || ((y as { lastAt?: number }).lastAt ?? 0) - ((x as { lastAt?: number }).lastAt ?? 0)));
+      }
       if (req.method === 'GET' && path === '/api/threads') return json(res, 200, store.listThreads().map((t) => ({ ...t, running: active.has(t.id) })));
       if (req.method === 'GET' && path === '/api/projects') return json(res, 200, store.listProjects());
       if (req.method === 'POST' && path === '/api/projects') {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { DEPRECATED_ENV_PREFIX, ENV_PREFIX, LEGACY_ENV_PREFIX } from './product.ts';
 import { readFileSync } from 'node:fs';
 import type { AgentConfig } from './connector.ts';
@@ -44,7 +45,10 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
     host: envVar(env, 'HOST') ?? raw.host ?? DEFAULTS.host,
     port: Number(envVar(env, 'PORT') ?? raw.port ?? DEFAULTS.port),
     dataDir: envVar(env, 'DATA_DIR') ?? raw.dataDir ?? DEFAULTS.dataDir,
-    agents: raw.agents ?? [],
+    // No config at all, or no agents key: the built-in demo agent, so a fresh install works with nothing to set up.
+    agents: raw.agents ?? [{ id: 'demo', name: 'Demo agent', type: 'demo', options: {} }],
+    // The token variable is named in the config; without one, TROPILLA_TOKEN (or the deprecated REMUDA_TOKEN, or the legacy name) is used when it is set.
+    tokenEnv: raw.tokenEnv ?? [`${ENV_PREFIX}_TOKEN`, `${DEPRECATED_ENV_PREFIX}_TOKEN`, `${LEGACY_ENV_PREFIX}_TOKEN`].find((n) => env[n]),
   };
   if (cfg.manager && cfg.manager.enabled !== false && (!cfg.manager.baseUrl || !cfg.manager.model)) throw new Error('manager needs baseUrl and model');
   const ids = new Set<string>();

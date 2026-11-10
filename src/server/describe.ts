@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { AgentConfig } from '../core/connector.ts';
 
 /** What each built-in connector type can show. Out-of-tree connectors get a generic entry. */
@@ -9,6 +10,11 @@ export const CONNECTOR_INFO: Record<string, { label: string; streams: string[]; 
   hermes: {
     label: 'Hermes API server',
     streams: ['text', 'reasoning', 'tool progress', 'usage'],
+  },
+  demo: {
+    label: 'Built-in demo agent',
+    streams: ['text', 'reasoning', 'tool calls', 'tables and code'],
+    note: 'Canned answers, no external service. Say table, code, tool or long.',
   },
   'agent-zero': {
     label: 'Agent Zero web API',
@@ -59,6 +65,7 @@ export function describeAgent(a: AgentConfig) {
 export async function checkAgent(a: AgentConfig): Promise<{ ok: boolean; status?: number; ms: number; error?: string }> {
   const target = safeUrl(a.options?.baseUrl);
   const started = Date.now();
+  if (a.type === 'demo') return { ok: true, ms: 0 }; // runs inside the hub
   if (!target) return { ok: false, ms: 0, error: 'no baseUrl configured' };
   try {
     const res = await fetch(target, { method: 'GET', signal: AbortSignal.timeout(4000) });

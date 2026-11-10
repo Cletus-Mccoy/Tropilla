@@ -15,26 +15,47 @@ Status: early prototype.
 
 ## Name
 
-**Tropilla** is the troop of horses that travels together behind a lead mare wearing a bell, the *madrina*. It succeeds the working name Remuda (which other projects in the same space use). Environment variables are `TROPILLA_*`; the previous `REMUDA_*` names keep working as deprecated aliases, and the older `AGENT_HUB_*` names still win when set. The artwork is the owner's and may be regenerated later; the name lives in one constant per side (`src/core/product.ts`, `PRODUCT_NAME` in `web/index.html`).
+**Tropilla** is the troop of horses that travels together behind a lead mare wearing a bell, the *madrina*. It succeeds the working name Tropilla (which other projects in the same space use). Environment variables are `TROPILLA_*`; the previous `TROPILLA_*` names keep working as deprecated aliases, and the older `AGENT_HUB_*` names still win when set. The artwork is the owner's and may be regenerated later; the name lives in one constant per side (`src/core/product.ts`, `PRODUCT_NAME` in `web/index.html`).
 
 ## Quick start
 
+You need Docker with Compose. No agent, account or API key is needed: it starts with a built-in **demo agent**.
+
 ```sh
-cp config.example.json config.json      # edit: your agents and keys
-export TROPILLA_TOKEN=$(openssl rand -hex 24)
-docker build -t tropilla .
-docker run --rm -p 127.0.0.1:8787:8787 \
-  -e TROPILLA_TOKEN -e HERMES_API_KEY \
-  -v "$PWD/config.json:/config/config.json:ro" -v tropilla-data:/data tropilla
-# open http://127.0.0.1:8787/?token=$TROPILLA_TOKEN
+git clone <this repository> tropilla && cd tropilla
+
+# 1. copy the three templates (they are yours to edit; config.json and .env are git-ignored)
+cp docker-compose.example.yml docker-compose.yml
+cp config.example.json config.json
+cp .env.example .env
+
+# 2. set the access token, the password for the web page
+sed -i "s/^TROPILLA_TOKEN=.*/TROPILLA_TOKEN=$(openssl rand -hex 24)/" .env
+
+# 3. start it
+docker compose up -d --build
 ```
 
-Without Docker: Node >= 22.18, `npm install`, `npm start config.json`.
+4. Open <http://127.0.0.1:8787> and paste the token (`grep TROPILLA_TOKEN .env`).
+5. Start a chat with **Demo agent** and type `hello`, `table`, `code`, `tool` or `long` (then try **Stop** and **Nudge**). Search with `Ctrl+K`, group chats into projects, open Settings to see the connectors.
+
+**Just trying it, without Compose:** `docker build -t tropilla . && docker run --rm -p 127.0.0.1:8787:8787 -e TROPILLA_TOKEN=$(openssl rand -hex 24) tropilla` (the token is printed nowhere: use `echo` first, or set it yourself). Without Docker: Node 22.18 or newer, then `TROPILLA_TOKEN=... node src/server/index.ts` (no `npm install` needed: there are no runtime dependencies).
+
+`scripts/quickstart-check.sh` runs exactly these steps and chats with the demo agent, and CI runs it, so this page stays true.
+
+### Switch the demo agent for a real one
+
+Edit `config.json`: delete the demo agent from `"agents"` (or keep it) and copy one object from `"_agentExamples"` into the list. There is one example for each connector type: `openai-compat` (any OpenAI-style endpoint, including a LiteLLM gateway, vLLM, Ollama or a cloud API), `hermes`, `agent-zero` and OpenClaw (through `openai-compat`). Put its key in `.env`; the config file never holds one: an option ending in `Env` (such as `"apiKeyEnv": "OPENAI_COMPAT_API_KEY"`) names the variable. Then `docker compose up -d` again. Settings, Connectors shows what each agent streams and whether it is reachable.
+
+### Turn on the management LLM (optional)
+
+The hub can use a small LLM for housekeeping: suggest which project a chat belongs in, sort chats automatically, and give chats a short title. Set `TROPILLA_MANAGER_KEY` in `.env`, then open **Settings, Management LLM**, fill in the endpoint (`config.example.json` has three examples: a LiteLLM gateway, an OpenAI-compatible cloud and a local Ollama), the model and the variable name, press **Test connection** and **Save**. No restart is needed. You can also put it in the `"manager"` block of `config.json`. Everything it does is off until you switch it on, and it only ever suggests (automatic sorting and renaming have their own switches, with undo).
 
 ## Built-in connectors
 
 | type | for |
 |---|---|
+| `demo` | built-in agent with canned answers (text, reasoning, a tool card, a table, code, a long answer for Stop and Nudge); needs no service |
 | `openai-compat` | any OpenAI-style `/chat/completions` stream (text, reasoning, structured client-side tool calls) |
 | `hermes` | Hermes Agent API server: adds live tool progress (`hermes.tool.progress`) on top of `openai-compat` |
 | `agent-zero` | Agent Zero web API (login, `message_async` + `poll`): reasoning, headlines, terminal/tool calls with output, answer |
@@ -60,3 +81,7 @@ The hub holds credentials for your agents. It refuses to bind a non-loopback add
 ## Tools
 
 `npm run capture -- --protocol openai --url <base> --prompt "..." --out captures/x.jsonl` records what an agent really streams. Review captures before sharing them.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) (DCO sign-off), [SECURITY.md](SECURITY.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Third-party licences: [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md). Licensed under Apache-2.0.

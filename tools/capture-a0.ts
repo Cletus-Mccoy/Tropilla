@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Spike tool for Agent Zero: sends one message and records every /api/poll response
 // (JSONL, with arrival time) until the run looks finished. Credentials come from env vars
 // and are never written out. Review the capture before sharing it.

@@ -4,17 +4,36 @@
   "dataDir": "./data",
   "tokenEnv": "TROPILLA_TOKEN",
   "allowedHosts": [],
-  "manager": { "enabled": false, "baseUrl": "http://litellm.example:4000/v1", "model": "small-model", "apiKeyEnv": "TROPILLA_MANAGER_KEY", "ratePerMin": 30 },
+  "manager": { "enabled": false, "baseUrl": "https://llm.example.com/v1", "model": "small-model", "apiKeyEnv": "TROPILLA_MANAGER_KEY", "ratePerMin": 30 },
   "agents": [
-    {
-      "id": "hermes",
-      "name": "Hermes",
-      "type": "openai-compat",
-      "options": {
-        "baseUrl": "http://hermes.example:8642/v1",
-        "model": "hermes-agent",
-        "apiKeyEnv": "HERMES_API_KEY"
-      }
+    { "id": "demo", "name": "Demo agent", "type": "demo", "options": {} }
+  ],
+
+  "_about": "Keys starting with an underscore are ignored by the hub: they are the commented-style examples. Copy one agent object into \"agents\" (and delete the demo agent when you no longer need it). Keys are never written here: an option ending in Env names an environment variable, which .env supplies.",
+
+  "_agentExamples": {
+    "openai-compat (any OpenAI-style endpoint, including a LiteLLM gateway, vLLM, Ollama or a cloud API)": {
+      "id": "my-llm", "name": "My LLM", "type": "openai-compat",
+      "options": { "baseUrl": "https://llm.example.com/v1", "model": "my-model", "apiKeyEnv": "OPENAI_COMPAT_API_KEY" }
+    },
+    "hermes (Hermes API server: adds live tool progress)": {
+      "id": "hermes", "name": "Hermes", "type": "hermes",
+      "options": { "baseUrl": "http://hermes.example.com:8642/v1", "model": "hermes-agent", "apiKeyEnv": "HERMES_API_KEY" }
+    },
+    "agent-zero (Agent Zero web API; it keeps its own memory per chat)": {
+      "id": "agent-zero", "name": "Agent Zero", "type": "agent-zero", "history": "none",
+      "options": { "baseUrl": "http://agent-zero.example.com:50080", "username": "admin", "passwordEnv": "AGENT_ZERO_PASSWORD" }
+    },
+    "openclaw (OpenClaw's OpenAI endpoint through openai-compat: final text only)": {
+      "id": "openclaw", "name": "OpenClaw", "type": "openai-compat",
+      "options": { "baseUrl": "http://openclaw.example.com:18789/v1", "model": "openclaw/default", "apiKeyEnv": "OPENCLAW_GATEWAY_TOKEN" }
     }
-  ]
+  },
+
+  "_managerExamples": {
+    "note": "The management LLM can also be set up from Settings, Management LLM (saved in the hub, no restart); that overrides this block. The key always comes from the environment variable named in apiKeyEnv.",
+    "LiteLLM gateway (give the hub its own virtual key)": { "enabled": true, "baseUrl": "https://litellm.example.com/v1", "model": "small-model", "apiKeyEnv": "TROPILLA_MANAGER_KEY" },
+    "OpenAI-compatible cloud": { "enabled": true, "baseUrl": "https://api.openai.com/v1", "model": "gpt-4o-mini", "apiKeyEnv": "TROPILLA_MANAGER_KEY" },
+    "Local Ollama (no key)": { "enabled": true, "baseUrl": "http://host.docker.internal:11434/v1", "model": "llama3.2" }
+  }
 }

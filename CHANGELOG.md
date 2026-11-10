@@ -1,0 +1,77 @@
+# Changelog
+
+All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
+
+## 0.7.0
+
+- **Public onboarding:** a quick start from three copied files (`docker-compose.example.yml`, `config.example.json`, `.env.example`) to a running hub with a generated token; the compose file reads `.env`, so the management LLM key and every connector key reach the container; `config.example.json` shows one example per connector type (demo, OpenAI-compatible including LiteLLM, Hermes, Agent Zero, OpenClaw) and three management LLM endpoints (LiteLLM gateway, OpenAI-compatible cloud, local Ollama); `/api/health` alias for monitors; CI runs the quick start for real.
+- **Preferences moved:** the automatic sorting and renaming toggles and the confidence threshold are now at the top of the Organize view and save on their own (`PUT /api/settings {auto}`); Settings is backend configuration only, and a Settings save no longer touches them.
+- [docs/AUTH.md](docs/AUTH.md): the authentication decision record (Better Auth as an opt-in module, a trusted-proxy stage, the single token kept), with the threat model and a pre-release security checklist.
+
+- A built-in **demo agent** (`type: "demo"`): canned streaming answers, reasoning, a tool card, a table, a code block, and Stop and Nudge on a long answer. With no configuration at all the hub starts with it, so a fresh install works with nothing to set up.
+- A quick start that works in minutes, verified by a script that CI runs (`scripts/quickstart-check.sh`).
+- Licensing and contributor files: NOTICE, SPDX headers (checked by a test), a third-party licence report and gate (`npm run licenses:check`, `docs/THIRD-PARTY.md`), CONTRIBUTING with a DCO sign-off, SECURITY, CODE_OF_CONDUCT, issue and pull request templates.
+- A browser test of the main flows (login, switch chats, stream a run, search, projects) and a container scan step in CI.
+- Deployment-specific names, addresses and defaults removed from the repository, docs and tests.
+
+## 0.6.9
+
+- Renamed to **Tropilla** (tagline *Lightweight agent management*): the owner's teal artwork, a teal interface accent with checked contrast, a rider-and-horse favicon with an `.ico` and a dark-mode variant, `TROPILLA_*` environment variables with `REMUDA_*` (including `REMUDA_MANAGER_KEY`) kept as deprecated aliases and `AGENT_HUB_*` still winning.
+
+## 0.6.8
+
+- Optional **auto-title** (off by default): chats with a placeholder title get a short descriptive one from the management LLM, with undo, an audit log and a **Suggest title** button. Titles set by hand are never overwritten.
+- The product name is spelled in one place per side.
+
+## 0.6.7
+
+- Optional **auto-organize** (off by default): settled chats are filed into existing projects above a confidence threshold, with an **auto** marker, an Auto-sorted list with Undo and a toast. It never creates projects and never touches chats you moved or dismissed.
+- The Organize list shows undecided suggestions first (newest first), with a Done group and a sticky summary.
+
+## 0.6.6
+
+- A design pass over the whole UI (spacing, radius and focus scale, custom selects, New chat card, search with Recent chats, consistent modals, empty states, phone fixes) and a horse-head favicon with an `.ico` and a dark-mode variant.
+
+## 0.6.5
+
+- Logo and icons, theme-aware, in the sidebar header, the landing and sign-in screens and the README; a small allow-listed `/assets` route.
+
+## 0.6.4
+
+- New chat is a floating button with a compact card; labelled Search and Settings buttons; Organize is always visible; Connectors live in a tabbed Settings modal.
+
+## 0.6.3
+
+- Projects are created, renamed and deleted in a modal.
+
+## 0.6.2
+
+- Settings modal for the management LLM, an Organize modal with progress, and a chat header showing the agent and a project picker.
+
+## 0.6.1
+
+- Search as a modal; the management LLM design and a first `suggest-project` endpoint.
+
+## 0.6.0
+
+- Chat search over your own chats (SQLite FTS5); Agent Zero tool results shown as headings and content instead of raw JSON.
+
+## 0.5.0
+
+- Markdown tables; working Stop and Nudge, with native support for Agent Zero.
+
+## 0.4.0
+
+- Projects, a status LED per chat, a back button and a resizable sidebar; an error reported inside a stream now fails the run.
+
+## 0.3.0
+
+- UI polish, a connectors page and a favicon; fix for partial escapes in Agent Zero text.
+
+## 0.2.0
+
+- Login screen that remembers the token, a chat sidebar with history replay and an agent picker, and the roadmap.
+
+## 0.1.0
+
+- Canonical event model, detached runs, a SQLite event log, SSE with resume, connectors for OpenAI-compatible endpoints, Hermes and Agent Zero, and a single static page.

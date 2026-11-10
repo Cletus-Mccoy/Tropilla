@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /** Heuristics for "this title is a placeholder, not a real name": see docs/MANAGEMENT-LLM.md (auto-title). */
 const GENERIC = new Set(['', 'new chat', 'untitled', 'chat', 'test', 'testing', 'hi', 'hello', 'hey', 'help', 'question', 'a question', '?']);
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim();

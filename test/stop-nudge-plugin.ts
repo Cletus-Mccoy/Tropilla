@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { ConnectorFactory, RunInput } from '../src/core/connector.ts';
 import type { HubEventBody } from '../src/core/events.ts';
 

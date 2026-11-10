@@ -1,7 +1,7 @@
 name: ci
 
-# Runs on the homelab Forgejo runner (label node24: Node 24 image, this project needs >= 22.18).
-# Same checkout pattern as the homelab repos: jobs reach the forge through FORGE_URL.
+# Runs on a Forgejo runner with the label node24 (a Node 24 image; this project needs >= 22.18).
+# Jobs reach the forge through FORGE_URL.
 # No deploy credentials belong in this file: the runner executes PR code.
 
 on:
@@ -27,5 +27,21 @@ jobs:
       - name: Typecheck
         run: cd /work && npm run typecheck
 
-      - name: Test
+      - name: Licence gate (dependencies and docs/THIRD-PARTY.md)
+        run: cd /work && npm run licenses:check
+
+      # The browser test needs Chrome or Chromium; try to get one, and the test skips itself (loudly) when there is none.
+      - name: Chromium for the browser test (best effort)
+        run: |
+          if command -v chromium >/dev/null || command -v chromium-browser >/dev/null || command -v google-chrome >/dev/null; then echo "a browser is already installed"; exit 0; fi
+          if [ "$(id -u)" = "0" ] && command -v apt-get >/dev/null; then (apt-get update -qq && apt-get install -y -qq chromium) >/dev/null 2>&1 || echo "could not install chromium"; else echo "no root or no apt: the browser test will be skipped"; fi
+
+      - name: Test (includes the browser test when a browser is available)
         run: cd /work && npm test
+
+      # Runs the README quick start for real (docker compose when the runner has it, plain node otherwise) and chats with the demo agent.
+      - name: Quick start check
+        run: cd /work && node scripts/quickstart-check.ts
+
+      - name: Container scan (skips when the runner has no Docker)
+        run: cd /work && sh scripts/scan.sh

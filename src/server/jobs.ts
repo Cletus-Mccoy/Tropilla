@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from 'node:crypto';
 import type { Manager } from '../core/manager.ts';
 import type { Store } from './store.ts';

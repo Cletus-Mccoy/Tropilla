@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Agent Zero web API session: form login (cookie), CSRF token, JSON calls.
 // Kept separate from the connector so tools/capture-a0.ts can reuse it.
 

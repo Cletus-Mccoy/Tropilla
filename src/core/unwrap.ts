@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Agent Zero (and some tools behind it) hand back results as a JSON object {"heading": "...", "content": "..."}
 // (or a list of them) inside a plain string. Shown raw that is a wall of \n and \" escapes, so this module
 // recognises the shape and returns the readable parts. It also copes with the object being cut off mid-stream,

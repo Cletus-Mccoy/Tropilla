@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Minimal Server-Sent Events reader for connectors and the capture tool.
 
 export type SseMessage = { event?: string; id?: string; data: string };

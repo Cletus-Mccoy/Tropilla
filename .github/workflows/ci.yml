@@ -1,0 +1,28 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    env:
+      REQUIRE_BROWSER_TEST: "1"   # a missing browser is a failure here, not a skip
+      REQUIRE_DOCKER: "1"
+      REQUIRE_SCAN: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run licenses:check
+      - name: Tests, including the browser test (Chrome is preinstalled on the runner)
+        run: CHROME_BIN="$(command -v google-chrome || command -v chromium)" npm test
+      - name: Quick start check (docker compose up with a generated token, then the demo agent)
+        run: node scripts/quickstart-check.ts
+      - name: Container scan
+        run: sh scripts/scan.sh

@@ -1,0 +1,118 @@
+# Authentication: decision record
+
+**Status:** decided 2026-11-10 (the owner: use a vetted library, do not write our own). Design only: no auth code ships in 0.7.0.
+**Numbers:** every figure below was fetched from the npm registry and the GitHub API on 2026-11-10; they will have moved by the time you read this, so re-check before acting on a close call.
+
+## Today, honestly
+
+- **One shared bearer token.** The config's `tokenEnv` names an environment variable. Every API call sends `Authorization: Bearer <token>`; the page stores the token in `localStorage` after the sign-in screen.
+- **Constant-time compare** (`timingSafeEqual`), and the server **refuses to bind a non-loopback address without a token**.
+- **Weaknesses we know about:**
+  - The token is also accepted as `?token=` in the URL (it is how the first version was bootstrapped). A token in a URL leaks into browser history, proxy and server logs and `Referer` headers. The page removes it from the address bar after reading it, but the damage is done by then.
+  - The token sits in `localStorage`, so any script injection reads it. There is no session, no expiry, no rotation and no per-client revocation, and no rate limit on failed attempts.
+  - There are no users: everyone with the token is the owner of everything.
+- **What it is good for:** one person, or one household, behind a VPN or a reverse proxy. That stays a supported mode (see the decision).
+
+## Threat model
+
+The hub holds credentials for agents, and agents can run code, browse and write files on their hosts. **An authentication bypass is therefore close to remote code execution on every host an agent runs on**, not just a data leak. The assets, in order: (1) the ability to send a message to an agent, (2) the stored chats (they contain whatever the user pasted: keys, documents), (3) the credentials for agents and the management LLM, (4) the SQLite file. The attackers to design for: a stranger who can reach the port, another logged-in user (once there are several), a malicious web page that makes the user's browser call the hub (CSRF, DNS rebinding), and a compromised or malicious agent or connector URL (SSRF toward the internal network). Out of scope for the hub itself: a hostile operator of the machine it runs on.
+
+## Options evaluated
+
+| | **Better Auth** | **openid-client + our own session layer** | **Trusted-proxy header auth only** |
+|---|---|---|---|
+| What it is | A TypeScript auth framework: sessions, cookies, OAuth and OIDC (generic OAuth plugin), API keys (`@better-auth/api-key`), organisations and roles, rate limiting | Panva's OpenID Connect relying-party client; we add sessions, cookies, CSRF, password hashing, API tokens, lockout ourselves | Authelia, Authentik or oauth2-proxy in front of the hub; the hub trusts `Remote-User`-style headers from allow-listed proxy IPs |
+| Version, last release | 1.7.19, **2026-11-10**; 956 versions, **171 releases in the last 12 months** | 6.8.9, **2026-11-02**; 226 versions, 8 releases in 12 months | Authelia v4.39.28 (2026-09-17); oauth2-proxy v7.15.6 (2026-11-05); Authentik 2026.8.5 (2026-10-21) |
+| Adoption | 18.7 M weekly npm downloads; 30.7 k GitHub stars | 23.5 M weekly downloads; 2.4 k stars | Authelia 29.6 k stars; oauth2-proxy 15.3 k; Authentik 26.3 k |
+| Licence | MIT | MIT | Authelia Apache-2.0; oauth2-proxy MIT; Authentik MIT core with a separate enterprise licence (GitHub reports no single SPDX id) |
+| **Security advisories (GitHub)** | **49 published: 4 critical, 24 high, 17 medium, 4 low. 37 of them in the last six months (4 critical, 18 high).** Mostly in the plugins (`sso` 10, `passkey` 5, `oauth-provider` 5, `stripe` 4, `scim` 4); the core package appears in most entries too | **0 published** | oauth2-proxy **15, including five critical authentication bypasses in 2026** (spoofed client-IP and `X-Forwarded-Uri` headers, skip-auth path confusion); Authelia 7 (one high, in 2021); Authentik 47 (several high, one critical in 2026) |
+| Direct dependencies | 17 (`zod`, `jose`, `kysely`, `nanostores`, `better-call`, `@noble/hashes`, `@noble/ciphers`, adapters, ...); 2.1 MB unpacked; **no native module of its own** | **2** (`jose`, `oauth4webapi`, both zero-dependency); 222 KB | none in the hub (an extra service to run) |
+| Native modules | None with the `node:sqlite` adapter. With `better-sqlite3` (its recommended driver): a native addon, 27 MB unpacked | None. Password hashing with `@node-rs/argon2` is native (13 platform packages, MIT, 3.1 M weekly downloads, last release 2026-10-06); `node:crypto` scrypt needs nothing | n/a |
+| Works with plain `node:http`, no build step | **Yes**: a `better-auth/node` entry point adapts a Node request handler; plain ESM, no framework required | Yes (it is a library) | Yes |
+| SQLite | `node:sqlite` is documented as supported (a Release Candidate in Node 24.15, Node 22.5 or newer), alongside `better-sqlite3` and `bun:sqlite`. **The hub already uses `node:sqlite`**, so no new database driver | We use our own store | none |
+| Cookies, sessions, CSRF, rate limits out of the box | Yes: secure cookie defaults, origin checks, session management and a built-in rate limiter | **No**: ours to write and to get right | The proxy does it; the hub only sees headers |
+| API tokens | Yes (separate `@better-auth/api-key` package, MIT) | Ours | The proxy cannot issue them |
+| Organisations and roles | Yes (admin and organisation plugins) | Ours | Group headers, coarse |
+| Migration from token mode | Add an auth module; assign existing chats to the first user | Same | None: it sits in front |
+| Our code that must be security-critical | Little (integration, ownership checks) | **A lot** (sessions, CSRF, cookies, lockout, hashing, tokens) | Little, but header trust is exactly where oauth2-proxy's critical bugs were |
+
+What the numbers say:
+
+- **Better Auth** is by far the most active (171 releases in a year, fixes shipped the day they are published), and it is the only option that covers sessions, API keys and organisations without us writing them. The price is a **high advisory volume**: 4 critical and 18 high in six months. Most of that is in plugins we would not enable. The honest reading is a large, fast-moving project that is being audited and patched openly, not a quiet one: it needs **pinned versions, automatic updates with a review, and only the plugins we use** (core, generic OAuth, API keys, admin and organisation when multi-user arrives; never `sso`, `scim`, `stripe`, `passkey` or the OAuth provider in the first releases).
+- **openid-client** has an excellent record (no advisories, two tiny dependencies) but solves one problem, OIDC login. Choosing it means writing the session, cookie, CSRF, password and token code ourselves: the thing the owner decided not to do. It is the right fallback for the OIDC part only.
+- **Trusted-proxy header auth** adds no dependency and is the right answer for people who already run an identity provider, but it moves the risk to header trust: the 2026 oauth2-proxy advisories (spoofed `X-Forwarded-*` headers, a health-check bypass) are the exact failure mode. It must never be the only gate when the port is reachable without the proxy.
+
+## Decision
+
+1. **Primary: Better Auth** for everything beyond the single token (local accounts, OIDC login through its generic OAuth plugin, sessions, API keys, later organisations and roles). Constraints:
+   - an **opt-in module** (`src/auth/`, loaded only when the config selects an auth mode other than `token`), so **the core keeps zero runtime dependencies**; the image gets the dependency only when built with the auth module (a build argument), so the default image stays dependency-free;
+   - the **`node:sqlite` adapter** on a **separate database file** (`auth.db`, next to `hub.db`): no native module, the same Node version rule as the hub (22.18 or newer), and the auth tables can be inspected, backed up or removed on their own;
+   - **only the plugins we need**, versions pinned exactly, updates through the dependency bot with a changelog read, and a watch on the project's GitHub security advisories;
+   - Apache-2.0 compatible: MIT is.
+2. **Fallback**, if Better Auth turns out too heavy or its advisory rate does not settle: **`openid-client` for OIDC login plus a thin session layer of our own on `node:crypto`** (scrypt for passwords, hashed random session ids on the server, `HttpOnly` `SameSite=Strict` cookies), keeping the scope to what the first hosted users need. Accept that this is more of our own security code, and put it behind the same interfaces so the choice can be reversed.
+3. **Stage 2 is trusted-proxy header auth** (no library): for operators who already run Authelia, Authentik or oauth2-proxy.
+4. **The single token stays**, as the homelab mode and the default. It is hardened, not removed.
+
+## Stages and concrete steps
+
+### Stage 1: harden the token mode (small, no dependency)
+
+- **Drop `?token=`.** Authentication by header, or by an `HttpOnly`, `Secure` (when HTTPS), `SameSite=Strict` cookie set by a login `POST`; the page stops using `localStorage` for the token. Keep a one-release grace period with a loud log line.
+- **Rate-limit failed attempts** per client address (exponential delay, a short lockout), and log them without the token.
+- **CSRF protection** for cookie-authenticated state changes: `SameSite=Strict` plus an `Origin`/`Host` check on every non-GET request.
+- **Security headers:** a Content-Security-Policy (the page is one file with inline script, so a nonce or a hash), `X-Content-Type-Options`, `X-Frame-Options`/`frame-ancestors`, `Referrer-Policy: no-referrer`.
+- **Request size limits** on JSON bodies and a cap on concurrent streams.
+- **SSRF guard** (below).
+- **Tests:** the cookie flags; a request with the token in the query string is refused; ten wrong tokens trigger the delay; a cross-origin `POST` with a valid cookie is refused; headers are present; an oversized body gets 413.
+
+### Stage 2: trusted-proxy header auth
+
+- Config: `auth: { mode: "proxy", trustedProxies: ["10.0.0.0/8"], userHeader: "Remote-User", groupsHeader: "Remote-Groups" }`.
+- Trust the headers **only when the TCP peer is in `trustedProxies`**; otherwise strip them and fall back to token or refuse. Never use `X-Forwarded-For` for trust decisions beyond the peer address. Refuse to start in proxy mode with an empty allow-list.
+- Documented recipes for Authelia, Authentik and oauth2-proxy forward-auth, each with the one setting people get wrong.
+- **Tests:** a spoofed `Remote-User` from an untrusted peer is ignored; from a trusted peer it is accepted; header injection through the path or the query does not matter; the health endpoint does not bypass.
+
+### Stage 3: accounts with Better Auth (opt-in module)
+
+Isolation first, features second.
+
+1. **Isolation tests before any feature:** add `owner_id` to threads, projects, events access, search, auto-organize moves and title changes and settings; write a test matrix with two users proving that user B can never list, read, stream, search, patch, delete or undo anything of user A (every route, including `GET /api/search`, `/api/threads/:id/events`, `/api/auto/*`, `/api/manage/*`). These tests exist and fail before the feature is switched on.
+2. **Module wiring:** Better Auth on `auth.db` through the `node:sqlite` adapter, mounted under `/api/auth/*` by the plain `node:http` server; the hub's own routes read the session from it.
+3. **Sign-in methods:** OIDC through the generic OAuth plugin first (no passwords to store); local email-and-password after that, with Better Auth's hashing and its rate limiter. No email reset until the hosted stage (no outbound mail before then).
+4. **Migration from token mode:** existing chats and projects have no owner. On the first start in accounts mode the first user created (or the one named in the config) becomes the owner of all existing data; the old token keeps working as a **legacy admin token** for scripts until it is switched off. A test migrates a populated database.
+5. **API tokens:** per-user keys through `@better-auth/api-key`, hashed at rest, scoped (read-only or run), shown once, revocable.
+6. **Roles:** `admin` (settings, connectors, management LLM) and `member`; connectors stay operator-owned until the hosted stage.
+7. **Tests:** session expiry and revocation, cookie flags in accounts mode, lockout, an API key cannot exceed its scope, the legacy token cannot be used once disabled, the isolation matrix again with API keys and with cookies.
+
+### Stage 4: hosted
+
+Do not build sign-up, password reset, e-mail verification, MFA or abuse handling ourselves. If Better Auth's coverage is not enough, evaluate an external identity layer (Zitadel, Ory, or a hosted provider) behind the same OIDC integration from stage 3, and keep Tropilla a relying party. Per-user connectors move to the reverse connector (an agent-side process that dials out), so the hosted hub never needs inbound access to a user's network.
+
+## SSRF guard for connector URLs
+
+Connectors call URLs from the config, and later URLs users enter. Today `allowedHosts` restricts the hosts a connector may reach (empty means no restriction, which suits a homelab where agents live on private addresses). The plan: in accounts or hosted mode the default flips to **deny** private, loopback, link-local and cloud-metadata addresses unless the operator allow-lists them; resolve the host and check the **resolved address** (not only the name) at connection time to defeat DNS rebinding; do not follow redirects to other hosts; apply the same guard to the management LLM's base URL, to webhook-style features and to anything fetched on a user's behalf. Tests: a name that resolves to `127.0.0.1`, `169.254.169.254` and an IPv6-mapped address is refused; a redirect to a private address is not followed.
+
+## Secrets at rest
+
+- **Single-user:** unchanged. Keys come from environment variables named in the config (`apiKeyEnv`); the database holds no secret; no API response contains one (there are tests for that).
+- **Accounts and hosted:** per-user connector credentials are stored encrypted with AES-256-GCM (`node:crypto`), a key per record wrapped by a master key from the environment or a key service; the master key never in the database or the logs; rotation is re-wrapping. Session ids are stored hashed. API tokens are stored hashed and shown once. Logs never contain a token, a cookie or a request body.
+
+## Pre-release security review checklist
+
+- [ ] No credential in the repository, the image, the logs or any API response (grep, and a test that walks the API).
+- [ ] Auth on every route except the health endpoint, the page and its static assets; a test enumerates the routes and checks each answers 401 without credentials.
+- [ ] Token mode: no `?token=`; cookie flags; failed-auth rate limit; constant-time comparison.
+- [ ] CSRF and `Origin` checks on state-changing requests; no wildcard CORS; DNS-rebinding protection (`Host` allow-list).
+- [ ] Security headers and a Content-Security-Policy that the page actually satisfies.
+- [ ] The Markdown renderer cannot inject script (a test corpus of known payloads); agent output is untrusted input.
+- [ ] SSRF guard on every outbound URL; no redirect following to other hosts.
+- [ ] Request, body and stream limits; no unbounded memory per connection.
+- [ ] Container: non-root user, minimal base image, a vulnerability scan (CI runs one), no shell tools that are not needed, a read-only root filesystem where possible.
+- [ ] Dependencies: the licence gate and an advisory check in CI; for the auth module, versions pinned and a documented update routine.
+- [ ] Isolation tests for multi-user (stage 3) pass and run in CI.
+- [ ] A written vulnerability-reporting path (`SECURITY.md`) with a monitored contact, and a first-response promise.
+- [ ] A short threat-model review by someone other than the author.
+
+## Sources (fetched 2026-11-10)
+
+npm registry (`registry.npmjs.org`) and the npm downloads API for `better-auth`, `@better-auth/api-key`, `openid-client`, `jose`, `oauth4webapi`, `@node-rs/argon2`, `better-sqlite3`; GitHub API for `better-auth/better-auth`, `panva/openid-client`, `oauth2-proxy/oauth2-proxy`, `authelia/authelia`, `goauthentik/authentik` (repository data, latest release, published security advisories); the Better Auth documentation page on the SQLite adapter (drivers and the `node:sqlite` Release Candidate note). Not verified here: any claim of OpenID certification for `openid-client`, and Better Auth's internals; check both before implementing.

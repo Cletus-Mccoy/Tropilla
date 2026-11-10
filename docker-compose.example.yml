@@ -1,17 +1,17 @@
-# Example only. Copy to docker-compose.yml, copy config.example.json to config.json
-# (both are yours to edit; config.json is gitignored), then: docker compose up -d --build
+# Example only. Copy to docker-compose.yml, copy config.example.json to config.json and .env.example to .env
+# (all three are yours to edit; config.json and .env are git-ignored), set TROPILLA_TOKEN in .env, then:
+#   docker compose up -d --build
+# The default config has only the built-in demo agent, so this works with no keys or services.
 services:
-  tropilla:
+  hub:
     build: .
     ports:
       - "127.0.0.1:8787:8787"   # put your own reverse proxy / VPN in front for remote access
-    environment:
-      TROPILLA_TOKEN: "${TROPILLA_TOKEN:?set a long random token}"
-      HERMES_API_KEY: "${HERMES_API_KEY:-}"
+    env_file: .env              # TROPILLA_TOKEN, TROPILLA_MANAGER_KEY and the connector keys all reach the container from here
     volumes:
       - ./config.json:/config/config.json:ro
-      - tropilla-data:/data
+      - hub-data:/data
     restart: unless-stopped
 
 volumes:
-  tropilla-data:
+  hub-data:

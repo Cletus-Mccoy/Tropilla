@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Spike tool: record what an agent really streams, so connectors are built on
 // evidence. Writes JSONL (one SSE message per line, with arrival time) to
 // fixtures/. The API key is read from an env var and never written out.

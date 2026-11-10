@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -60,7 +61,7 @@ async function api() {
 
 test('API: start a chat inside a project, move it, rename and delete the project', async () => {
   const { call, close } = await api();
-  const proj = await call('POST', '/api/projects', { name: 'Homelab' });
+  const proj = await call('POST', '/api/projects', { name: 'Home' });
   assert.equal(proj.status, 201);
   assert.equal((await call('POST', '/api/projects', { name: '  ' })).status, 400);
 

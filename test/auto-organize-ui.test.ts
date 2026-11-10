@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -6,14 +7,34 @@ import { test } from 'node:test';
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
 const between = (from: string, to: string) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
 
-test('Settings has an Auto-organize section: a toggle (saved with the other manager settings) and a 50 to 100 percent slider', () => {
-  const sec = between('<div class="asec" id="agSec">', '<div class="mrow"><button id="mgTest">');
+test('the preferences (auto-sort toggle and 50 to 100 percent threshold) live at the top of the Organize view, not in Settings', () => {
+  const om = between('<div id="om"', '<div id="pm"');
+  const sec = between('<div class="asec" id="agSec">', '<div class="ohead"');
+  assert.ok(om.includes('<div class="asec" id="agSec">'), 'inside the Organize modal');
+  assert.ok(om.indexOf('id="agSec"') < om.indexOf('id="ohead"'), 'above the queue');
   assert.match(sec, /<input type="checkbox" id="agOn"> Sort chats automatically/);
   assert.match(sec, /<input id="agThr" type="range" min="50" max="100" step="5" value="90"/, 'range 50 to 100, default 90');
   assert.match(sec, /never creates one/, 'a one-line explanation that says it only uses existing projects');
-  assert.match(html, /autoOrganize: \$\('agOn'\)\.checked, autoTitle: \$\('atOn'\)\.checked, autoThreshold: Number\(\$\('agThr'\)\.value\)/, 'sent with PUT /api/settings');
-  assert.match(html, /\$\('agOn'\)\.checked = !!mgr\.autoOrganize; \$\('atOn'\)\.checked = !!mgr\.autoTitle; \$\('agThr'\)\.value = mgr\.autoThreshold \|\| 90/);
+  const gm = between('<div id="gm"', '<div id="om"');
+  assert.ok(!/agOn|agThr|atOn|agSec/.test(gm), 'nothing of it is left in Settings');
+});
+
+test('the preferences save on their own (PUT /api/settings {auto}), never through the Settings form', () => {
+  assert.match(html, /body: JSON\.stringify\(\{ auto: \{ autoOrganize: \$\('agOn'\)\.checked, autoTitle: \$\('atOn'\)\.checked, autoThreshold: Number\(\$\('agThr'\)\.value\) \} \}\)/);
+  assert.match(html, /for \(const id of \['agOn', 'atOn'\]\) \$\(id\)\.onchange = savePrefs/, 'a toggle saves at once');
+  assert.match(html, /\$\('agThr'\)\.onchange = \(\) =>/, 'the slider saves when released');
   assert.match(html, /\$\('agThr'\)\.oninput = agLabel/, 'the percent label follows the slider');
+  assert.match(html, /drawPrefs\(\); drawJob\(\); pollJob\(\); drawAuto\(\);/, 'filled in when the modal opens');
+  assert.ok(!/const mgrForm = \(\) => \(\{[^}]*auto(Organize|Title|Threshold)/.test(html), 'the Settings form does not carry them');
+  assert.match(html, /for \(const id of \['agOn', 'atOn', 'agThr'\]\) \$\(id\)\.disabled = !mgr\.ready;/, 'disabled until the management LLM works');
+  assert.match(html, /These need the management LLM: set it up in Settings first\./);
+});
+
+test('Settings is backend configuration only: it does not link to or mention projects or organizing', () => {
+  const gm = between('<div id="gm"', '<div id="om"');
+  assert.ok(!/project|organi[sz]e|sort/i.test(gm), 'no mention of projects, organize or sorting in the Settings modal');
+  assert.match(html, /id="setbtn" class="navbtn" title="Settings: connectors and management LLM"/);
+  assert.match(gm, /A small LLM the hub uses for housekeeping\./);
 });
 
 test('auto-sorted chats carry a small "auto" marker in the sidebar and in the chat header', () => {
@@ -29,7 +50,7 @@ test('the Organize modal lists recent automatic moves with reason, confidence an
   assert.match(html, /async function drawAuto\(\)[\s\S]*\/api\/auto\/moves\?limit=20[\s\S]*m\.reason[\s\S]*'conf'[\s\S]*'Undo'/);
   assert.match(html, /\/api\/auto\/moves\/\$\{id\}\/undo/);
   assert.match(html, /Nothing sorted automatically yet\./);
-  assert.match(html, /Automatic sorting is off\. Turn it on in Settings, Management LLM\./);
+  assert.match(html, /Automatic sorting is off\. Turn it on under Preferences above\./);
   assert.match(html, /\$\('autohdr'\)\.onclick = openOrganize/, 'the header marker leads to the list');
 });
 
@@ -49,7 +70,7 @@ test('Organize: newest processed first, undecided above decided, a sticky summar
   const om = between('<div id="om"', '<div id="pm"');
   assert.match(om, /<div class="ohead" id="ohead">[\s\S]*id="obar"[\s\S]*id="ostat"[\s\S]*id="ostart"[\s\S]*id="ojump"/, 'progress, summary and actions in one sticky header');
   assert.match(om, /<details id="odone" hidden><summary id="odoneS">Done \(0\)<\/summary><div id="odl"><\/div><\/details>/, 'a collapsed Done group');
-  assert.match(html, /\.ohead \{ position:sticky; top:-16px;/);
+  assert.match(html, /\.ohead \{ position:sticky; top:0;/);
   assert.match(html, /const rows = job \? \[\.\.\.job\.results\]\.reverse\(\) : \[\]; \/\/ newest processed first/);
   assert.match(html, /const todo = rows\.filter\(pending\), done = rows\.filter\(\(r\) => !pending\(r\)\);/);
   assert.match(html, /`To review: \$\{todo\.length\} · Done: \$\{done\.length\}\$\{job\.failed \? ` · Failed: \$\{job\.failed\}` : ''\}`/);

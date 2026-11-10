@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -260,7 +261,7 @@
   .autotag { display:inline-block; font:600 10.5px/16px ui-sans-serif, system-ui, sans-serif; letter-spacing:.04em; text-transform:uppercase; padding:0 6px; border-radius:999px; color:var(--acc); background:color-mix(in srgb, var(--acc) 13%, transparent); border:1px solid color-mix(in srgb, var(--acc) 35%, transparent); vertical-align:1px; }
   .th .t small span.autotag { display:inline-block; overflow:visible; white-space:nowrap; font-size:10.5px; }
   button.autotag { height:auto; cursor:pointer; padding:0 8px; } button.autotag:hover { background:color-mix(in srgb, var(--acc) 22%, transparent); border-color:color-mix(in srgb, var(--acc) 35%, transparent); } button.autotag[hidden] { display:none; }
-  .ohead { position:sticky; top:-16px; z-index:3; margin:-16px -18px 0; padding:16px 18px 12px; background:var(--bg); display:flex; flex-direction:column; gap:10px; box-shadow:0 10px 10px -12px rgba(0,0,0,.3); }
+  .ohead { position:sticky; top:0; z-index:3; margin:0 -18px; padding:12px 18px; background:var(--bg); display:flex; flex-direction:column; gap:10px; box-shadow:0 10px 10px -12px rgba(0,0,0,.3); }
   #ojump { align-self:flex-start; } #ojump[hidden] { display:none; }
   #odone > summary { cursor:pointer; color:var(--mut); font-size:13px; font-weight:600; padding:6px 2px; user-select:none; } #odone[open] > summary { margin-bottom:8px; } #odone[hidden] { display:none; } #odl { display:flex; flex-direction:column; gap:8px; }
   .orow.fresh { animation:fresh 3.2s ease-out; } @keyframes fresh { from { box-shadow:0 0 0 2px color-mix(in srgb, var(--acc) 55%, transparent); background:color-mix(in srgb, var(--acc) 14%, var(--card)); } to { box-shadow:0 0 0 2px transparent; } }
@@ -283,7 +284,7 @@
   <div class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/mark-on-dark.png"><img class="brandmark" src="/assets/mark-on-light.png" alt="" width="71" height="32"></picture><span class="bn"><span data-product>Tropilla</span><small data-tagline>Lightweight agent management</small></span></div>
   <div class="sidenav">
     <button id="srchbtn" class="navbtn" title="Search chats (Ctrl+K or /)" aria-label="Search chats"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
-    <button id="setbtn" class="navbtn" title="Settings: connectors, management LLM, projects" aria-label="Settings"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6"/></svg><span>Settings</span></button>
+    <button id="setbtn" class="navbtn" title="Settings: connectors and management LLM" aria-label="Settings"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6"/></svg><span>Settings</span></button>
   </div>
   <div class="label row"><span>Projects &amp; chats</span><span class="rowbtns"><button id="projbtn" class="ghost mini" title="Create, rename and delete projects" aria-label="Projects">Projects</button></span></div>
   <div class="orgrow"><button id="orgbtn" class="navbtn org" title="Let the management LLM suggest a project for chats that have none">Organize chats</button><span id="orghint" class="sub" hidden>Enable in Settings</span></div>
@@ -320,21 +321,13 @@
       <div id="connlist"></div>
     </div>
     <div class="mbody" id="pMgr" role="tabpanel" aria-labelledby="tabMgr" hidden>
-      <p class="sub">Sorts chats into projects. It only suggests; you accept.</p>
+      <p class="sub">A small LLM the hub uses for housekeeping.</p>
       <label class="chk"><input type="checkbox" id="mgOn"> Enabled</label>
-      <label class="fld">Base URL (ends in /v1)<input id="mgUrl" placeholder="http://litellm.example:4000/v1" autocomplete="off" spellcheck="false"></label>
+      <label class="fld">Base URL (ends in /v1)<input id="mgUrl" placeholder="https://llm.example.com/v1" autocomplete="off" spellcheck="false"></label>
       <label class="fld">Model<input id="mgModel" placeholder="a small, cheap model" autocomplete="off" spellcheck="false"></label>
       <label class="fld">Key env var (its name only, never the key)<input id="mgEnv" placeholder="TROPILLA_MANAGER_KEY" autocomplete="off" spellcheck="false"></label>
       <div class="sub" id="mgKey"></div>
       <label class="fld">Characters sent per message<input id="mgMax" type="number" min="50" max="4000" step="50"></label>
-      <div class="asec" id="agSec">
-        <div class="ah"><strong>Automatic housekeeping</strong><span class="sub" id="agStat"></span></div>
-        <label class="chk"><input type="checkbox" id="agOn"> Sort chats automatically</label>
-        <label class="fld rng"><span>Only at or above <b id="agThrV">90%</b> confidence</span><input id="agThr" type="range" min="50" max="100" step="5" value="90" aria-label="Confidence threshold in percent"></label>
-        <div class="sub">Moves quiet chats into existing projects, never creates one. Lower confidence stays in Organize.</div>
-        <label class="chk"><input type="checkbox" id="atOn"> Rename chats automatically</label>
-        <div class="sub">Gives chats with a placeholder title a short one. Never overwrites a title you set.</div>
-      </div>
       <div class="mrow"><button id="mgTest">Test connection</button><span id="mgTestR" class="sub"></span></div>
       <div id="mgErr" class="err"></div>
       <div class="sub" id="mgSrc"></div>
@@ -347,6 +340,15 @@
     <div class="mh"><strong>Organize chats</strong><button id="oclose" class="ghost mini" aria-label="Close">✕</button></div>
     <div class="mbody">
       <p class="sub" id="ointro"></p>
+      <div class="asec" id="agSec">
+        <div class="ah"><strong>Preferences</strong><span class="sub" id="agStat"></span></div>
+        <label class="chk"><input type="checkbox" id="agOn"> Sort chats automatically</label>
+        <label class="fld rng"><span>Only at or above <b id="agThrV">90%</b> confidence</span><input id="agThr" type="range" min="50" max="100" step="5" value="90" aria-label="Confidence threshold in percent"></label>
+        <div class="sub">Moves quiet chats into existing projects, never creates one. Lower confidence stays in the list below.</div>
+        <label class="chk"><input type="checkbox" id="atOn"> Rename chats automatically</label>
+        <div class="sub">Gives chats with a placeholder title a short one. Never overwrites a title you set.</div>
+        <div class="sub" id="agNote" hidden>These need the management LLM: set it up in Settings first.</div>
+      </div>
       <div class="ohead" id="ohead">
         <div class="pbar" id="obar" hidden><div id="ofill"></div></div>
         <div class="sub" id="ostat"></div>
@@ -878,12 +880,27 @@ function orgState() { // Organize is always visible; greyed with a hint until th
   const on = !!mgr.ready; $('orgbtn').classList.toggle('off', !on); $('orgbtn').setAttribute('aria-disabled', on ? 'false' : 'true');
   $('orghint').hidden = on;
 }
+// Preferences (sorting and renaming), edited in the Organize view and saved on their own: the connection settings are not touched.
+let prefTimer = 0, prefNote = '';
 const agLabel = () => {
   $('agThrV').textContent = $('agThr').value + '%';
-  const a = mgr.auto; $('agStat').textContent = (mgr.autoOrganize || mgr.autoTitle) && a ? [mgr.autoOrganize && `Sorted ${a.moved}`, mgr.autoTitle && `Renamed ${a.renamed}`, a.failed && `${a.failed} failed`].filter(Boolean).join(' · ') : '';
+  const a = mgr.auto; $('agStat').textContent = prefNote || ((mgr.autoOrganize || mgr.autoTitle) && a ? [mgr.autoOrganize && `Sorted ${a.moved}`, mgr.autoTitle && `Renamed ${a.renamed}`, a.failed && `${a.failed} failed`].filter(Boolean).join(' · ') : '');
 };
+function drawPrefs() {
+  $('agOn').checked = !!mgr.autoOrganize; $('atOn').checked = !!mgr.autoTitle; $('agThr').value = mgr.autoThreshold || 90;
+  for (const id of ['agOn', 'atOn', 'agThr']) $(id).disabled = !mgr.ready;
+  $('agNote').hidden = !!mgr.ready; agLabel();
+}
+async function savePrefs() {
+  const r = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ auto: { autoOrganize: $('agOn').checked, autoTitle: $('atOn').checked, autoThreshold: Number($('agThr').value) } }) });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) { mgr = j.manager; prefNote = 'Saved'; } else prefNote = j.error || 'Could not save';
+  agLabel(); setTimeout(() => { prefNote = ''; agLabel(); }, 1800);
+}
 $('agThr').oninput = agLabel;
-const mgrForm = () => ({ enabled: $('mgOn').checked, baseUrl: $('mgUrl').value.trim(), model: $('mgModel').value.trim(), apiKeyEnv: $('mgEnv').value.trim(), maxChars: $('mgMax').value ? Number($('mgMax').value) : undefined, autoOrganize: $('agOn').checked, autoTitle: $('atOn').checked, autoThreshold: Number($('agThr').value) });
+for (const id of ['agOn', 'atOn']) $(id).onchange = savePrefs;
+$('agThr').onchange = () => { clearTimeout(prefTimer); prefTimer = setTimeout(savePrefs, 150); };
+const mgrForm = () => ({ enabled: $('mgOn').checked, baseUrl: $('mgUrl').value.trim(), model: $('mgModel').value.trim(), apiKeyEnv: $('mgEnv').value.trim(), maxChars: $('mgMax').value ? Number($('mgMax').value) : undefined });
 function keyLine() {
   const n = $('mgEnv').value.trim();
   $('mgKey').textContent = !n ? 'No key: the endpoint is called without one.'
@@ -901,7 +918,7 @@ function showTab(tab) {
 }
 async function openSettings(tab) {
   await loadSettings();
-  $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgMax').value = mgr.maxChars || 400; $('agOn').checked = !!mgr.autoOrganize; $('atOn').checked = !!mgr.autoTitle; $('agThr').value = mgr.autoThreshold || 90; agLabel();
+  $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgMax').value = mgr.maxChars || 400;
   $('mgErr').textContent = ''; $('mgTestR').textContent = ''; $('mgSaved').textContent = ''; keyLine();
   $('mgSrc').textContent = mgr.source === 'saved' ? 'Saved in this hub; overrides the config file.' : mgr.source === 'config' ? 'From the config file; Save stores your own.' : 'Not configured yet.';
   $('gm').hidden = false; showTab(typeof tab === 'string' ? tab : setTab);
@@ -996,7 +1013,7 @@ async function fetchJob() {
 async function openOrganize() {
   $('om').hidden = false; await refreshThreads(); await fetchJob();
   baseline = new Set((job?.results ?? []).map((r) => r.threadId)); seenRows.clear(); newSince = 0; // what is already there does not flash
-  drawJob(); pollJob(); drawAuto();
+  drawPrefs(); drawJob(); pollJob(); drawAuto();
 }
 async function undoMove(id) {
   const r = await api(`/api/auto/moves/${id}/undo`, { method: 'POST' }); const j = await r.json().catch(() => ({}));
@@ -1008,7 +1025,7 @@ async function drawAuto() { // the audit log of automatic moves, newest first, e
   const r = await api('/api/auto/moves?limit=20'); const box = $('alist');
   if (!r.ok) return box.replaceChildren(el('div', 'sub', 'Could not load the list'));
   const { moves } = await r.json();
-  if (!moves.length) return box.replaceChildren(el('div', 'sub', mgr.autoOrganize ? 'Nothing sorted automatically yet.' : 'Automatic sorting is off. Turn it on in Settings, Management LLM.'));
+  if (!moves.length) return box.replaceChildren(el('div', 'sub', mgr.autoOrganize ? 'Nothing sorted automatically yet.' : 'Automatic sorting is off. Turn it on under Preferences above.'));
   box.replaceChildren(...moves.map((m) => {
     const row = el('div', 'orow'), tx = el('div', 'tx'), act = el('div', 'act');
     tx.append(el('b', '', m.title), el('small', '', `→ ${m.projectName}${m.reason ? ' · ' + m.reason : ''} · ${ago(m.ts)}`));

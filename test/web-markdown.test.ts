@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -10,13 +11,13 @@ assert.ok(from > 0 && to > from, 'markdown block not found in web/index.html');
 const md = new Function(`${html.slice(from, to)}; return markdown;`)() as (s: string) => string;
 
 test('GFM tables render with header, alignment and inline formatting', () => {
-  const out = md('Intro\n\n| Service | Status | Count |\n|---|:--:|--:|\n| **litellm** | ok | 12 |\n| a\\|b | `x` | 3 |\n\nAfter');
+  const out = md('Intro\n\n| Service | Status | Count |\n|---|:--:|--:|\n| **api** | ok | 12 |\n| a\\|b | `x` | 3 |\n\nAfter');
   assert.equal((out.match(/<table class="md">/g) ?? []).length, 1);
   assert.equal((out.match(/<th[ >]/g) ?? []).length, 3);
   assert.equal((out.match(/<tr>/g) ?? []).length, 3); // header + 2 body rows
   assert.ok(out.includes('<th style="text-align:center">Status</th>'));
   assert.ok(out.includes('<td style="text-align:right">12</td>'));
-  assert.ok(out.includes('<strong>litellm</strong>'));
+  assert.ok(out.includes('<strong>api</strong>'));
   assert.ok(out.includes('a|b'), 'escaped pipe stays inside the cell');
   assert.ok(out.includes('<code>x</code>'));
   assert.ok(out.includes('<p>After</p>'));

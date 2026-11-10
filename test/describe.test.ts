@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkAgent, describeAgent, safeUrl } from '../src/server/describe.ts';
@@ -9,7 +10,7 @@ test('describeAgent shows settings but never a credential value', () => {
     type: 'agent-zero',
     history: 'none',
     options: {
-      baseUrl: 'http://user:hunter2@10.0.0.5:50080/path/?key=abc',
+      baseUrl: 'http://user:hunter2@192.0.2.5:50080/path/?key=abc',
       model: 'm',
       pollMs: 700,
       username: 'admin',
@@ -22,7 +23,7 @@ test('describeAgent shows settings but never a credential value', () => {
   for (const leaked of ['hunter2', 'abc', 'admin', 'sk-live-123', 'MY_KEY_VAR']) {
     assert.ok(!text.includes(leaked), `${leaked} must not appear`);
   }
-  assert.equal(d.settings.baseUrl, 'http://10.0.0.5:50080/path');
+  assert.equal(d.settings.baseUrl, 'http://192.0.2.5:50080/path');
   assert.equal(d.settings.model, 'm');
   assert.equal(d.history, 'none');
   assert.equal(d.credentials.password, true);

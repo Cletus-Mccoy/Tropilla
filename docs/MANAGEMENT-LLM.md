@@ -5,8 +5,8 @@ An LLM connection the hub uses for its own housekeeping, separate from the agent
 ## Recommendation
 
 - **Not a connector.** Connectors run chats and stream events. The management LLM never runs a chat, has no tools and returns a suggestion. It has its own config block (`manager`) and its own interface in `src/core/manager.ts`, so nothing in the connector contract changes.
-- **OpenAI-compatible endpoint only.** `baseUrl` (with `/v1`), `model`, `apiKeyEnv`. In the homelab that is LiteLLM with a **dedicated virtual key** for Tropilla, so its usage is visible and revocable on its own, and a small, cheap model rather than the big agent model.
-- **Key by reference.** The config holds the *name* of an env var (`apiKeyEnv`), never the key, and nothing key-like goes into the SQLite database. The homelab role renders that env var from a vault variable name, the same way the agent connectors do.
+- **OpenAI-compatible endpoint only.** `baseUrl` (with `/v1`), `model`, `apiKeyEnv`. With an LLM gateway such as LiteLLM, give the hub a **dedicated virtual key**, so its usage is visible and revocable on its own, and pick a small, cheap model rather than the big agent model.
+- **Key by reference.** The config holds the *name* of an env var (`apiKeyEnv`), never the key, and nothing key-like goes into the SQLite database. Your deployment supplies that env var, the same way it supplies the agent connectors' keys.
 - **Off by default.** No `manager` block, or `enabled: false`, means the routes answer 503 and the UI shows no management buttons. Nothing is sent anywhere until the owner turns it on.
 - **Data minimisation.** A task gets only what it needs: the chat title and the first few turns, each cut to `maxChars` (default 400), plus project *names*. No tool output, no reasoning, no other chats, no credentials. Say so in the UI next to the switch.
 - **Suggestions, not actions.** The model proposes, the user confirms with one click (which uses the existing `PATCH /api/threads/:id`), and every accepted change is undoable the same way. A made-up id from the model counts as "no suggestion". Auto-applying can come later as an opt-in per task, only above a confidence threshold.
@@ -39,7 +39,7 @@ API (all need the manager on, else 503): `GET/PUT /api/settings`, `POST /api/man
 
 ## Auto-organize (0.6.7)
 
-Optional, **off by default**, and only while the management LLM itself is enabled and ready. Settings, Management LLM tab: a toggle and a confidence threshold (50 to 100 percent, default 90), saved with the other manager settings (`GET/PUT /api/settings`: `autoOrganize`, `autoThreshold`).
+Optional, **off by default**, and only while the management LLM itself is enabled and ready. These are **preferences, not backend configuration**: a toggle and a confidence threshold (50 to 100 percent, default 90) at the top of the **Organize** view, saved on their own (`PUT /api/settings {auto: {autoOrganize, autoTitle, autoThreshold}}`; a Settings save never touches them, and Settings does not mention them). They stay disabled until the management LLM works.
 
 - **What it looks at:** chats with no project that nobody has decided for, that were not dismissed, that have at least one assistant reply and have been quiet for a few minutes (a chat with a run in progress is skipped). It asks the same `suggestProject` call as Organize, with the same data minimisation (title and the first turns, cut to the configured length).
 - **What it does:** if the answer is an **existing** project with a confidence at or above the threshold, it files the chat there. Everything below the threshold stays for the Organize modal. It **never creates a project**, never touches a chat that already has a project, and never re-sorts a chat the user moved or ungrouped by hand, dismissed in Organize, or undid.
@@ -50,7 +50,7 @@ Optional, **off by default**, and only while the management LLM itself is enable
 
 ## Auto-title (0.6.8)
 
-Optional, **off by default**: Settings, Management LLM tab, "Rename chats automatically" (saved as `autoTitle` with the other manager settings). It runs on the same queue as auto-organize: one model call at a time, the same rate limit and back-off, the same data minimisation (title and first turns, cut to the configured length), and it stops cleanly when switched off.
+Optional, **off by default**: "Rename chats automatically" under Preferences at the top of the Organize view (saved as `autoTitle`, with the other preferences). It runs on the same queue as auto-organize: one model call at a time, the same rate limit and back-off, the same data minimisation (title and first turns, cut to the configured length), and it stops cleanly when switched off.
 
 - **What it renames:** chats nobody has named (not the user, not this worker) that have settled with at least one assistant reply and whose title is a placeholder: empty or generic ("New chat", "hello"), longer than 60 characters or multi-line (a pasted prompt), or just the first words of the first message (cut off, or longer than six words). A short first message that is its own title is left alone, and so is any real title, with no model call at all.
 - **The title:** at most 6 words and 60 characters, in the language of the chat, no quotes or markdown (`cleanTitle` enforces it; an unusable answer is dropped).

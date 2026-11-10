@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
@@ -43,6 +44,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const savedManager = (): SavedManager | undefined => {
     try { const s = store.getSetting('manager'); return s ? (JSON.parse(s) as SavedManager) : undefined; } catch { return undefined; }
   };
+  /** True when connection settings (not just the user's preferences) were saved from the UI. */
+  const savedConnection = () => { const s = savedManager(); return !!s && ('baseUrl' in s || 'model' in s || 'enabled' in s); };
   const effectiveManager = (): ManagerConfig | undefined => {
     const saved = savedManager();
     if (!cfg.manager && !saved) return undefined;
@@ -61,7 +64,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const e = effectiveManager();
     return {
       enabled: !!e && e.enabled !== false, baseUrl: e?.baseUrl ?? '', model: e?.model ?? '', apiKeyEnv: e?.apiKeyEnv ?? '', maxChars: e?.maxChars ?? 400,
-      keySet: !!managerKey(e?.apiKeyEnv), ready: !!manager, source: savedManager() ? 'saved' : cfg.manager ? 'config' : 'none',
+      keySet: !!managerKey(e?.apiKeyEnv), ready: !!manager, source: savedConnection() ? 'saved' : cfg.manager ? 'config' : 'none',
       autoOrganize: autoSettings().enabled, autoTitle: autoSettings().titles, autoThreshold: Math.round(autoSettings().threshold * 100),
       auto: { busy: auto.busy, moved: auto.stats.moved, renamed: auto.stats.renamed, failed: auto.stats.failed, checked: auto.stats.checked, backoffUntil: auto.backoffUntil },
     };
@@ -85,15 +88,22 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (!Number.isInteger(n) || n < 50 || n > 4000) return 'maxChars must be a whole number from 50 to 4000';
       out.maxChars = n;
     }
-    out.autoOrganize = m.autoOrganize === true;
-    out.autoTitle = m.autoTitle === true;
-    if (m.autoThreshold !== undefined && m.autoThreshold !== null && m.autoThreshold !== '') {
-      const n = Number(m.autoThreshold);
+    const prefs = checkAutoPrefs(m); // present only when the caller sent them: a Settings save leaves the user's preferences alone
+    if (typeof prefs === 'string') return prefs;
+    return { ...out, ...prefs, baseUrl, model, apiKeyEnv: env };
+  };
+  /** The user's automatic-housekeeping preferences (toggles and the confidence threshold), saved apart from the connection settings. */
+  function checkAutoPrefs(raw: Record<string, unknown>): Pick<SavedManager, 'autoOrganize' | 'autoTitle' | 'autoThreshold'> | string {
+    const out: Pick<SavedManager, 'autoOrganize' | 'autoTitle' | 'autoThreshold'> = {};
+    if ('autoOrganize' in raw) out.autoOrganize = raw.autoOrganize === true;
+    if ('autoTitle' in raw) out.autoTitle = raw.autoTitle === true;
+    if (raw.autoThreshold !== undefined && raw.autoThreshold !== null && raw.autoThreshold !== '') {
+      const n = Number(raw.autoThreshold);
       if (!Number.isInteger(n) || n < 50 || n > 100) return 'autoThreshold must be a whole number from 50 to 100';
       out.autoThreshold = n;
     }
-    return { ...out, baseUrl, model, apiKeyEnv: env };
-  };
+    return out;
+  }
   const bus = new EventEmitter();
   bus.setMaxListeners(0);
   const active = new Map<string, AbortController>(); // threadId -> running run
@@ -163,7 +173,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       const url = new URL(req.url!, 'http://x');
       const path = url.pathname;
 
-      if (path === '/healthz') return json(res, 200, { ok: true });
+      if (path === '/healthz' || path === '/api/health') return json(res, 200, { ok: true }); // both answer without a token (the second is for monitors that expect an /api path)
       if (path === '/' || path === '/index.html') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(readFileSync(join(WEB_DIR, 'index.html')));
@@ -264,11 +274,17 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (path === '/api/settings' && req.method === 'GET') return json(res, 200, { manager: managerView() });
       if (path === '/api/settings' && req.method === 'PUT') {
         const body = await readBody(req);
-        if (body.manager === null) store.setSetting('manager', null); // back to the config file's values
+        const prev = savedManager();
+        const kept = { autoOrganize: prev?.autoOrganize, autoTitle: prev?.autoTitle, autoThreshold: prev?.autoThreshold }; // the preferences survive a Settings save or reset
+        if ('auto' in body && !('manager' in body)) { // the preferences on their own (the Organize view): the connection settings are not touched
+          const p = body.auto && typeof body.auto === 'object' ? checkAutoPrefs(body.auto as Record<string, unknown>) : 'auto preferences are required';
+          if (typeof p === 'string') return json(res, 400, { error: p });
+          store.setSetting('manager', JSON.stringify({ ...(prev ?? {}), ...p }));
+        } else if (body.manager === null) store.setSetting('manager', Object.values(kept).some((v) => v !== undefined) ? JSON.stringify(kept) : null); // back to the config file's connection values
         else {
           const m = checkManagerInput(body.manager);
           if (typeof m === 'string') return json(res, 400, { error: m });
-          store.setSetting('manager', JSON.stringify(m));
+          store.setSetting('manager', JSON.stringify({ ...kept, ...m }));
         }
         rebuildManager();
         auto.sync(); // switching it off stops the worker and drops a call in flight

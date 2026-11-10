@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { secret } from '../core/config.ts';
 import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';

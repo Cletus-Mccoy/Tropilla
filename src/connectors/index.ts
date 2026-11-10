@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { ConnectorFactory } from '../core/connector.ts';
 import { agentZero } from './agent-zero.ts';
+import { demo } from './demo.ts';
 import { hermes } from './hermes.ts';
 import { openaiCompat } from './openai-compat.ts';
 
@@ -11,4 +13,5 @@ export const builtinConnectors: Record<string, ConnectorFactory> = {
   'openai-compat': openaiCompat,
   hermes,
   'agent-zero': agentZero,
+  demo,
 };

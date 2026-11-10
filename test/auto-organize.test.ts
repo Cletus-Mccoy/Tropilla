@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -254,8 +255,9 @@ test('settings: the toggle defaults to off, the threshold to 90, both persist, a
     assert.deepEqual([ok.json.manager.autoOrganize, ok.json.manager.autoThreshold], [true, 75]);
     assert.deepEqual([(await h.call('GET', '/api/settings')).json.manager.autoOrganize, (await h.call('GET', '/api/settings')).json.manager.autoThreshold], [true, 75]);
     for (const bad of [49, 101, 90.5, 'high']) assert.equal((await put({ autoOrganize: true, autoThreshold: bad })).status, 400, `threshold ${bad}`);
-    assert.equal((await put({ autoOrganize: true })).json.manager.autoThreshold, 90, 'default when absent');
-    assert.equal((await h.call('PUT', '/api/settings', { manager: null })).json.manager.autoOrganize, false, 'reset turns it off');
+    assert.equal((await put({ autoOrganize: true })).json.manager.autoThreshold, 75, 'absent means unchanged: a Settings save leaves the preferences alone');
+    const reset = (await h.call('PUT', '/api/settings', { manager: null })).json.manager;
+    assert.deepEqual([reset.autoOrganize, reset.autoThreshold, reset.ready], [true, 75, false], 'reset clears the connection but keeps the preferences; with no connection the worker has nothing to run on');
   } finally { h.close(); llm.close(); }
 });
 
@@ -355,4 +357,24 @@ test('deleting a project makes chats the worker filed eligible again, but keeps 
   store.deleteProject('p');
   assert.deepEqual(store.autoCandidates(Date.now(), 10).map((c) => c.id), ['by-auto']);
   assert.equal(store.getThread('by-user')!.projectSource, 'user');
+});
+
+test('the preferences are saved on their own, and a Settings save does not touch them', async () => {
+  const llm = await fakeLlm(() => answer(null, 0));
+  const h = await hub({ llm, on: false });
+  try {
+    const only = await h.call('PUT', '/api/settings', { auto: { autoOrganize: true, autoTitle: true, autoThreshold: 80 } });
+    assert.equal(only.status, 200);
+    assert.deepEqual([only.json.manager.autoOrganize, only.json.manager.autoTitle, only.json.manager.autoThreshold], [true, true, 80]);
+    assert.equal(only.json.manager.source, 'none', 'preferences alone are not connection settings');
+    assert.equal(only.json.manager.baseUrl, '', 'the connection settings were not created or touched');
+
+    const conn = await h.call('PUT', '/api/settings', { manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small' } }); // the Settings form: no preferences in it
+    assert.deepEqual([conn.json.manager.autoOrganize, conn.json.manager.autoTitle, conn.json.manager.autoThreshold, conn.json.manager.source], [true, true, 80, 'saved']);
+
+    const again = await h.call('PUT', '/api/settings', { auto: { autoOrganize: false } });
+    assert.deepEqual([again.json.manager.autoOrganize, again.json.manager.autoTitle, again.json.manager.autoThreshold, again.json.manager.model], [false, true, 80, 'small'], 'only what was sent changes; the connection stays');
+    for (const bad of [{ autoThreshold: 49 }, { autoThreshold: 101 }, { autoThreshold: 'high' }]) assert.equal((await h.call('PUT', '/api/settings', { auto: bad })).status, 400);
+    assert.equal((await h.call('PUT', '/api/settings', { auto: null })).status, 400);
+  } finally { h.close(); llm.close(); }
 });

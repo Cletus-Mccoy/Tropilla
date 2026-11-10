@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { Manager } from '../core/manager.ts';
 import type { Store } from './store.ts';
 import { isPlaceholderTitle } from './titles.ts';

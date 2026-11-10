@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Canonical event model. A deliberate subset of the AG-UI vocabulary
 // (https://docs.ag-ui.com/concepts/events) so connectors, stored history and the
 // web UI share one language. Unknown native events go out as RAW, never dropped.

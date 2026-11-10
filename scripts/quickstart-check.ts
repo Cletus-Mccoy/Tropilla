@@ -76,6 +76,12 @@ async function withDocker() {
     log('docker compose up -d --build');
     run('docker', ['compose', '-p', project, 'up', '-d', '--build']);
     await checks(`http://127.0.0.1:${port}`);
+    // The compose file's health check must turn the container healthy, so `docker compose ps` and restart policies can rely on it.
+    const id = execFileSync('docker', ['compose', '-p', project, 'ps', '-q', 'hub'], { encoding: 'utf8' }).trim();
+    let health = '';
+    for (let i = 0; i < 60 && health !== 'healthy'; i++) { health = execFileSync('docker', ['inspect', '--format', '{{.State.Health.Status}}', id], { encoding: 'utf8' }).trim(); if (health !== 'healthy') await sleep(1000); }
+    if (health !== 'healthy') throw new Error(`the container health check says "${health}", not "healthy"`);
+    log('the compose health check reports healthy');
   } finally {
     try { run('docker', ['compose', '-p', project, 'down', '-v', '--rmi', 'local']); } catch { /* best effort */ }
     for (const f of made) rmSync(join(root, f), { force: true });

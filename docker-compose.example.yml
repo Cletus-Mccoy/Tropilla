@@ -12,6 +12,12 @@ services:
       - ./config.json:/config/config.json:ro
       - hub-data:/data
     restart: unless-stopped
+    healthcheck:                # /healthz answers without a token; `docker compose ps` shows "healthy" once the hub is up
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
 
 volumes:
   hub-data:

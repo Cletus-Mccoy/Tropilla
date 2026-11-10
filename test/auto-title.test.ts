@@ -55,7 +55,7 @@ type HubOpts = { store?: Store; llm: { baseUrl: string }; titles?: boolean; orga
 async function hub(o: HubOpts) {
   const store = o.store ?? new Store(':memory:');
   if (!store.listProjects().length) store.createProject('p-back', 'Backups');
-  store.setSetting('manager', JSON.stringify({ enabled: true, baseUrl: o.llm.baseUrl, model: 'small', maxChars: o.maxChars, autoTitle: o.titles !== false, autoOrganize: o.organize === true, autoThreshold: 90 }));
+  store.setSetting('manager', JSON.stringify({ enabled: true, baseUrl: o.llm.baseUrl, model: 'small', retries: 0, maxChars: o.maxChars, autoTitle: o.titles !== false, autoOrganize: o.organize === true, autoThreshold: 90 }));
   const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [] };
   const { server } = await createHub(cfg, { store, auto: { tickMs: 20, settleMs: 0, gapMs: 0, backoffBaseMs: 60_000, ...o.auto } });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));

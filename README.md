@@ -84,4 +84,6 @@ The hub holds credentials for your agents. It refuses to bind a non-loopback add
 
 ## Contributing
 
+Running a hub you care about: [docs/OPERATIONS.md](docs/OPERATIONS.md) (backup, restore, restarts, health).
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) (DCO sign-off), [SECURITY.md](SECURITY.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Third-party licences: [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md). Licensed under Apache-2.0.

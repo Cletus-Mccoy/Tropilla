@@ -351,6 +351,7 @@
     </div>
     <div class="mbody" id="pOrg" role="tabpanel" aria-labelledby="tabOrg" hidden>
       <p class="sub" id="ointro"></p>
+      <div class="err" id="oerr" role="alert" hidden></div>
       <div class="asec" id="agSec">
         <div class="ah"><strong>Preferences</strong><span class="sub" id="agStat"></span></div>
         <label class="chk"><input type="checkbox" id="agOn"> Sort chats automatically</label>
@@ -358,6 +359,7 @@
         <div class="sub">Moves quiet chats into existing projects, never creates one. Lower confidence stays in the list below.</div>
         <label class="chk"><input type="checkbox" id="atOn"> Rename chats automatically</label>
         <div class="sub">Gives chats with a placeholder title a short one. Never overwrites a title you set.</div>
+        <div class="err" id="agErr" role="status" hidden></div>
         <div class="sub" id="agNote" hidden>These need the management LLM.</div>
       </div>
       <div class="asec" id="propSec">
@@ -951,7 +953,8 @@ function orgState() { drawBadge(); if (!$('pm').hidden && projTab === 'org') { d
 let prefTimer = 0, prefNote = '';
 const agLabel = () => {
   $('agThrV').textContent = $('agThr').value + '%';
-  const a = mgr.auto; $('agStat').textContent = prefNote || ((mgr.autoOrganize || mgr.autoTitle) && a ? [mgr.autoOrganize && `Sorted ${a.moved}`, mgr.autoTitle && `Renamed ${a.renamed}`, a.failed && `${a.failed} failed`].filter(Boolean).join(' · ') : '');
+  const a = mgr.auto; $('agErr').hidden = !((mgr.autoOrganize || mgr.autoTitle) && a?.failed && a.lastError); $('agErr').textContent = a?.lastError ? `Automatic sorting is struggling: ${a.lastError}. It backs off and tries again later.` : '';
+  $('agStat').textContent = prefNote || ((mgr.autoOrganize || mgr.autoTitle) && a ? [mgr.autoOrganize && `Sorted ${a.moved}`, mgr.autoTitle && `Renamed ${a.renamed}`, a.failed && `${a.failed} failed`].filter(Boolean).join(' · ') : '');
 };
 function drawPrefs() {
   $('agOn').checked = !!mgr.autoOrganize; $('atOn').checked = !!mgr.autoTitle; $('agThr').value = mgr.autoThreshold || 90;
@@ -1204,6 +1207,10 @@ function drawJob() {
   const todo = rows.filter(pending), done = rows.filter((r) => !pending(r));
   $('ostat').textContent = !job ? '' : (running ? `Working ${job.done} of ${job.total} · ` : job.status === 'cancelled' ? `Cancelled after ${job.done} of ${job.total} · ` : '')
     + `To review: ${todo.length} · Done: ${done.length}${job.failed ? ` · Failed: ${job.failed}` : ''}`;
+  const bad = !!job && job.failed > 0 && !running; // never a silent failure: say what went wrong and what to check
+  $('oerr').hidden = !bad;
+  if (bad) $('oerr').textContent = job.failed === job.done ? `No chat could be checked: ${job.lastError ?? 'the management LLM did not answer'}. Run again once that is fixed.` : `${job.failed} of ${job.done} chats could not be checked: ${job.lastError ?? 'the management LLM failed'}. Run again to retry them.`;
+  if (job?.resumed && running) $('ostat').textContent += ' · resumed after a restart';
   $('oacc').hidden = !todo.length;
   const sc = $('pOrg'), before = sc.scrollTop, h0 = sc.scrollHeight;
   const fresh = (r) => !baseline.has(r.threadId) && !seenRows.has(r.threadId);

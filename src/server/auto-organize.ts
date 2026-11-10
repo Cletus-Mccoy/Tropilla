@@ -47,6 +47,8 @@ type Deps = {
  */
 export class AutoOrganizer {
   readonly stats = { moved: 0, renamed: 0, failed: 0, checked: 0 };
+  /** The most recent failure, in words, for the Organize view. */
+  lastError = '';
   backoffUntil = 0;
   private timer: ReturnType<typeof setInterval> | undefined;
   private first: ReturnType<typeof setTimeout> | undefined;
@@ -104,8 +106,9 @@ export class AutoOrganizer {
   }
 
   /** A model call failed: count it, back off exponentially, give up on this state of the chat after three tries. */
-  private failed(threadId: string, lastSeq: number, mark: (id: string, seq: number) => void): void {
+  private failed(threadId: string, lastSeq: number, mark: (id: string, seq: number) => void, err?: unknown): void {
     this.stats.failed++;
+    this.lastError = String((err as Error | undefined)?.message ?? err ?? 'a call failed').slice(0, 200);
     this.fails++;
     const n = (this.threadFails.get(threadId) ?? 0) + 1;
     this.threadFails.set(threadId, n);
@@ -151,9 +154,9 @@ export class AutoOrganizer {
           this.store.markAutoChecked(t.id, t.lastSeq);
           const { threshold } = this.deps.settings();
           if (s.projectId && s.confidence >= threshold && this.store.autoMove(t.id, s.projectId, s.confidence, s.reason)) this.stats.moved++;
-        } catch {
+        } catch (err) {
           if (ac.signal.aborted) return false;
-          this.failed(t.id, t.lastSeq, (id, seq) => this.store.markAutoChecked(id, seq));
+          this.failed(t.id, t.lastSeq, (id, seq) => this.store.markAutoChecked(id, seq), err);
           return false; // stop the pass: no hot retry
         }
         await this.sleep(this.gap(), ac.signal);
@@ -179,9 +182,9 @@ export class AutoOrganizer {
           if (!now || now.lastSeq !== t.lastSeq || this.deps.isRunning(t.id)) continue;
           this.store.markTitleChecked(t.id, t.lastSeq);
           if (s.title && this.store.autoTitle(t.id, s.title)) this.stats.renamed++;
-        } catch {
+        } catch (err) {
           if (ac.signal.aborted) return;
-          this.failed(t.id, t.lastSeq, (id, seq) => this.store.markTitleChecked(id, seq));
+          this.failed(t.id, t.lastSeq, (id, seq) => this.store.markTitleChecked(id, seq), err);
           return;
         }
         await this.sleep(this.gap(), ac.signal);

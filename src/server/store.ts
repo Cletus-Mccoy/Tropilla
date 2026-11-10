@@ -102,6 +102,11 @@ export class Store {
         id TEXT PRIMARY KEY, ts INTEGER NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, members TEXT NOT NULL,
         member_key TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', project_id TEXT, move_ids TEXT, undone_at INTEGER);
     `);
+    // Organize jobs (0.7.4): kept in the database so a restart can pick up where it stopped. Titles, ids and suggestions; no message text.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, status TEXT NOT NULL, json TEXT NOT NULL, chats TEXT NOT NULL);
+    `);
     this.searchEnabled = this.initSearch();
     if (this.searchEnabled) this.backfillSearch();
   }
@@ -443,6 +448,19 @@ export class Store {
     this.db.prepare('UPDATE threads SET project_id=NULL, project_source=NULL, auto_dismissed=1 WHERE id=?').run(m.threadId);
     this.db.prepare('UPDATE auto_moves SET undone_at=? WHERE id=?').run(Date.now(), id);
     return { ok: true, move: this.getAutoMove(id)! };
+  }
+
+  // ---- organize jobs ----
+
+  saveJob(job: { id: string; startedAt: number; status: string }, chats: { id: string; title: string }[]): void {
+    this.db.prepare('INSERT INTO jobs (id, started_at, status, json, chats) VALUES (?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET status=excluded.status, json=excluded.json')
+      .run(job.id, job.startedAt, job.status, JSON.stringify(job), JSON.stringify(chats));
+    this.db.prepare('DELETE FROM jobs WHERE id NOT IN (SELECT id FROM jobs ORDER BY started_at DESC LIMIT 5)').run();
+  }
+
+  loadJobs(): { job: unknown; chats: { id: string; title: string }[] }[] {
+    return (this.db.prepare('SELECT json, chats FROM jobs ORDER BY started_at ASC').all() as { json: string; chats: string }[])
+      .map((r) => ({ job: JSON.parse(r.json), chats: JSON.parse(r.chats) }));
   }
 
   // ---- project proposals ----

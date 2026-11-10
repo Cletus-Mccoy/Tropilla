@@ -2,6 +2,13 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.7.4
+
+- **Retries with back-off:** management LLM calls are retried on timeouts, network errors, 429 (honouring `Retry-After`) and 5xx, with a doubling back-off (`retries` default 2, `retryBaseMs` default 500); a wrong key or URL is not retried. The connection test never retries.
+- **Clear errors:** failures say what to check ("refused the key (401)", "does not know this URL or model (404)", "did not answer within 30 s", "is the base URL an OpenAI-compatible /v1 endpoint?"). A failed Organize job shows why and offers Run again; Preferences says when automatic sorting is struggling and why. A reply that is not an OpenAI-style answer is an error, not a quiet "no suggestion".
+- **Jobs survive a restart:** an Organize job is stored after each chat and carries on from the next one when the hub starts again ("resumed after a restart"); without a management LLM it is stopped with the reason.
+- **Operations:** [docs/OPERATIONS.md](docs/OPERATIONS.md) covers where the data is, an online backup (`VACUUM INTO`), restore, export, what a restart does and the health endpoint. `docker-compose.example.yml` has a health check on `/healthz`, and CI's quick start checks that the container turns healthy.
+
 ## 0.7.3
 
 - **Proposed projects:** Organize has a **Propose projects** action. The management LLM groups unsorted chats (titles and first turns only) into proposed new projects with a name, description and members. **Create** (optionally after **Edit name**) makes the project and files the members; it is logged in Auto-sorted and undoable as a whole. **Dismiss** is remembered, so the same group does not come back. Groups need three or more chats at or above your confidence threshold. With no projects, Organize opens on the proposals.

@@ -22,6 +22,10 @@ export type Job = {
   failed: number;
   startedAt: number;
   finishedAt?: number;
+  /** The most recent failure, in words, so a job that failed is explained and never silent. */
+  lastError?: string;
+  /** Set when the hub restarted while this job ran and it carried on from where it stopped. */
+  resumed?: boolean;
   results: OrganizeResult[];
 };
 
@@ -37,28 +41,60 @@ export class Jobs {
   private jobs = new Map<string, Job>();
   private aborts = new Map<string, AbortController>();
   private latestId: string | undefined;
+  private interrupted: { job: Job; chats: { id: string; title: string }[] }[] = [];
+  private store: Store | undefined;
+
+  /** With a store, jobs survive a restart: finished ones stay visible and a running one waits for `resumeInterrupted`. */
+  constructor(store?: Store) {
+    this.store = store;
+    for (const { job, chats } of store?.loadJobs() ?? []) {
+      const j = job as Job;
+      this.jobs.set(j.id, j);
+      this.latestId = j.id;
+      if (j.status === 'running') this.interrupted.push({ job: j, chats });
+    }
+  }
 
   get(id: string): Job | undefined {
     return this.jobs.get(id === 'latest' ? (this.latestId ?? '') : id);
   }
 
   running(): Job | undefined {
-    return [...this.jobs.values()].find((j) => j.status === 'running');
+    return [...this.jobs.values()].find((j) => j.status === 'running' && !this.interrupted.some((x) => x.job === j));
   }
 
   /** Start suggesting a project for every chat that has none. The caller has checked that projects exist. */
   startOrganize(store: Store, manager: Manager, ratePerMin = 30): Job {
     const projects = store.listProjects().map((p) => ({ id: p.id, name: p.name }));
-    const chats = store.listThreads().filter((t) => !t.projectId).slice(0, MAX_CHATS);
+    const chats = store.listThreads().filter((t) => !t.projectId).slice(0, MAX_CHATS).map((t) => ({ id: t.id, title: t.title }));
     const job: Job = { id: randomUUID(), type: 'organize', status: 'running', total: chats.length, done: 0, failed: 0, startedAt: Date.now(), results: [] };
+    this.launch(job, chats, projects, store, manager, ratePerMin);
+    return job;
+  }
+
+  /**
+   * After a restart: carry on with the jobs that were running, from the next chat on. Without a working management LLM they are
+   * marked cancelled, with the reason, instead of staying "running" forever.
+   */
+  resumeInterrupted(store: Store, manager: Manager | undefined, ratePerMin = 30): void {
+    const todo = this.interrupted; this.interrupted = [];
+    for (const { job, chats } of todo) {
+      if (!manager) { job.status = 'cancelled'; job.finishedAt = Date.now(); job.lastError = 'the hub restarted and the management LLM is not set up, so the job was stopped'; store.saveJob(job, chats); continue; }
+      job.resumed = true;
+      const projects = store.listProjects().map((p) => ({ id: p.id, name: p.name }));
+      this.launch(job, chats, projects, store, manager, ratePerMin);
+    }
+  }
+
+  private launch(job: Job, chats: { id: string; title: string }[], projects: { id: string; name: string }[], store: Store, manager: Manager, ratePerMin: number) {
     const ac = new AbortController();
     this.jobs.set(job.id, job);
     this.aborts.set(job.id, ac);
     this.latestId = job.id;
     for (const old of [...this.jobs.keys()].slice(0, -KEEP)) this.jobs.delete(old);
+    store.saveJob(job, chats);
     const gap = Math.max(0, Math.round(60_000 / Math.max(1, ratePerMin)));
     void this.run(job, chats, projects, store, manager, gap, ac);
-    return job;
   }
 
   cancel(id: string): Job | undefined {
@@ -68,7 +104,8 @@ export class Jobs {
   }
 
   private async run(job: Job, chats: { id: string; title: string }[], projects: { id: string; name: string }[], store: Store, manager: Manager, gap: number, ac: AbortController) {
-    for (const [i, t] of chats.entries()) {
+    for (let i = job.results.length; i < chats.length; i++) { // after a restart, the chats already answered are skipped
+      const t = chats[i]!;
       if (ac.signal.aborted) break;
       try {
         const s = await manager.suggestProject({ title: t.title, turns: store.history(t.id).slice(0, 4), projects }, { signal: ac.signal });
@@ -76,13 +113,16 @@ export class Jobs {
       } catch (err) {
         if (ac.signal.aborted) break;
         job.failed++;
-        job.results.push({ threadId: t.id, title: t.title, project: null, confidence: 0, reason: '', error: String((err as Error).message ?? err).slice(0, 200) });
+        job.lastError = String((err as Error).message ?? err).slice(0, 200);
+        job.results.push({ threadId: t.id, title: t.title, project: null, confidence: 0, reason: '', error: job.lastError });
       }
       job.done++;
+      store.saveJob(job, chats);
       if (i < chats.length - 1 && gap) await new Promise<void>((r) => { const h = setTimeout(r, gap); ac.signal.addEventListener('abort', () => { clearTimeout(h); r(); }, { once: true }); });
     }
     job.status = ac.signal.aborted ? 'cancelled' : 'done';
     job.finishedAt = Date.now();
     this.aborts.delete(job.id);
+    store.saveJob(job, chats);
   }
 }

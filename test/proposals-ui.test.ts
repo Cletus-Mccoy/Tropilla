@@ -18,3 +18,12 @@ test('the chat sort button is no longer called Suggest projects, and the section
   assert.doesNotMatch(html, /Suggest projects/);
   assert.match(html, /\$\('propSec'\)\.hidden = !mgr\.ready/);
 });
+
+test('Organize says what went wrong: a failed job and struggling automatic sorting are explained in words', () => {
+  assert.match(html, /<div class="err" id="oerr" role="alert" hidden><\/div>/);
+  assert.match(html, /No chat could be checked: \$\{job\.lastError/);
+  assert.match(html, /chats could not be checked: \$\{job\.lastError/);
+  assert.match(html, /resumed after a restart/);
+  assert.match(html, /<div class="err" id="agErr" role="status" hidden><\/div>/);
+  assert.match(html, /Automatic sorting is struggling: \$\{a\.lastError\}/);
+});

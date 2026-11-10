@@ -37,6 +37,7 @@ files, the event log is the source of truth, and nothing in the code knows how i
 - [x] Public onboarding (0.7.0): a built-in **demo agent** (`type: "demo"`: canned streaming answers, reasoning, a tool card, a table, a code block, Stop and Nudge on a long answer) and a hub that starts with it when there is no config, so a fresh install works with nothing to set up; `.env.example`, a compose file that reads `.env` (so the management LLM key and every connector key reach the container) and `config.example.json` with an example for each connector type and three management LLM endpoints (LiteLLM gateway, OpenAI-compatible cloud, local Ollama); a README quick start that walks from three copied files to a real agent and the management LLM, run for real by `scripts/quickstart-check.ts` in CI; NOTICE, SPDX headers (enforced by a test), a third-party licence gate (`npm run licenses:check`, `docs/THIRD-PARTY.md`), CONTRIBUTING with a DCO sign-off, SECURITY, CODE_OF_CONDUCT, issue and pull request templates, CHANGELOG; deployment-specific names removed; a browser test of the main flows (`test/browser.test.ts`, headless Chrome through a small proxy that adds `test/e2e/driver.js`) and a container scan step; [AUTH.md](AUTH.md), the authentication decision record. The sorting and renaming **preferences moved from Settings into the Organize view**, where they are saved on their own; Settings is backend configuration only.
 - [x] Chat scrolling (0.7.1): Go to bottom (with a dot for new messages), an Auto-scroll switch that pauses while you scroll up and resumes at the bottom, and the New chat button level with the composer; covered by the browser test at desktop and phone width.
 - [x] Projects (0.7.2): one modal named Projects with two tabs, **Organize** (queue, progress, preferences; the default when something is waiting for review) and **Manage** (create, rename, delete), and one sidebar entry with an "N to review" badge. The Unsorted group has an Organize action; Settings stays backend-only.
+- [x] Reliability (0.7.4): management LLM calls retry with an exponential back-off (timeouts, network errors, 429 with `Retry-After`, 5xx) and fail with a message that says what to check (key, URL, model, not an OpenAI endpoint); failures are explained in the Organize tab instead of being silent; Organize jobs are stored and resume after a restart; the Compose example has a health check that CI verifies; SQLite backup and restore are documented in [OPERATIONS.md](OPERATIONS.md).
 
 ### Project proposals
 
@@ -101,7 +102,7 @@ Also in this phase:
 
 ## 5. Hosted service (0.5) — run it on a VPS for others
 
-- [ ] Postgres option beside SQLite (same store interface), migrations, backups documented.
+- [ ] Postgres option beside SQLite (same store interface), migrations. (SQLite backup and restore are documented in [OPERATIONS.md](OPERATIONS.md).)
 - [ ] Horizontal-safe event fan-out (Postgres LISTEN/NOTIFY or Redis) so more than one instance can serve SSE.
 - [ ] Reference deployment: Compose file with TLS reverse proxy, health checks, metrics endpoint, structured logs.
 - [ ] Sign-up flow, email verification, password reset, account deletion and data export.

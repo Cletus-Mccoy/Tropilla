@@ -26,6 +26,10 @@ export type ManagerConfig = {
   /** Characters of each message sent to the model (default 400). */
   maxChars?: number;
   timeoutMs?: number;
+  /** Extra attempts after a timeout, network error, 429 or 5xx, with an exponential back-off (default 2, at most 5). */
+  retries?: number;
+  /** First back-off in ms; doubles each retry (default 500). */
+  retryBaseMs?: number;
   /** Background jobs make at most this many calls a minute (default 30). */
   ratePerMin?: number;
 };

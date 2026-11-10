@@ -138,7 +138,7 @@ test('test connection: reports ok with latency and model, or the error; can test
 
 test('organize job: runs in the background, reports progress and results, and never applies anything', async () => {
   const llm = await fakeLlm((b, n) => (n === 2 ? { status: 502 } : n === 3 ? JSON.stringify({ projectId: null, confidence: 0.2, reason: 'nothing fits' }) : goodAnswer()));
-  const h = await hub({ chats: 4, manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small', ratePerMin: 60_000 } });
+  const h = await hub({ chats: 4, manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small', retries: 0, ratePerMin: 60_000 } });
   try {
     h.store.setThreadProject('t3', 'p-net'); // already filed: must be skipped
     assert.equal((await h.call('GET', '/api/manage/jobs/latest')).status, 404, 'no job yet');

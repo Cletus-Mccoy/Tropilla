@@ -44,6 +44,32 @@ export function cleanProjectName(raw: unknown): string | undefined {
   return s && s.length <= 40 ? s : undefined;
 }
 
+/** Why a management LLM call failed, in words a person can act on; `retryable` calls are tried again with a back-off. */
+export class ManagerError extends Error {
+  readonly kind: 'timeout' | 'network' | 'auth' | 'not-found' | 'rate-limit' | 'upstream' | 'bad-response';
+  readonly retryable: boolean;
+  readonly retryAfterMs?: number;
+  constructor(kind: ManagerError['kind'], message: string, retryAfterMs?: number) {
+    super(message);
+    this.name = 'ManagerError';
+    this.kind = kind;
+    this.retryable = kind === 'timeout' || kind === 'network' || kind === 'rate-limit' || kind === 'upstream';
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
+  }
+}
+
+/** The error for an HTTP status from the management LLM. */
+export function statusError(status: number, retryAfter?: string | null): ManagerError {
+  if (status === 401 || status === 403) return new ManagerError('auth', `the management LLM refused the key (${status}): check the key variable in Settings`);
+  if (status === 404) return new ManagerError('not-found', 'the management LLM does not know this URL or model (404): check the base URL and model in Settings');
+  if (status === 408 || status === 429) {
+    const s = Number(retryAfter);
+    return new ManagerError('rate-limit', `the management LLM is busy or rate limiting (${status})`, Number.isFinite(s) && s > 0 ? Math.min(30, s) * 1000 : undefined);
+  }
+  if (status >= 500) return new ManagerError('upstream', `the management LLM had a server error (${status})`);
+  return new ManagerError('upstream', `the management LLM answered ${status}`);
+}
+
 export interface Manager {
   proposeProjects(input: ProposeProjectsInput, opts?: { signal?: AbortSignal }): Promise<ProjectProposal[]>;
   suggestProject(input: SuggestProjectInput, opts?: { signal?: AbortSignal }): Promise<ProjectSuggestion>;
@@ -94,23 +120,48 @@ export function makeManager(cfg: ManagerConfig, env = process.env): Manager | un
   const max = cfg.maxChars ?? 400;
   const clip = (s: string) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
-  /** One chat completion. Plain, no tools, no streaming; never retried. */
-  async function complete(messages: { role: string; content: string }[], signal?: AbortSignal, extra: Record<string, unknown> = {}) {
-    const timeout = AbortSignal.timeout(cfg.timeoutMs ?? 30_000);
-    const res = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
-      headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
-      body: JSON.stringify({ model: cfg.model, temperature: 0, stream: false, messages, ...extra }),
-    });
-    if (!res.ok) throw new Error(`manager upstream ${res.status}`);
-    const body = (await res.json()) as { model?: string; choices?: { message?: { content?: string } }[] };
-    return { text: body.choices?.[0]?.message?.content ?? '', model: body.model ?? cfg.model };
+  const retries = Math.max(0, Math.min(5, cfg.retries ?? 2)), retryBase = cfg.retryBaseMs ?? 500;
+  const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((r) => { if (signal?.aborted) return r(); const h = setTimeout(r, ms); signal?.addEventListener('abort', () => { clearTimeout(h); r(); }, { once: true }); });
+
+  /** One attempt: plain, no tools, no streaming. Failures become a ManagerError that says what to check. */
+  async function attempt(messages: { role: string; content: string }[], signal: AbortSignal | undefined, extra: Record<string, unknown>) {
+    const ms = cfg.timeoutMs ?? 30_000;
+    const timeout = AbortSignal.timeout(ms);
+    let res: Response;
+    try {
+      res = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+        headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
+        body: JSON.stringify({ model: cfg.model, temperature: 0, stream: false, messages, ...extra }),
+      });
+    } catch (err) {
+      if (signal?.aborted) throw err; // the caller cancelled: not a failure
+      if (timeout.aborted) throw new ManagerError('timeout', `the management LLM did not answer within ${Math.round(ms / 1000)} s`);
+      throw new ManagerError('network', `could not reach the management LLM (${String((err as { cause?: { code?: string } }).cause?.code ?? (err as Error).message)}): check the base URL and that it is running`);
+    }
+    if (!res.ok) throw statusError(res.status, res.headers.get('retry-after'));
+    let body: { model?: string; choices?: { message?: { content?: string } }[] };
+    try { body = (await res.json()) as typeof body; } catch { throw new ManagerError('bad-response', 'the management LLM did not return JSON: is the base URL an OpenAI-compatible /v1 endpoint?'); }
+    const text = body.choices?.[0]?.message?.content;
+    if (typeof text !== 'string') throw new ManagerError('bad-response', 'the management LLM answered without a message: is the base URL an OpenAI-compatible /v1 endpoint?');
+    return { text, model: body.model ?? cfg.model };
+  }
+
+  /** One chat completion, retried with an exponential back-off (and the server's Retry-After) on timeouts, network errors, 429 and 5xx; never on a bad key or URL. */
+  async function complete(messages: { role: string; content: string }[], signal?: AbortSignal, extra: Record<string, unknown> = {}, maxRetries = retries) {
+    for (let n = 0; ; n++) {
+      try { return await attempt(messages, signal, extra); }
+      catch (err) {
+        if (signal?.aborted || !(err instanceof ManagerError) || !err.retryable || n >= maxRetries) throw err;
+        await sleep(err.retryAfterMs ?? retryBase * 2 ** n, signal);
+      }
+    }
   }
 
   return {
     async ping() {
-      const r = await complete([{ role: 'user', content: 'Reply with the single word: ok' }], undefined, { max_tokens: 8 });
+      const r = await complete([{ role: 'user', content: 'Reply with the single word: ok' }], undefined, { max_tokens: 8 }, 0); // a connection test answers at once, without retrying
       return { model: r.model };
     },
     async suggestTitle(input, opts) {

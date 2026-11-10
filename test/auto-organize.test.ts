@@ -50,7 +50,7 @@ async function hub(o: HubOpts) {
   const store = o.store ?? new Store(':memory:');
   if (!store.listProjects().length) { store.createProject('p-back', 'Backups'); store.createProject('p-net', 'Networking'); }
   if (o.on !== false) {
-    store.setSetting('manager', JSON.stringify({ enabled: o.enabled !== false, baseUrl: o.llm.baseUrl, model: 'small', maxChars: o.maxChars, autoOrganize: true, autoThreshold: o.threshold ?? 90 }));
+    store.setSetting('manager', JSON.stringify({ enabled: o.enabled !== false, baseUrl: o.llm.baseUrl, model: 'small', retries: 0, maxChars: o.maxChars, autoOrganize: true, autoThreshold: o.threshold ?? 90 }));
   }
   const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [] };
   const { server } = await createHub(cfg, { store, auto: { tickMs: 20, settleMs: 0, gapMs: 0, backoffBaseMs: 60_000, ...o.auto } });

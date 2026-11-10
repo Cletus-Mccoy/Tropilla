@@ -59,7 +59,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     manager = e && e.enabled !== false && e.baseUrl && e.model ? makeManager(e) : undefined;
   };
   rebuildManager();
-  const jobs = new Jobs();
+  const jobs = new Jobs(store);
+  jobs.resumeInterrupted(store, manager, effectiveManager()?.ratePerMin); // a job that was running when the hub stopped carries on
   /** Automatic sorting is off unless the saved settings turn it on, and it needs a working management LLM. */
   let proposing = false; // one proposal call at a time
   const autoSettings = () => { const a = savedManager(); return { enabled: a?.autoOrganize === true, titles: a?.autoTitle === true, threshold: Math.min(100, Math.max(50, a?.autoThreshold ?? 90)) / 100 }; };
@@ -69,7 +70,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       enabled: !!e && e.enabled !== false, baseUrl: e?.baseUrl ?? '', model: e?.model ?? '', apiKeyEnv: e?.apiKeyEnv ?? '', maxChars: e?.maxChars ?? 400,
       keySet: !!managerKey(e?.apiKeyEnv), ready: !!manager, source: savedConnection() ? 'saved' : cfg.manager ? 'config' : 'none',
       autoOrganize: autoSettings().enabled, autoTitle: autoSettings().titles, autoThreshold: Math.round(autoSettings().threshold * 100),
-      auto: { busy: auto.busy, moved: auto.stats.moved, renamed: auto.stats.renamed, failed: auto.stats.failed, checked: auto.stats.checked, backoffUntil: auto.backoffUntil },
+      auto: { busy: auto.busy, moved: auto.stats.moved, renamed: auto.stats.renamed, failed: auto.stats.failed, lastError: auto.lastError, checked: auto.stats.checked, backoffUntil: auto.backoffUntil },
     };
   };
   /** Validate settings coming from the UI. Returns the cleaned object or an error message. */

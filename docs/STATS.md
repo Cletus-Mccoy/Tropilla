@@ -30,9 +30,9 @@ Per connector:
 
 ## Usage (Settings → Usage)
 
-One small view, last 7 days: Wrangler tokens (today and 7 days), calls and error rate; average speed and reply count per agent; and one line for chat filing (automatic, accepted, declined, undone). A **Keep stats for N days** field (default 90) prunes older rows on start and every six hours; **Clear stats** removes everything (two clicks).
+One **Period** control (Today, 7, 30 or 90 days, remembered in the browser) and one table: a row per agent (replies, tokens, average tok/s) and a Wrangler row (calls, tokens, error rate when there were errors); estimated numbers carry a `~`. A single muted line below says how chats were filed (automatic, accepted, declined, undone) and appears only when something was filed. The daily-cap notice shows above the table only when the cap is reached. A **Keep stats for N days** field (default 90) prunes older rows on start and every six hours; **Clear stats** removes everything (two clicks).
 
-`GET /api/stats?range=7d` (token required) returns the same numbers; `GET /api/threads/:id/stats` the per-reply rows and totals of one chat; `DELETE /api/stats` clears; `PUT /api/stats/settings {"retentionDays": 90}` sets the retention.
+`GET /api/stats?range=7d` (token required, `1d` to `365d`) returns the same numbers (each agent row also has `tokens`); `GET /api/threads/:id/stats` the per-reply rows and totals of one chat; `DELETE /api/stats` clears; `PUT /api/stats/settings {"retentionDays": 90}` sets the retention.
 
 ### What the chart would have said, and why there is no chart
 

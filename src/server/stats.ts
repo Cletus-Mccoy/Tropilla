@@ -88,10 +88,11 @@ export class Stats {
       `SELECT agent_id AS agentId, COUNT(*) AS runs,
               SUM(CASE WHEN completion_tokens IS NOT NULL AND duration_ms > COALESCE(ttft_ms,0) THEN completion_tokens ELSE 0 END) AS tok,
               SUM(CASE WHEN completion_tokens IS NOT NULL AND duration_ms > COALESCE(ttft_ms,0) THEN duration_ms - COALESCE(ttft_ms,0) ELSE 0 END) AS genMs,
-              COALESCE(MAX(estimated),0) AS est
+              COALESCE(MAX(estimated),0) AS est,
+              COALESCE(SUM(COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0)),0) AS tk
        FROM message_stats WHERE ts >= ? AND status='ok' GROUP BY agent_id ORDER BY runs DESC`,
-    ).all(since) as { agentId: string; runs: number; tok: number; genMs: number; est: number }[]).map((a) => ({
-      agentId: a.agentId, runs: Number(a.runs), tokPerSec: Number(a.genMs) > 0 ? Math.round((Number(a.tok) / Number(a.genMs)) * 10000) / 10 : null, estimated: !!Number(a.est),
+    ).all(since) as { agentId: string; runs: number; tok: number; genMs: number; est: number; tk: number }[]).map((a) => ({
+      agentId: a.agentId, runs: Number(a.runs), tokens: Number(a.tk), tokPerSec: Number(a.genMs) > 0 ? Math.round((Number(a.tok) / Number(a.genMs)) * 10000) / 10 : null, estimated: !!Number(a.est),
     }));
     const moved = this.db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN undone_at IS NOT NULL THEN 1 ELSE 0 END),0) AS undone FROM auto_moves WHERE ts >= ?').get(since) as { n: number; undone: number };
     const oc = this.db.prepare('SELECT kind, COUNT(*) AS n FROM organize_outcomes WHERE ts >= ? GROUP BY kind').all(since) as { kind: string; n: number }[];

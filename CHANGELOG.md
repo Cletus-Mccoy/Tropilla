@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.10.4
+
+- **Usage tab redesigned: one Period control and one table.** Today, 7, 30 or 90 days (remembered) drive a single table with a row per agent (replies, tokens, tok/s) and a Wrangler row (calls, tokens, errors). The three separate sections and the repeated "7 days" wording are gone; the filing line shows only when something was filed. `/api/stats` agent rows gain `tokens`.
+
 ## 0.10.3
 
 - **Fix: the Security tab said API tokens needed `TROPILLA_TOKEN` on a hub that has an access token under its legacy name.** The token is now resolved one way everywhere (login, Bearer, API tokens, the Security tab): the variable named by `tokenEnv` when it is set, otherwise `AGENT_HUB_TOKEN` (wins), `TROPILLA_TOKEN` or `REMUDA_TOKEN`. A config that names an unset variable no longer leaves the hub without a token when a legacy one exists. The notice appears only when the hub really has no access token, and reads "API tokens are only available when the hub has an access token (TROPILLA_TOKEN)."

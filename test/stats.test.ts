@@ -102,7 +102,7 @@ test('aggregation: ranges, error rate, speed per agent (generation phase only), 
   const s = st.summary(7, now);
   const x = s.agents.find((a) => a.agentId === 'x')!, y = s.agents.find((a) => a.agentId === 'y')!;
   assert.equal(x.runs, 2, 'the run from 20 days ago is outside 7d'); assert.equal(x.tokPerSec, 20, '(100+300) tokens over 2 x 10 s of generation');
-  assert.equal(y.runs, 1, 'errors are not counted'); assert.equal(y.tokPerSec, 10); assert.equal(y.estimated, true);
+  assert.equal(x.tokens, 500, '(50+100) + (50+300) tokens'); assert.equal(y.runs, 1, 'errors are not counted'); assert.equal(y.tokPerSec, 10); assert.equal(y.estimated, true);
   assert.equal(st.summary(30, now).agents.find((a) => a.agentId === 'x')!.runs, 3);
   const call = (ts: number, ok: boolean, total: number) => st.recordManagerCall({ purpose: 'suggest-title', model: 'm', promptTokens: total - 5, completionTokens: 5, totalTokens: total, latencyMs: 10, ok, estimated: false }, ts);
   call(now, true, 100); call(now - DAY * 2, true, 200); call(now - DAY * 3, false, 0); call(now - DAY * 40, true, 999);

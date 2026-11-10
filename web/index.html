@@ -404,9 +404,10 @@
       <div class="sub" id="mgSrc"></div>
     </div>
     <div class="mbody" id="pUse" role="tabpanel" aria-labelledby="tabUse" hidden>
-      <div class="usec"><strong>Wrangler</strong><div id="useMgr"></div><div id="useCap" class="err" hidden></div></div>
-      <div class="usec"><strong>Agents</strong><div id="useAgents"></div></div>
-      <div class="usec"><strong>Chat filing</strong><div id="useFile"></div></div>
+      <div class="mrow"><label for="useRange" class="sub">Period</label><select id="useRange" style="width:auto"><option value="1">Today</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="90">90 days</option></select></div>
+      <div id="useCap" class="err" hidden></div>
+      <div class="tbl"><table class="md" id="useTbl"></table></div>
+      <div class="sub" id="useFile"></div>
     </div>
     <div class="mbody" id="pSec" role="tabpanel" aria-labelledby="tabSec" hidden>
       <div class="usec" id="secOff" hidden><strong>API tokens</strong><div>API tokens are only available when the hub has an access token (TROPILLA_TOKEN).</div></div>
@@ -1336,15 +1337,23 @@ $('tkMake').onclick = async () => {
 };
 $('tkCopy').onclick = async () => { try { await navigator.clipboard.writeText($('tkVal').textContent); $('tkCopy').textContent = 'Copied'; } catch { const r = document.createRange(); r.selectNodeContents($('tkVal')); getSelection().removeAllRanges(); getSelection().addRange(r); $('tkCopy').textContent = 'Press Ctrl+C'; } };
 $('tkDone').onclick = () => { $('tkShown').hidden = true; $('tkVal').textContent = ''; };
+let useDays = Number(store.get('useRange')) || 7;
 async function drawUsage() {
-  const r = await api('/api/stats?range=7d'); if (!r.ok) return ($('useMgr').textContent = 'Could not load usage');
-  const s = await r.json(), m = s.manager, est = m.estimated ? '~' : '';
-  $('useMgr').textContent = m.calls ? `${est}${fmtNum(m.tokensToday)} tokens today · ${est}${fmtNum(m.tokensRange)} in 7 days · ${m.calls} call${m.calls === 1 ? '' : 's'} · ${m.errorRate}% errors` : 'No calls in the last 7 days.';
+  $('useRange').value = String(useDays);
+  const r = await api(`/api/stats?range=${useDays}d`); if (!r.ok) return $('useTbl').replaceChildren(el('caption', '', 'Could not load usage'));
+  const s = await r.json(), m = s.manager, t = (e) => (e ? '~' : '');
   $('useCap').hidden = !s.capReached; $('useCap').textContent = s.capReached ? `Automatic housekeeping is paused: the daily cap of ${fmtNum(s.dailyTokenCap)} tokens is reached. It resumes tomorrow, or raise the cap under Wrangler.` : '';
   const name = (id) => agents.find((a) => a.id === id)?.name || id;
-  $('useAgents').replaceChildren(...(s.agents.length ? s.agents.map((a) => el('div', '', `${name(a.agentId)}: ${a.runs} repl${a.runs === 1 ? 'y' : 'ies'}${a.tokPerSec ? ` · ${a.estimated ? '~' : ''}${a.tokPerSec} tok/s` : ''}`)) : [el('div', '', 'No replies in the last 7 days.')]));
-  const o = s.organize; $('useFile').textContent = `${o.sorted} automatic · ${o.approved} accepted · ${o.rejected} declined · ${o.undone} undone (7 days)`;
+  const rows = s.agents.map((a) => [name(a.agentId), `${a.runs}`, a.tokens ? `${t(a.estimated)}${fmtNum(a.tokens)}` : '', a.tokPerSec ? `${t(a.estimated)}${a.tokPerSec}` : '', '']);
+  if (m.calls) rows.push(['Wrangler', `${m.calls}`, `${t(m.estimated)}${fmtNum(m.tokensRange)}`, '', m.errors ? `${m.errorRate}%` : '']);
+  const head = el('thead'), hr = el('tr'); for (const h of ['', 'Replies', 'Tokens', 'Tok/s', 'Errors']) hr.append(el('th', '', h)); head.append(hr);
+  const body = el('tbody'); for (const row of rows) { const tr = el('tr'); row.forEach((c) => tr.append(el('td', '', c))); body.append(tr); }
+  if (!rows.length) { const tr = el('tr'), td = el('td', '', 'Nothing in this period.'); td.colSpan = 5; tr.append(td); body.append(tr); }
+  $('useTbl').replaceChildren(head, body);
+  const o = s.organize, n = o.sorted + o.approved + o.rejected;
+  $('useFile').textContent = n ? `Chat filing: ${o.sorted} automatic · ${o.approved} accepted · ${o.rejected} declined · ${o.undone} undone` : '';
 }
+$('useRange').onchange = () => { useDays = Number($('useRange').value); store.set('useRange', String(useDays)); drawUsage(); };
 $('useShow').onchange = () => { showStats = $('useShow').checked; store.set('showStats', showStats ? '1' : '0'); document.body.classList.toggle('nostats', !showStats); if (showStats) loadStats(); else $('tot').hidden = true; };
 $('useDays').onchange = async () => { const r = await api('/api/stats/settings', { method: 'PUT', body: JSON.stringify({ retentionDays: Number($('useDays').value) }) }); $('useMsg').textContent = r.ok ? 'Saved' : (await r.json().catch(() => ({}))).error || 'Could not save'; setTimeout(() => ($('useMsg').textContent = ''), 1800); drawUsage(); };
 let clearArmed = false;

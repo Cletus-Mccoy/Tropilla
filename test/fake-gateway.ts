@@ -22,7 +22,7 @@ function* parse(buf: { b: Buffer }): Generator<{ op: number; text: string }> {
 }
 
 export type Row = { role: string; content: unknown; timestamp?: unknown; __openclaw?: { kind?: string; id?: string } };
-export type GatewayOpts = { /** Real device auth: a connect without a device is accepted with NO scopes; a device must be signed correctly and approved (its id in `approved`) to get them. */ pairing?: { approved: Set<string> }; clientIds?: string[]; clientModes?: string[]; token?: string; requirePairing?: boolean; scopes?: string[]; pageSize?: number; tools?: boolean };
+export type GatewayOpts = { /** Real device auth: a connect without a device is accepted with NO scopes; a device must be signed correctly and approved (its id in `approved`) to get them. */ pairing?: { approved: Set<string> }; clientIds?: string[]; clientModes?: string[]; token?: string; requirePairing?: boolean; scopes?: string[]; pageSize?: number; tools?: boolean; /** Events carry this before the session key, like the real gateway (`agent:main:` + key). */ canonicalPrefix?: string; /** Chat.send answers with these recorded frames (runId and sessionKey substituted) instead of the canned answer. */ replay?: { event: string; payload: any }[]; /** Events to skip when replaying (by index), for the lost-final case. */ replayStopBefore?: (row: { event: string; payload: any }) => boolean };
 
 export async function fakeGateway(o: GatewayOpts = {}) {
   const sessions = new Map<string, Row[]>(); const seen: { method: string; params: any }[] = []; const connects: any[] = []; const sockets = new Set<Socket>();
@@ -62,7 +62,7 @@ export async function fakeGateway(o: GatewayOpts = {}) {
       switch (f.method) {
         case 'sessions.resolve': return res(sessions.has(key) ? { ok: true, key } : { ok: false });
         case 'sessions.create': sessions.set(key, []); return res({ key });
-        case 'sessions.messages.subscribe': return res({ subscribed: true, key });
+        case 'sessions.messages.subscribe': return res({ subscribed: true, key: (o.canonicalPrefix ?? '') + key });
         case 'chat.history': {
           if (!need('operator.read')) return;
           const rows = sessions.get(key) ?? []; const size = o.pageSize ?? 1000;
@@ -75,18 +75,24 @@ export async function fakeGateway(o: GatewayOpts = {}) {
           const rows = sessions.get(key) ?? []; sessions.set(key, rows);
           const runId = `run-${seen.length}`; res({ runId, status: 'started' });
           rows.push({ role: 'user', content: f.params.message, timestamp: 1_800_000_010 });
+          const ek = (o.canonicalPrefix ?? '') + key;
+          if (o.replay) {
+            await sleep(10);
+            for (const r of o.replay) { if (o.replayStopBefore?.(r)) return; event(r.event, { ...r.payload, sessionKey: ek, runId }); await sleep(1); }
+            return;
+          }
           const answer = `Gateway says: ${f.params.message}`;
           if (hold) { await new Promise<void>((r) => { release = r; }); if (aborted.includes(key)) return event('chat', { sessionKey: key, runId, state: 'aborted' }); }
           if (o.tools !== false) {
-            event('agent', { sessionKey: key, runId, seq: 1, stream: 'tool', data: { phase: 'start', toolCallId: 't1', name: 'exec', args: { cmd: 'date' } } });
-            event('agent', { sessionKey: key, runId, seq: 2, stream: 'tool', data: { phase: 'result', toolCallId: 't1', name: 'exec', result: 'Tue Nov 10' } });
-            event('agent', { sessionKey: key, runId, seq: 3, stream: 'usage', data: { usage: { inputTokens: 12, outputTokens: 9 } } });
+            event('agent', { sessionKey: ek, runId, seq: 1, stream: 'tool', data: { phase: 'start', toolCallId: 't1', name: 'exec', args: { cmd: 'date' } } });
+            event('agent', { sessionKey: ek, runId, seq: 2, stream: 'tool', data: { phase: 'result', toolCallId: 't1', name: 'exec', result: 'Tue Nov 10' } });
+            event('agent', { sessionKey: ek, runId, seq: 3, stream: 'usage', data: { usage: { inputTokens: 12, outputTokens: 9 } } });
           }
           await sleep(10);
-          event('chat', { sessionKey: key, runId, state: 'delta', message: { role: 'assistant', content: [{ type: 'text', text: answer.slice(0, 8) }] } });
-          event('chat', { sessionKey: key, runId, state: 'delta', deltaText: answer.slice(8) });
+          event('chat', { sessionKey: ek, runId, state: 'delta', message: { role: 'assistant', content: [{ type: 'text', text: answer.slice(0, 8) }] } });
+          event('chat', { sessionKey: ek, runId, state: 'delta', deltaText: answer.slice(8) });
           rows.push({ role: 'assistant', content: [{ type: 'text', text: answer }], timestamp: 1_800_000_012 });
-          return event('chat', { sessionKey: key, runId, state: 'final', message: { role: 'assistant', content: [{ type: 'text', text: answer }] } });
+          return event('chat', { sessionKey: ek, runId, state: 'final', message: { role: 'assistant', content: [{ type: 'text', text: answer }] } });
         }
         default: return err('METHOD_NOT_FOUND', f.method);
       }

@@ -13,7 +13,7 @@ import { contentText, rowsToTurns } from './transcript-util.ts';
  * Without `url` the agent falls back to the OpenAI-compatible route (`baseUrl`), which streams only the final text and has no read-back.
  *
  * options: url (ws://host:port), token | tokenEnv or password | passwordEnv (the gateway's shared secret), agentId?, sessionPrefix ("hub-"),
- * maxSeconds (900), device (default true: send a device identity so the gateway can pair this hub), deviceKeyFile?, clientId/clientMode ("cli"/"cli"),
+ * maxSeconds (900), finalGraceMs (8000: a run whose lifecycle ended but sent no final chat event is closed with its terminal reply after this long), device (default true: send a device identity so the gateway can pair this hub), deviceKeyFile?, clientId/clientMode ("cli"/"cli"),
  * deviceModule? (path to a module that signs the device payload instead of the built-in one)
  *
  * Device pairing: new devices are rejected with PAIRING_REQUIRED until an operator approves them (`openclaw devices approve <id>`). The
@@ -42,6 +42,8 @@ export class GatewayClient {
   private n = 0;
   /** Sessions already subscribed on this connection (a subscription is per connection). */
   readonly subscribed = new Set<string>();
+  /** The canonical key the gateway returned for a subscribed session. */
+  readonly canonical = new Map<string, string>();
   private o: ClientOpts;
 
   constructor(o: ClientOpts) { this.o = o; }
@@ -131,6 +133,17 @@ function explain(e: { code?: string; message?: string; details?: { requestId?: s
 /** The text a `chat` event's `message` snapshot carries. */
 const messageText = (m: any): string => (m && typeof m === 'object' ? contentText(m.content ?? m.text) : typeof m === 'string' ? m : '');
 
+/**
+ * The gateway tags events with the CANONICAL session key (`agent:<agentId>:<key>`, a live capture: sent as `hub-<thread>`, events came back as
+ * `agent:main:hub-<thread>`), so a plain comparison drops every event and the run never ends. A payload belongs to the session when its key is
+ * ours, the canonical one the gateway returned, or ends with `:<our key>`. A payload without any key is let through (the runId filter follows).
+ */
+export function sameSession(payload: any, key: string, canonical?: string): boolean {
+  const sk = payload?.sessionKey ?? payload?.key ?? payload?.session?.key;
+  if (typeof sk !== 'string') return true;
+  return sk === key || sk === canonical || sk.endsWith(`:${key}`);
+}
+
 /** Maps one `agent` event (tool, usage, plan, lifecycle) to hub events. Shapes beyond the documented names are read defensively; anything else goes out as RAW. */
 export function mapAgentEvent(p: any): HubEventBody[] {
   const d = p?.data ?? {}, stream = String(p?.stream ?? '');
@@ -142,7 +155,8 @@ export function mapAgentEvent(p: any): HubEventBody[] {
     if (/^(start|started|running|begin)/.test(phase)) {
       out.push({ type: 'TOOL_CALL_START', toolCallId: id, name });
       if (d.args !== undefined) out.push({ type: 'TOOL_CALL_ARGS', toolCallId: id, delta: typeof d.args === 'string' ? d.args : JSON.stringify(d.args) });
-    } else if (/^(result|end|ended|done|completed|finish|error|failed)/.test(phase)) {
+    } else if (/^(update|progress|partial)/.test(phase)) return []; // partial output: the result event carries the whole output
+    else if (/^(result|end|ended|done|completed|finish|error|failed)/.test(phase)) {
       const res = d.result ?? d.output ?? d.error ?? d.partialResult;
       if (res !== undefined) out.push({ type: 'TOOL_CALL_RESULT', toolCallId: id, content: typeof res === 'string' ? res : contentText(res?.content) || JSON.stringify(res) });
       out.push({ type: 'TOOL_CALL_END', toolCallId: id });
@@ -150,12 +164,14 @@ export function mapAgentEvent(p: any): HubEventBody[] {
     return out;
   }
   if (stream === 'usage') {
+    if (d.usageReport?.state === 'unavailable' && !d.usage) return []; // the gateway reports no numbers (outputTokens 0): do not store a zero, the hub estimates
     const u = d.usage ?? d; const num = (...k: string[]) => k.map((x) => u?.[x]).find((v) => typeof v === 'number');
     const prompt = num('prompt_tokens', 'inputTokens', 'input'), completion = num('completion_tokens', 'outputTokens', 'output');
     return prompt !== undefined || completion !== undefined ? [{ type: 'CUSTOM', name: 'usage', value: { prompt_tokens: prompt ?? 0, completion_tokens: completion ?? 0 } }] : [{ type: 'RAW', source: 'openclaw:agent:usage', data: d }];
   }
   if (stream === 'plan' && typeof d.text === 'string') return [{ type: 'ACTIVITY', activity: d.text.slice(0, 200) }];
-  if (stream === 'lifecycle' || stream === 'run' || stream === 'items' || stream === 'approvals') return [];
+  // lifecycle, run_status (preparing_workspace ...), item and command_output repeat what the tool and chat events already say.
+  if (stream === 'lifecycle' || stream === 'run' || stream === 'run_status' || stream === 'items' || stream === 'item' || stream === 'command_output' || stream === 'approvals') return [];
   return [{ type: 'RAW', source: `openclaw:agent:${stream || 'unknown'}`, data: d }];
 }
 
@@ -172,32 +188,40 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
   const prefix = typeof o.sessionPrefix === 'string' ? o.sessionPrefix : 'hub-';
   const agentId = typeof o.agentId === 'string' ? { agentId: o.agentId } : {};
   const maxMs = Number(o.maxSeconds ?? 900) * 1000;
+  const graceMs = Number(o.finalGraceMs ?? 8000); // how long a run whose lifecycle ended may wait for the final chat event
   const keyOf = (threadId: string) => `${prefix}${threadId}`;
 
   /** Make sure the session exists and this connection is subscribed to it (best effort: a gateway that creates sessions on first send needs neither). */
-  async function ensureSession(sessionKey: string, signal?: AbortSignal) {
+  async function ensureSession(sessionKey: string, signal?: AbortSignal): Promise<string | undefined> {
+    let canonical: string | undefined;
     try {
       const r = await client.request('sessions.resolve', { key: sessionKey, allowMissing: true, ...agentId }, signal);
       if (r?.ok === false) await client.request('sessions.create', { key: sessionKey, ...agentId }, signal);
     } catch (e) { if ((e as Error).message === 'cancelled') throw e; }
     if (!client.subscribed.has(sessionKey)) {
-      try { await client.request('sessions.messages.subscribe', { key: sessionKey, ...agentId }, signal); client.subscribed.add(sessionKey); } catch { /* chat events still reach the sender */ }
+      try { const r = await client.request('sessions.messages.subscribe', { key: sessionKey, ...agentId }, signal); client.subscribed.add(sessionKey); if (typeof r?.key === 'string') canonical = r.key; client.canonical.set(sessionKey, canonical ?? sessionKey); } catch { /* chat events still reach the sender */ }
     }
+    return canonical ?? client.canonical.get(sessionKey);
   }
 
   return {
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       const sessionKey = keyOf(input.threadId);
       await client.ready(input.signal);
-      await ensureSession(sessionKey, input.signal);
+      const canonical = await ensureSession(sessionKey, input.signal);
       const queue: { event: string; payload: any }[] = []; let wake: (() => void) | undefined; let runId: string | undefined;
       const off = client.on((event, payload) => {
-        const sk = payload?.sessionKey ?? payload?.key;
-        if (sk !== undefined && sk !== sessionKey) return;
+        if (!sameSession(payload, sessionKey, canonical)) return;
         if (payload?.runId && runId && payload.runId !== runId) return;
         queue.push({ event, payload }); wake?.();
       });
-      const messageId = `${input.runId}-m`; let open = false, streamed = '';
+      // Text comes in segments: a turn with tool calls streams some text, then a `replace` delta (empty: the segment is over; with text: a new
+      // segment starts), then more text after the tools. Each segment is its own message, so text and tool calls stay in order.
+      let seg = 0, open = false, streamed = '', last = '';
+      const mid = () => (seg <= 1 ? `${input.runId}-m` : `${input.runId}-m${seg}`);
+      function* begin(text: string): Generator<HubEventBody> { seg++; open = true; streamed = text; yield { type: 'TEXT_MESSAGE_START', messageId: mid(), role: 'assistant' }; if (text) yield { type: 'TEXT_MESSAGE_CONTENT', messageId: mid(), delta: text }; }
+      function* close(): Generator<HubEventBody> { if (open) { open = false; last = streamed; yield { type: 'TEXT_MESSAGE_END', messageId: mid() }; } }
+      let endedAt = 0, terminal = '';
       try {
         const sent = await client.request('chat.send', { sessionKey, message: input.message, idempotencyKey: input.runId, ...agentId }, input.signal);
         runId = sent?.runId;
@@ -206,22 +230,32 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
           if (input.signal.aborted) throw new Error('cancelled');
           if (Date.now() - started > maxMs) throw new Error('openclaw run timed out');
           const next = queue.shift();
-          if (!next) { await new Promise<void>((r) => { wake = r; setTimeout(r, 250); }); continue; }
+          if (!next) {
+            // The run's lifecycle ended but no final chat event came: finish with the terminal reply instead of hanging until the time limit.
+            if (endedAt && Date.now() - endedAt > graceMs) {
+              if (open && terminal && terminal !== streamed && terminal.length >= streamed.length) yield { type: 'TEXT_MESSAGE_SNAPSHOT', messageId: mid(), text: terminal };
+              else if (!open && terminal && terminal !== last) yield* begin(terminal);
+              yield* close(); return;
+            }
+            await new Promise<void>((r) => { wake = r; setTimeout(r, 250); }); continue;
+          }
           const { event, payload: p } = next;
-          if (event === 'agent') { yield* mapAgentEvent(p); continue; }
+          if (event === 'agent') {
+            if (p?.stream === 'lifecycle' && p.data?.phase === 'end') { endedAt = Date.now(); if (typeof p.data.terminalReply?.text === 'string') terminal = p.data.terminalReply.text; }
+            yield* mapAgentEvent(p); continue;
+          }
           if (event !== 'chat') continue;
           if (p.state === 'delta') {
-            const snapshot = !open ? messageText(p.message) : '';
             const add = typeof p.deltaText === 'string' ? p.deltaText : '';
-            if (p.replace && add) { if (!open) { open = true; yield { type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' }; } streamed = add; yield { type: 'TEXT_MESSAGE_SNAPSHOT', messageId, text: add }; continue; }
-            const text = snapshot || add; if (!text) continue;
-            if (!open) { open = true; yield { type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' }; }
-            streamed += text; yield { type: 'TEXT_MESSAGE_CONTENT', messageId, delta: text };
+            if (p.replace) { yield* close(); if (add) yield* begin(add); continue; }
+            if (!open) { const text = messageText(p.message) || add; if (text) yield* begin(text); continue; }
+            if (!add) continue;
+            streamed += add; yield { type: 'TEXT_MESSAGE_CONTENT', messageId: mid(), delta: add };
           } else if (p.state === 'final') {
             const full = messageText(p.message);
-            if (!open && full) { open = true; yield { type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' }; yield { type: 'TEXT_MESSAGE_CONTENT', messageId, delta: full }; }
-            else if (open && full && full !== streamed && full.length >= streamed.length) yield { type: 'TEXT_MESSAGE_SNAPSHOT', messageId, text: full }; // the authoritative final text
-            if (open) yield { type: 'TEXT_MESSAGE_END', messageId };
+            if (open && full && full !== streamed && full.length >= streamed.length) yield { type: 'TEXT_MESSAGE_SNAPSHOT', messageId: mid(), text: full }; // the authoritative final text
+            else if (!open && full && full !== last) yield* begin(full); // no deltas at all, or a final that differs from the last segment
+            yield* close();
             return;
           } else if (p.state === 'aborted') throw new Error('cancelled');
           else if (p.state === 'error') throw new Error(String(p.errorMessage ?? p.error ?? 'the OpenClaw gateway reported an error'));

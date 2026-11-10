@@ -2,6 +2,13 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.10.11
+
+- **OpenClaw over WebSocket now shows the answer and the tool calls, and the run ends.** The gateway tags every event with the full session key (`agent:main:hub-<thread>`), and the connector compared it with the plain `hub-<thread>`, so it dropped all of them: a hub run to OpenClaw showed only your message, never an answer or a tool call, and stayed open until the 15 minute limit (the old tests missed it because the test gateway used the plain key). Events now match by the plain key, the canonical key the gateway returned, or a key ending in `:<key>`. Checked live: a shell-command run shows its tool call and output and the answer in 9 seconds.
+- **Text between tool calls is kept.** A turn that writes some text, calls a tool and writes more now shows each stretch as its own message in order (the gateway marks the breaks with a `replace` delta); before, a break replaced the text so far.
+- **Quieter and safer.** The gateway's `run_status`, `item` and `command_output` events and the partial tool output repeat what the tool and chat events say, and are dropped; a usage report of "unavailable" no longer stores a zero (the hub estimates, as for other agents). A run whose lifecycle ended but sent no final chat event is closed with its terminal reply after 8 seconds (`finalGraceMs`) instead of hanging.
+- **Tests with real captures:** `fixtures/openclaw-pong.jsonl`, `openclaw-tool.jsonl` and `openclaw-multi.jsonl` (a plain answer, a shell call, two shell calls at once) are replayed through the test gateway, which can now tag events with the canonical key.
+
 ## 0.10.10
 
 - **Rate limits.** Every client address gets a token bucket per class of request, in memory: **600 a minute** for the API (a full minute of burst, far above what the page makes), **20 a minute** for sign-ins on top of the failed-attempt back-off, and **60 a minute** for requests that start work or create credentials (starting a run, creating an API token, a Wrangler call). Over the limit the hub answers `429` with `Retry-After`; health, the page and its icons are never limited. A hit is one folded row in the audit log (`Too many requests`). Set `TROPILLA_RATE_LIMIT`, `TROPILLA_LOGIN_RATE_LIMIT` and `TROPILLA_WRITE_RATE_LIMIT` (a whole number a minute, `0` = off) or `rateLimits` in the config; the environment wins. At most 5000 clients are tracked.

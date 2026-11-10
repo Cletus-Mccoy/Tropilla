@@ -20,6 +20,7 @@ import { reconcile, turnHash } from './sync.ts';
 import { checkColor } from '../core/color.ts';
 import { UpdateChecker, runningVersion, DEFAULT_UPDATE_URL } from './updates.ts';
 import { Auth, BodyTooLarge, inlineScriptHashes, securityHeaders } from './auth.ts';
+import { auditRetentionDays, AUDIT_GROUPS } from './audit.ts';
 import { Store } from './store.ts';
 import { hintOf, redact, SecretStore } from './secrets.ts';
 
@@ -101,7 +102,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const dailyCap = () => Math.max(0, Number(savedManager()?.dailyTokenCap ?? 0)) || 0;
   const capReached = () => { const c = dailyCap(); return c > 0 && store.stats.managerTokensToday() >= c; };
   const retentionDays = () => { const n = Number(store.getSetting('statsRetentionDays')); return Number.isInteger(n) && n >= 1 && n <= 3650 ? n : DEFAULT_RETENTION_DAYS; };
-  const pruneStats = () => { try { store.stats.prune(retentionDays()); } catch { /* bookkeeping only */ } };
+  const pruneStats = () => { try { store.stats.prune(retentionDays()); store.audit.prune(auditRetentionDays()); } catch { /* bookkeeping only */ } };
   pruneStats();
   const pruneTimer = setInterval(pruneStats, 6 * 3600_000); pruneTimer.unref?.();
   const managerView = () => {
@@ -168,7 +169,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   auto.sync(); // the backlog is looked at on start when automatic sorting was left on
 
   // Authentication (docs/AUTH.md, stage 1): the same shared token (TROPILLA_TOKEN), now behind a login that sets an HttpOnly SameSite cookie.
-  const auth = new Auth({ token, store, allowedOrigins: cfg.allowedOrigins });
+  const auth = new Auth({ token, store, allowedOrigins: cfg.allowedOrigins, onEvent: (kind, ip, detail) => store.audit.record(kind, { ip, detail }) });
   const maxBody = cfg.maxBodyBytes ?? 1_000_000, maxStreams = cfg.maxStreams ?? 100;
   let streams = 0;
   const baseHeaders = securityHeaders();
@@ -307,6 +308,10 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     return s ? JSON.parse(s) : {};
   };
 
+  // The audit log (docs/OPERATIONS.md): who (how the request was authenticated), from where, what. Short facts, never a value.
+  const actorOf = (w: { via: string }) => (w.via === 'bearer' ? 'token' : w.via === 'cookie' ? 'session' : w.via === 'api-token' ? 'api-token' : 'open');
+  const audit = (kind: Parameters<typeof store.audit.record>[0], req: import('node:http').IncomingMessage, w: { via: string }, detail = '') => store.audit.record(kind, { actor: actorOf(w), ip: auth.clientKey(req), detail });
+
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url!, 'http://x');
@@ -383,14 +388,22 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           if (expiresInDays !== undefined && expiresInDays !== null && !(Number.isInteger(expiresInDays) && expiresInDays >= 1 && expiresInDays <= 3650)) return json(res, 400, { error: 'expiresInDays must be a whole number of days from 1 to 3650, or null for no expiry' });
           if (readOnly !== undefined && typeof readOnly !== 'boolean') return json(res, 400, { error: 'readOnly must be true or false' });
           const t = auth.newApiToken(name.trim(), { expiresInDays: expiresInDays ?? null, readOnly: readOnly === true });
+          audit('token_created', req, who, `${name.trim()}${readOnly === true ? ', read-only' : ''}, ${expiresInDays ? `${expiresInDays} days` : 'never expires'}`);
           return json(res, 201, { id: t.id, name: name.trim(), token: t.token, hint: t.token.slice(-4), expiresAt: t.expiresAt, readOnly: readOnly === true, note: 'shown once: store it now' });
         }
         const d = path.match(/^\/api\/tokens\/(\d+)$/);
-        if (d && req.method === 'DELETE') return store.revokeApiToken(Number(d[1]), Date.now()) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'unknown or already revoked token' });
+        if (d && req.method === 'DELETE') return store.revokeApiToken(Number(d[1]), Date.now()) ? (audit('token_revoked', req, who, `token ${d[1]}`), json(res, 200, { ok: true })) : json(res, 404, { error: 'unknown or already revoked token' });
       }
 
       if (req.method === 'GET' && path === '/api/agents') {
         return json(res, 200, cfg.agents.map(agentView));
+      }
+      if (req.method === 'GET' && path === '/api/audit') {
+        if (who.via === 'api-token') return json(res, 403, { error: 'an API token cannot read the audit log' });
+        const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
+        const group = url.searchParams.get('group') ?? undefined;
+        if (group && !AUDIT_GROUPS[group]) return json(res, 400, { error: `group must be one of: ${Object.keys(AUDIT_GROUPS).join(', ')}` });
+        return json(res, 200, { entries: store.audit.list({ group, before: num('before'), limit: num('limit') }), total: store.audit.count(), retentionDays: auditRetentionDays() });
       }
       if (req.method === 'GET' && path === '/api/activity') {
         const q = url.searchParams, before = q.get('before'), agent = q.get('agent');
@@ -499,7 +512,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
             const { value } = await readBody(req);
             if (typeof value !== 'string' || !value || value.length > 4096) return json(res, 400, { error: 'value must be a non-empty string of at most 4096 characters' });
             secrets.set(`agent.${a.id}.${field}`, value);
-          } else secrets.delete(`agent.${a.id}.${field}`);
+            audit('secret_set', req, who, `${a.id} ${field}`);
+          } else { secrets.delete(`agent.${a.id}.${field}`); audit('secret_cleared', req, who, `${a.id} ${field}`); }
           const make = factories[a.type]!; connectors.get(a.id)?.close?.(); connectors.set(a.id, make(agentOptions(a))); // the connector picks the new value up now
           return json(res, 200, { field, set: secrets.has(`agent.${a.id}.${field}`), hint: secrets.hint(`agent.${a.id}.${field}`) ?? null });
         }
@@ -513,6 +527,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if ('name' in body) { if (body.name === null) delete p.name; else if (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 40) return json(res, 400, { error: 'name must be 1 to 40 characters' }); else p.name = body.name.trim(); }
         if (Object.keys(p).length) all[a.id] = p; else delete all[a.id];
         store.setSetting('agentPrefs', Object.keys(all).length ? JSON.stringify(all) : null);
+        audit('agent_prefs_changed', req, who, `${a.id}: ${Object.keys(body).filter((k) => k === 'color' || k === 'name').join(', ')}`);
         return json(res, 200, agentView(a));
       }
       if (path === '/api/update' && req.method === 'GET') return json(res, 200, upd.view());
@@ -520,7 +535,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const { enabled } = await readBody(req);
         if (typeof enabled !== 'boolean') return json(res, 400, { error: 'enabled must be true or false' });
         if (upd.locked) return json(res, 409, { error: 'the update check is switched off by the environment or the config' });
-        upd.setEnabled(enabled); if (enabled) void upd.check();
+        upd.setEnabled(enabled); audit('update_check_changed', req, who, enabled ? 'on' : 'off'); if (enabled) void upd.check();
         return json(res, 200, upd.view());
       }
       // Generation stats (numbers only; see docs/STATS.md).
@@ -534,11 +549,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (!r || Number(r[1]) < 1 || Number(r[1]) > 365) return json(res, 400, { error: 'range must look like 7d (1d to 365d)' });
         return json(res, 200, { ...store.stats.summary(Number(r[1])), retentionDays: retentionDays(), dailyTokenCap: dailyCap(), capReached: capReached() });
       }
-      if (path === '/api/stats' && req.method === 'DELETE') return json(res, 200, { removed: store.stats.clear() });
+      if (path === '/api/stats' && req.method === 'DELETE') { const removed = store.stats.clear(); audit('stats_cleared', req, who, `${removed} rows`); return json(res, 200, { removed }); }
       if (path === '/api/stats/settings' && req.method === 'PUT') {
         const { retentionDays: d } = await readBody(req);
         if (!Number.isInteger(d) || d < 1 || d > 3650) return json(res, 400, { error: 'retentionDays must be a whole number from 1 to 3650' });
-        store.setSetting('statsRetentionDays', String(d)); pruneStats();
+        store.setSetting('statsRetentionDays', String(d)); pruneStats(); audit('stats_retention_changed', req, who, `${d} days`);
         return json(res, 200, { retentionDays: retentionDays() });
       }
       if (req.method === 'GET' && path === '/api/auto/moves') {
@@ -578,15 +593,17 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           const p = body.auto && typeof body.auto === 'object' ? checkAutoPrefs(body.auto as Record<string, unknown>) : 'auto preferences are required';
           if (typeof p === 'string') return json(res, 400, { error: p });
           store.setSetting('manager', JSON.stringify({ ...(prev ?? {}), ...p }));
-        } else if (body.manager === null) { secrets.delete('manager.apiKey'); store.setSetting('manager', Object.values(kept).some((v) => v !== undefined) ? JSON.stringify(kept) : null); } // back to the config file's connection values
+          audit('settings_changed', req, who, 'Wrangler automatic housekeeping preferences');
+        } else if (body.manager === null) { secrets.delete('manager.apiKey'); audit('secret_cleared', req, who, 'Wrangler apiKey'); audit('settings_changed', req, who, 'Wrangler connection reset'); store.setSetting('manager', Object.values(kept).some((v) => v !== undefined) ? JSON.stringify(kept) : null); } // back to the config file's connection values
         else {
           const m = checkManagerInput(body.manager);
           if (typeof m === 'string') return json(res, 400, { error: m });
           if (m.baseUrl) { try { await assertUrlAllowed(m.baseUrl, { passUnresolved: true }); } catch (e) { return json(res, 400, { error: (e as Error).message }); } }
           const k = (body.manager as Record<string, unknown>).apiKey; // a key typed in the form: stored encrypted; absent = unchanged, null = remove
-          if (typeof k === 'string' && k.trim()) { if (k.length > 4096) return json(res, 400, { error: 'the key is too long' }); secrets.set('manager.apiKey', k.trim()); }
-          else if (k === null) secrets.delete('manager.apiKey');
+          if (typeof k === 'string' && k.trim()) { if (k.length > 4096) return json(res, 400, { error: 'the key is too long' }); secrets.set('manager.apiKey', k.trim()); audit('secret_set', req, who, 'Wrangler apiKey'); }
+          else if (k === null) { secrets.delete('manager.apiKey'); audit('secret_cleared', req, who, 'Wrangler apiKey'); }
           store.setSetting('manager', JSON.stringify({ ...kept, ...m }));
+          audit('settings_changed', req, who, 'Wrangler connection');
         }
         rebuildManager();
         auto.sync(); // switching it off stops the worker and drops a call in flight
@@ -738,6 +755,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         }
         if (m[2] === 'reset' && req.method === 'POST') { // hub side only: the agent is not told to stop
           const closed = await resetRun(threadId, 'reset');
+          audit('run_reset', req, who, `chat ${threadId}`);
           return json(res, 200, { ok: true, closed });
         }
         if (m[2] === 'state' && req.method === 'GET') { // re-derived from the agent every time the page asks (opening a chat, after a sync)

@@ -425,6 +425,16 @@
       [...r2.querySelectorAll('button')].find((b) => /Yes, revoke/.test(b.textContent)).click();
       await waitFor('the row to vanish', () => ![...document.querySelectorAll('#tkList .tkitem')].some((r) => r.textContent.includes('e2e reader')));
       if (await call('GET') !== 401) throw new Error('a revoked token is still accepted');
+      { // the audit log lists the create and the revoke, filters by group, and holds no token value
+        $('tabGen').click(); $('tabSec').click(); await waitFor('the audit rows', () => visible($('auditList')) && /API token revoked/.test($('auditList').textContent));
+        if (!/API token created/.test($('auditList').textContent) || !/e2e reader/.test($('auditList').textContent)) throw new Error('the audit log lacks the token create: ' + $('auditList').textContent);
+        if ($('auditList').textContent.includes(tok)) throw new Error('the audit log shows a token value');
+        $('auditGroup').value = 'secrets'; $('auditGroup').dispatchEvent(new Event('change'));
+        await waitFor('the filter', () => !/API token/.test($('auditList').textContent));
+        $('auditGroup').value = ''; $('auditGroup').dispatchEvent(new Event('change'));
+        const gaps = [...document.querySelectorAll('#pSec .usec')].filter(visible).map(rect).slice(1).map((c, i, a2) => c.top - [...document.querySelectorAll('#pSec .usec')].filter(visible).map(rect)[i].bottom);
+        if (gaps.some((g) => g < 8)) throw new Error('the audit card touches the card above it: ' + gaps.join(', '));
+      }
       key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
     });
     await step('the logo is a home link: a click opens the start state, closes modals and leaves the chat alone', async () => {

@@ -105,6 +105,7 @@
   .gstat { margin-top:6px; font-size:12px; color:var(--mut); } .gstat > summary { cursor:pointer; list-style:none; display:inline-block; border-radius:6px; padding:1px 2px; } .gstat > summary::-webkit-details-marker { display:none; } .gstat > summary:hover { color:var(--fg); }
   .gstat .gdet, .totpop { display:flex; flex-direction:column; gap:3px; margin-top:6px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-md, 10px); background:var(--card); max-width:340px; } .gdet > div, .totpop > div { display:flex; justify-content:space-between; gap:16px; } .gdet b, .totpop b { font-weight:600; color:var(--fg); }
   body.nostats .gstat { display:none; } .tot { color:var(--mut); font-size:12px; } .tot[hidden], .totpop[hidden] { display:none; } header .grp { position:relative; } .totpop { position:absolute; top:calc(100% + 8px); right:0; z-index:40; min-width:230px; box-shadow:var(--pop); font-size:12.5px; }
+  .auditbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:2px 0 4px; } .auditlist { max-height:260px; overflow:auto; } .auditrow { display:grid; grid-template-columns:auto 1fr; gap:0 10px; padding:6px 0; border-top:1px solid var(--line); font-size:13px; } .auditrow:first-child { border-top:0; } .auditrow .when { grid-row:1 / span 2; color:var(--mut); font-size:12px; min-width:64px; } .auditrow b { color:var(--fg); font-weight:600; } .auditrow small { color:var(--mut); font-size:12.5px; overflow-wrap:anywhere; } .auditrow.bad b { color:var(--bad); }
   .usec { display:flex; flex-direction:column; gap:4px; padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-md, 10px); } .usec strong { font-size:13px; } .usec > div { font-size:13px; color:var(--mut); } .usec > .err { margin:4px 0 0; }
   @media (max-width:760px) { .tot { display:none; } }
   .tabs [role=tab] .count, .reviewbadge { font-style:normal; font-size:11px; font-weight:700; line-height:18px; padding:0 7px; border-radius:999px; background:var(--acc); color:var(--acc-fg); }
@@ -434,6 +435,11 @@
         </div>
         <div id="tkShown" class="tkshown" hidden role="status"><strong>Copy this token now. You will not see it again.</strong><div class="tkrow"><code id="tkVal"></code><button id="tkCopy">Copy</button></div><button id="tkDone" class="ghost mini">Done</button></div>
         <div class="usec"><strong>Tokens</strong><div id="tkList"></div></div>
+      </div>
+      <div class="usec" id="auditBox"><strong>Audit log</strong>
+        <div class="auditbar"><select id="auditGroup" aria-label="Filter the audit log"><option value="">Everything</option><option value="access">Sign-ins</option><option value="tokens">API tokens</option><option value="secrets">Secrets</option><option value="changes">Changes</option></select><span class="sub" id="auditNote"></span></div>
+        <div id="auditList" class="auditlist"></div>
+        <button id="auditMore" class="ghost mini" hidden>Show more</button>
       </div>
     </div>
     <div class="verline" id="verline"><span id="vertx"></span><span id="verupd" hidden></span><span class="sp"></span></div>
@@ -1398,11 +1404,32 @@ const when = (ts) => (ts ? ago(ts) : 'never');
 const expiry = (t) => (t.expiresAt == null ? 'never expires' : t.expired ? 'expired' : `expires ${new Date(t.expiresAt).toLocaleDateString([], { dateStyle: 'medium' })}`);
 async function drawSecurity() {
   const s = await api('/api/session').then((r) => r.json()).catch(() => ({ required: true }));
-  $('secOff').hidden = s.required; $('secOn').hidden = !s.required; if (!s.required) return;
+  $('secOff').hidden = s.required; $('secOn').hidden = !s.required; drawAudit(true);
+  if (!s.required) return;
   const r = await api('/api/tokens'); if (!r.ok) { $('tkList').textContent = 'Could not load the tokens'; return; }
   const { tokens } = await r.json();
   $('tkList').replaceChildren(...(tokens.length ? tokens.map(tokenRow) : [el('div', 'sub', 'No API tokens yet.')]));
 }
+// ---- Audit log: who did what, when (short facts, never values); newest first, filtered by group, 50 at a time ----
+const AUDIT_LABEL = { login_ok: 'Signed in', login_failed: 'Sign-in failed', login_locked: 'Locked out after failed attempts', auth_failed: 'Credential refused', logout: 'Signed out', token_created: 'API token created', token_revoked: 'API token revoked', secret_set: 'Secret saved', secret_cleared: 'Secret removed', settings_changed: 'Settings changed', agent_prefs_changed: 'Agent name or color changed', stats_cleared: 'Usage numbers cleared', stats_retention_changed: 'Retention changed', update_check_changed: 'Update check changed', run_reset: 'Stuck run reset' };
+const AUDIT_BAD = new Set(['login_failed', 'login_locked', 'auth_failed']);
+let auditLast = 0;
+async function drawAudit(fresh) {
+  if (fresh) { auditLast = 0; $('auditList').replaceChildren(); }
+  const q = new URLSearchParams({ limit: '50' }); if ($('auditGroup').value) q.set('group', $('auditGroup').value); if (auditLast) q.set('before', String(auditLast));
+  const r = await api('/api/audit?' + q); if (!r.ok) { $('auditNote').textContent = 'Could not load the audit log'; return; }
+  const j = await r.json();
+  for (const e of j.entries) {
+    const row = el('div', 'auditrow' + (AUDIT_BAD.has(e.kind) ? ' bad' : '')), who = [e.actor, e.ip].filter(Boolean).join(' · ');
+    row.append(el('span', 'when', ago(e.ts)), el('b', '', AUDIT_LABEL[e.kind] || e.kind), el('small', '', [e.count > 1 ? `${e.count} times` : '', e.detail, who].filter(Boolean).join(' · ')));
+    row.title = new Date(e.ts).toLocaleString(); $('auditList').append(row); auditLast = e.id;
+  }
+  if (fresh && !j.entries.length) $('auditList').append(el('div', 'sub', 'Nothing recorded yet.'));
+  $('auditMore').hidden = j.entries.length < 50;
+  $('auditNote').textContent = `Kept ${j.retentionDays} days. It is not cleared by Clear usage.`;
+}
+$('auditGroup').onchange = () => drawAudit(true);
+$('auditMore').onclick = () => drawAudit(false);
 function tokenRow(t) {
   const row = el('div', 'tkitem' + (t.expired ? ' expired' : '')), tx = el('div', 'tx'), act = el('div', 'act');
   const nm = el('b', '', t.name); if (t.readOnly) nm.append(' ', el('span', 'autotag', 'read-only')); if (t.expired) nm.append(' ', el('span', 'autotag warn', 'expired'));

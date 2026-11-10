@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Stats } from './stats.ts';
+import { Audit } from './audit.ts';
 import type { ChatTurn } from '../core/connector.ts';
 import type { AnyStoredEvent } from '../core/events.ts';
 import { sectionsToText, unwrapHeading } from '../core/unwrap.ts';
@@ -64,6 +65,7 @@ export class Store {
   readonly searchEnabled: boolean;
   /** Generation stats and management LLM usage (numbers only). */
   readonly stats: Stats;
+  readonly audit: Audit;
   private pending = new Map<string, Map<string, Pending>>(); // threadId -> (message or tool call ref -> text so far)
 
   constructor(dataDir: string) {
@@ -127,6 +129,7 @@ export class Store {
     if (!tcols.includes('read_only')) this.db.exec('ALTER TABLE api_tokens ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0');
     if (!tcols.includes('hint')) this.db.exec('ALTER TABLE api_tokens ADD COLUMN hint TEXT');
     this.stats = new Stats(this.db);
+    this.audit = new Audit(this.db);
     this.searchEnabled = this.initSearch();
     if (this.searchEnabled) this.backfillSearch();
   }

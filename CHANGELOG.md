@@ -2,6 +2,12 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.10.9
+
+- **Audit log.** The hub now records who did what and when for the security-relevant actions: sign-ins (successful, failed, locked out), refused credentials, API token create and revoke, secrets saved or removed (the agent and field name, never the value), Wrangler and update-check settings, agent name and color changes, Clear usage and its retention, and a stuck-run reset. Each row is a time, what happened, how the request was authenticated (`token`, `session`, `api-token`, or `open` when the hub has no token) and the client address, plus a short fact. Repeated failures from one client inside a minute fold into one row with a count, so a guessing run cannot flood it.
+- **Viewer** in Settings → Security (shown with or without an access token): newest first, filtered by Sign-ins, API tokens, Secrets or Changes, 50 at a time. `GET /api/audit?group=&before=&limit=` returns the same; an API token cannot read it.
+- **Kept 365 days** (`TROPILLA_AUDIT_DAYS`, 30 to 3650) and pruned with the usage numbers. Clear usage does not clear it and nothing in the API deletes it. Table: `audit_log`. Details in [docs/OPERATIONS.md](docs/OPERATIONS.md) and [SECURITY.md](SECURITY.md).
+
 ## 0.10.8
 
 - **Home: Agents | Board | Timeline** is one segmented control; the loose Board checkbox is gone. The choice is remembered in the browser, and an old "Board on" preference moves to the Board tab. Board columns are equal width with their headers centred above them (the empty column keeps its header).

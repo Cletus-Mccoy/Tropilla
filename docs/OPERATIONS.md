@@ -55,6 +55,16 @@ curl -s -X DELETE -H "Authorization: Bearer $TROPILLA_TOKEN" https://hub.example
 
 Behind a reverse proxy: keep `Host` as the browser sent it (or send `X-Forwarded-Host`), set `X-Forwarded-Proto https` so the cookie is `Secure`, and have the proxy append the client address to `X-Forwarded-For` (the failed-login limiter uses the last entry when the peer is a private address). A rewritten `Host` without `X-Forwarded-Host` makes logins answer 403 "cross-origin request refused"; `allowedOrigins` in the config lists extra public origins. Too many wrong tokens answer 429 with `Retry-After`. `maxBodyBytes` (default 1000000) and `maxStreams` (default 100) are config keys.
 
+## The audit log
+
+Settings → Security shows the audit log: who did what and when. It records sign-ins (successful, failed, locked out), refused credentials, API token create and revoke, secrets saved or removed, Wrangler and update-check settings, agent name and color changes, Clear usage, and a stuck-run reset.
+
+- **What a row holds:** a time, what happened, how the request was authenticated (`token`, `session`, `api-token`, or `open` when the hub has no token), the client address (the same one the login limiter uses: behind a proxy on a private address, the last `X-Forwarded-For` entry), and a short fact such as `d apiKey` or `ci script, read-only, 30 days`. **Never** a secret, a token, a key, a URL or message text.
+- **Failures fold:** repeated failed sign-ins from one client inside a minute are one row with a count.
+- **Retention:** 365 days by default, `TROPILLA_AUDIT_DAYS` (30 to 3650) to change it; pruned every six hours with the usage numbers. **Clear usage does not clear it**, and no endpoint deletes it. To empty it, stop the hub and delete the rows from `audit_log` in `hub.db` yourself.
+- **API:** `GET /api/audit?group=access|tokens|secrets|changes&before=<id>&limit=<1-200>`, newest first; an API token cannot call it.
+- **Not recorded yet:** agents are declared in `config.json`, so there is no add or remove event until multi-user mode brings agent management into the UI; per-user attribution arrives with accounts (the `actor` column then holds the user).
+
 ## Updates and versions
 
 The running version is shown quietly in Settings (and under the sign-in form) and answered by `GET /api/version` (`{name, version, commit, date}`, public, like the sign-in page). The commit and date come from `build.json`, which the image writes from build arguments: `docker build --build-arg BUILD_COMMIT=$(git rev-parse --short HEAD) --build-arg BUILD_DATE=$(date -u +%F) .`.

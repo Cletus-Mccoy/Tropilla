@@ -2,6 +2,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Store } from './store.ts';
+import type { AuditKind } from './audit.ts';
 
 /**
  * Stage 1 of docs/AUTH.md: the single shared token, hardened, with no new dependency.
@@ -28,11 +29,13 @@ export class Auth {
   private allowedOrigins: string[];
   private now: () => number;
   private fails = new Map<string, { n: number; last: number }>();
+  private onEvent: (kind: AuditKind, ip: string, detail?: string) => void;
   /** Failures before the first delay, and the longest lockout in seconds. */
   readonly freeAttempts = 5;
   readonly maxLockSeconds = 300;
 
-  constructor(o: { token?: string; store: Store; allowedOrigins?: string[]; now?: () => number }) {
+  constructor(o: { token?: string; store: Store; allowedOrigins?: string[]; now?: () => number; onEvent?: (kind: AuditKind, ip: string, detail?: string) => void }) {
+    this.onEvent = o.onEvent ?? (() => {});
     this.token = o.token; this.required = !!o.token; this.store = o.store; this.allowedOrigins = (o.allowedOrigins ?? []).map((x) => x.toLowerCase().replace(/\/$/, '')); this.now = o.now ?? Date.now;
   }
 
@@ -68,13 +71,13 @@ export class Auth {
   check(req: IncomingMessage): AuthResult {
     if (!this.required) return { ok: true, via: 'none' };
     const key = this.clientKey(req); const wait = this.lockedFor(key);
-    if (wait) return { ok: false, reason: 'locked', retryAfter: wait };
+    if (wait) { this.onEvent('login_locked', key, 'api'); return { ok: false, reason: 'locked', retryAfter: wait }; }
     const bearer = /^Bearer (.+)$/i.exec(String(req.headers.authorization ?? ''))?.[1];
     if (bearer) {
       if (this.isToken(bearer)) { this.recordOk(key); return { ok: true, via: 'bearer' }; }
       const api = this.store.useApiToken(sha(bearer), this.now());
       if (api) { this.recordOk(key); return { ok: true, via: 'api-token', readOnly: api.readOnly }; }
-      this.recordFail(key); return { ok: false, reason: 'invalid' };
+      this.recordFail(key); this.onEvent('auth_failed', key, 'bearer credential not accepted'); return { ok: false, reason: 'invalid' };
     }
     const sid = this.cookieSession(req);
     if (sid && this.store.touchAuthSession(sha(sid), this.now(), SESSION_TTL_MS)) return { ok: true, via: 'cookie' };
@@ -97,15 +100,15 @@ export class Auth {
   /** Log in with the token: a new session cookie. Returns the Set-Cookie value, or the reason it failed. */
   login(req: IncomingMessage, given: string): { ok: true; cookie: string } | { ok: false; status: 401 | 429; retryAfter?: number } {
     const key = this.clientKey(req); const wait = this.lockedFor(key);
-    if (wait) return { ok: false, status: 429, retryAfter: wait };
-    if (!this.isToken(given)) { this.recordFail(key); return { ok: false, status: 401 }; }
-    this.recordOk(key);
+    if (wait) { this.onEvent('login_locked', key, 'login'); return { ok: false, status: 429, retryAfter: wait }; }
+    if (!this.isToken(given)) { this.recordFail(key); this.onEvent('login_failed', key); return { ok: false, status: 401 }; }
+    this.recordOk(key); this.onEvent('login_ok', key);
     const id = randomBytes(32).toString('base64url');
     this.store.createAuthSession(sha(id), this.now(), SESSION_TTL_MS, String(req.headers['user-agent'] ?? '').slice(0, 120));
     return { ok: true, cookie: this.cookie(req, id, SESSION_TTL_MS / 1000) };
   }
   logout(req: IncomingMessage): string {
-    const sid = this.cookieSession(req); if (sid) this.store.deleteAuthSession(sha(sid));
+    const sid = this.cookieSession(req); if (sid) { this.store.deleteAuthSession(sha(sid)); this.onEvent('logout', this.clientKey(req)); }
     return this.cookie(req, '', 0);
   }
   private cookie(req: IncomingMessage, value: string, maxAge: number): string {

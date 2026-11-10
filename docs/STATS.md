@@ -23,7 +23,7 @@ Per connector:
 | Connector | Tokens | Notes |
 | --- | --- | --- |
 | `openai-compat` (also LiteLLM, vLLM, OpenAI) | Exact if the server sends `usage` in the stream. Set `"streamUsage": true` in the agent's options to ask for it (`stream_options.include_usage`); it is off by default because a strict server may reject the extra field. | Hub-sent history: taking the chat over in another client is invisible and harmless. |
-| `hermes` | Same as `openai-compat`. | Agent-held session: see below. |
+| `hermes` | With `session: true`: **exact output tokens** from the reply's `token_count` in Hermes' own transcript (prompt tokens are not reported). Without it: as `openai-compat`. | Agent-held session with `session: true`: see [SYNC.md](SYNC.md). |
 | OpenClaw (through `openai-compat`) | Same as `openai-compat`. | |
 | `agent-zero` | **Estimated.** The poll API the connector uses reports no token counts. | |
 | `demo` | Estimated. | |

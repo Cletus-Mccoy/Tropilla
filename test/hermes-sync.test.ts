@@ -7,27 +7,29 @@ import type { HubConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 
-type Msg = { role: string; content: unknown; timestamp?: unknown };
+type Msg = { role: string; content: unknown; timestamp?: unknown; token_count?: number };
 /** A fake Hermes API server: chat completions with X-Hermes-Session-Id (explicit ids are kept as they are) and the sessions API. */
 async function fakeHermes(shape: 'array' | 'object' = 'object') {
   const sessions = new Map<string, Msg[]>(); const foreign = new Set<string>(); const seen: { headers: Record<string, unknown>; body: any }[] = [];
   const server: Server = createServer(async (req, res) => {
     let s = ''; for await (const c of req) s += c;
     const url = req.url!;
-    const m = url.match(/^\/api\/sessions\/([^/]+)\/messages$/);
+    const m = url.match(/^\/api\/sessions\/([^/?]+)\/messages(?:\?.*)?$/);
     if (m) {
       const id = decodeURIComponent(m[1]!);
       if (foreign.has(id)) { res.writeHead(409, { 'content-type': 'application/json' }); return res.end('{"error":"permission_denied"}'); }
       if (!sessions.has(id)) { res.writeHead(404); return res.end('{}'); }
-      res.writeHead(200, { 'content-type': 'application/json' }); const list = sessions.get(id)!;
-      return res.end(JSON.stringify(shape === 'array' ? list : { messages: list }));
+      res.writeHead(200, { 'content-type': 'application/json' }); const list = sessions.get(id)!.map((r, i) => ({ id: i + 1, session_id: id, ...r }));
+      if (shape === 'array') return res.end(JSON.stringify(list));
+      const q = new URL(url, 'http://x').searchParams, limit = Number(q.get('limit') ?? 50), offset = Number(q.get('offset') ?? 0), data = list.slice(offset, offset + limit);
+      return res.end(JSON.stringify({ object: 'list', session_id: id, data, pagination: { limit, offset, order: 'asc', returned: data.length } })); // the shape seen in the live capture
     }
     if (url === '/v1/chat/completions') {
       const body = JSON.parse(s); seen.push({ headers: req.headers, body });
       const id = String(req.headers['x-hermes-session-id'] ?? '');
       const log = sessions.get(id) ?? []; sessions.set(id, log);
       for (const msg of body.messages) log.push({ role: msg.role, content: msg.content });
-      const answer = `echo: ${body.messages.at(-1).content}`; log.push({ role: 'assistant', content: [{ type: 'text', text: answer }], timestamp: 1_800_000_100 });
+      const answer = `echo: ${body.messages.at(-1).content}`; log.push({ role: 'assistant', content: [{ type: 'text', text: answer }], timestamp: 1_800_000_100, token_count: 7, finish_reason: 'stop', reasoning_content: 'thinking' } as Msg);
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\n`); res.write('data: [DONE]\n\n'); return res.end();
     }
@@ -36,8 +38,8 @@ async function fakeHermes(shape: 'array' | 'object' = 'object') {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return { sessions, foreign, seen, baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, close: () => { server.closeAllConnections(); server.close(); } };
 }
-async function hub(h: { baseUrl: string }, session = true) {
-  const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [{ id: 'hm', type: 'hermes', options: { baseUrl: h.baseUrl, model: 'hermes-agent', ...(session ? { session: true } : {}) } }] };
+async function hub(h: { baseUrl: string }, session = true, extra: Record<string, unknown> = {}) {
+  const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [{ id: 'hm', type: 'hermes', options: { baseUrl: h.baseUrl, model: 'hermes-agent', ...(session ? { session: true } : {}), ...extra } }] };
   const store = new Store(':memory:'); const { server } = await createHub(cfg, { store });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -126,4 +128,17 @@ test('a chat that was hub-sent before gets its history sent once when session mo
     await send(y, 'more', 't1');
     assert.deepEqual(hm2.seen[1]!.body.messages.map((m: any) => m.content), ['more'], 'then only the new message');
   } finally { y.close(); hm2.close(); }
+});
+
+test('read-back follows limit/offset paging (live shape: data + pagination), and the reply\'s token_count becomes exact usage', async () => {
+  const hm = await fakeHermes(); const x = await hub(hm, true, { pageSize: 2 });
+  try {
+    const id = await send(x, 'one'); await send(x, 'two', id); await send(x, 'three', id); // 6 rows, 3 pages of 2
+    assert.deepEqual([(await x.call('POST', `/api/threads/${id}/sync`)).json.status, x.store.history(id).length], ['in-sync', 6], 'every page was read, nothing imported twice');
+    hm.sessions.get(id)!.push({ role: 'user', content: 'typed on page four' }, { role: 'assistant', content: 'and answered' });
+    assert.equal((await x.call('POST', `/api/threads/${id}/sync`)).json.imported, 2, 'rows beyond the first pages are found');
+    const stats = (await x.call('GET', `/api/threads/${id}/stats`)).json.runs;
+    assert.equal(stats.length, 3);
+    assert.deepEqual([stats[0].completionTokens, stats[0].estimated], [7, false], 'token_count from Hermes: exact, not estimated');
+  } finally { x.close(); hm.close(); }
 });

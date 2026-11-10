@@ -46,13 +46,34 @@ export function hermesTurns(body: unknown): TimedTurn[] {
   return rowsToTurns(Array.isArray(body) ? body : o ? (o.messages ?? o.data ?? o.items) : undefined);
 }
 
+/** The rows of a transcript page, and the paging the API reports (`pagination: {limit, offset, order, returned}`, seen in a live capture). */
+function pageOf(body: unknown): { rows: unknown[]; returned: number; desc: boolean } {
+  const o = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
+  const rows = Array.isArray(body) ? body : Array.isArray(o?.data) ? o!.data : Array.isArray(o?.messages) ? o!.messages : Array.isArray(o?.items) ? o!.items : [];
+  const pg = (o?.pagination ?? {}) as { returned?: unknown; order?: unknown };
+  return { rows: rows as unknown[], returned: typeof pg.returned === 'number' ? pg.returned : rows.length, desc: pg.order === 'desc' };
+}
+
 export const hermes: ConnectorFactory = (agent: AgentConfig): Connector => {
   const o = agent.options;
   if (o.session !== true) return makeOpenaiCompat(agent, hermesProgress);
   const root = String(o.baseUrl ?? '').replace(/\/$/, '').replace(/\/v1$/, '');
   const apiKey = secret(o, 'apiKey');
-  const get = (threadId: string, signal?: AbortSignal) =>
-    fetch(`${root}/api/sessions/${encodeURIComponent(threadId)}/messages`, { signal, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} });
+  const pageSize = Math.max(1, Math.min(1000, Number(o.pageSize ?? 200)));
+  const get = (threadId: string, signal?: AbortSignal, qs = '') =>
+    fetch(`${root}/api/sessions/${encodeURIComponent(threadId)}/messages${qs}`, { signal, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} });
+
+  /** Every message row of a session, oldest first, following limit/offset paging (up to 20 pages). Undefined when the session does not exist. */
+  async function allRows(threadId: string, signal?: AbortSignal): Promise<{ status: number; rows: unknown[] }> {
+    let rows: unknown[] = [], desc = false;
+    for (let page = 0; page < 20; page++) {
+      const res = await get(threadId, signal, `?limit=${pageSize}&offset=${rows.length}`);
+      if (!res.ok) return { status: res.status, rows: [] };
+      const p = pageOf(await res.json()); desc = p.desc; rows = rows.concat(p.rows);
+      if (p.returned < pageSize || !p.rows.length) break;
+    }
+    return { status: 200, rows: desc ? rows.reverse() : rows };
+  }
   const known = new Set<string>(); // chats whose Hermes session is known to exist
   const base = makeOpenaiCompat(agent, hermesProgress, {
     header: 'X-Hermes-Session-Id',
@@ -64,12 +85,22 @@ export const hermes: ConnectorFactory = (agent: AgentConfig): Connector => {
   });
   return {
     ...base,
+    // After a turn, Hermes' own record of the reply carries its exact token count (`token_count` on the assistant row): report it as usage,
+    // so the generation stats are exact for Hermes. A failure to read it never fails the run.
+    async *run(input) {
+      yield* base.run(input);
+      try {
+        const { rows } = await allRows(input.threadId, input.signal);
+        const last = [...rows].reverse().find((r) => r && typeof r === 'object' && (r as { role?: unknown }).role === 'assistant' && typeof (r as { token_count?: unknown }).token_count === 'number') as { token_count: number } | undefined;
+        if (last) yield { type: 'CUSTOM', name: 'usage', value: { completion_tokens: last.token_count } };
+      } catch { /* stats only */ }
+    },
     async transcript(threadId: string, signal?: AbortSignal): Promise<AgentTranscript> {
-      const res = await get(threadId, signal);
-      if (res.status === 404 || res.status === 410) return { exists: false, turns: [] }; // deleted (the id is retired) or never created
-      if (res.status === 409) return { exists: true, turns: [], unavailable: 'this Hermes session belongs to another surface (CLI, messaging), which the API server does not let this hub read' };
-      if (!res.ok) throw new Error(`hermes sessions: ${res.status} ${(await res.text()).slice(0, 160)}`);
-      return { exists: true, turns: hermesTurns(await res.json()) };
+      const { status, rows } = await allRows(threadId, signal);
+      if (status === 404 || status === 410) return { exists: false, turns: [] }; // deleted (the id is retired) or never created
+      if (status === 409) return { exists: true, turns: [], unavailable: 'this Hermes session belongs to another surface (CLI, messaging), which the API server does not let this hub read' };
+      if (status !== 200) throw new Error(`hermes sessions: ${status}`);
+      return { exists: true, turns: hermesTurns(rows) };
     },
   };
 };

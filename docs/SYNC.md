@@ -28,3 +28,62 @@ Limits, on purpose: only turns **after** the last turn the hub already has are i
 | `demo` | Built in | Nothing to read back. |
 
 `GET /api/agents` reports `canSync` per agent; `POST /api/threads/:id/sync` runs one sync (`status`: `in-sync`, `imported`, `gone`, `busy`; `imported`: the number of turns added) and `POST /api/threads/:id/sync/undo {batch}` undoes an import. A connector opts in by implementing `transcript(threadId)` (see `src/core/connector.ts`).
+
+## Hermes and OpenClaw plan
+
+Status: **research only, nothing built**. It is a release blocker for the public announcement (ROADMAP, pre-release checklist). Sources read-only: the [Hermes API server docs](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server), the [OpenClaw gateway client docs](https://docs.openclaw.ai/gateway/clients) (frame shapes live in its protocol spec, not read yet), and the homelab notes below.
+
+### Hermes (API server)
+
+What the docs say:
+
+- `POST /v1/chat/completions` is **stateless** (full `messages` every call): what the hub does today. `X-Hermes-Session-Id` continues an explicit session; without it the session is derived from the system prompt plus first user message.
+- `GET /api/sessions` (paged, `source` filter), `GET /api/sessions/{id}/messages` (live transcript; `include_compacted`), `DELETE`, `POST /api/sessions/{id}/chat` and `/chat/stream` (SSE with `assistant.delta`, `tool.started`, `tool.completed`, `run.completed`...), and `/v1/runs/*` with an events stream. Bearer `API_SERVER_KEY`. No per-minute limit; `max_concurrent_runs` (default 10) answers 429.
+- A deleted session id is **retired and never reused**: a clean signal for the "session deleted" state.
+- **API sessions cannot bind to a session owned by another surface** (CLI, TUI, messaging): 409 `permission_denied`. To act on those the docs point to the gateway WebSocket (`prompt.submit`).
+
+Proposed design:
+
+1. Switch Hermes chats to **agent-held sessions**: the hub creates (or derives) one Hermes session per hub thread, stores the mapping (`thread_id -> hermes_session_id`, a small table), and sends turns with `/api/sessions/{id}/chat/stream` (or chat completions plus `X-Hermes-Session-Id`). `history: "none"`.
+2. Implement `transcript(threadId)` with `GET /api/sessions/{id}/messages` and reuse `reconcile` unchanged (user and assistant turns, content-matched, from-agent tag, undo). `exists` is false on 404 or a retired id.
+3. Existing hub chats keep working as hub-sent (`history: "full"`); the agent-held mode is per agent in config, so nothing breaks on upgrade.
+
+Unknowns to settle first (all answerable with one live instance):
+
+- The exact response bodies of list, messages, create and delete (not in the docs).
+- Whether messages typed in the Hermes CLI or Telegram into the **same** session id appear in `/messages` (the docs say API sessions cannot bind to another surface's session, so continuing "elsewhere" may mean a different session; then read-back means listing sessions by `source` and letting the user attach one).
+- Timestamps per message, and whether `include_compacted` matters for matching.
+- Whether `tool.started` here is richer than today's `hermes.tool.progress` event.
+
+### OpenClaw (Gateway WebSocket)
+
+What the docs say:
+
+- Clients connect over WebSocket: wait for `connect.challenge` (with `ts`), sign a device payload, send `connect` with a role (`operator`) and scopes, and receive `hello-ok` with a `deviceToken` to persist. A new device gets `PAIRING_REQUIRED` until an operator runs `openclaw devices approve <requestId>`. Protocol version 4 (3 accepted). Scopes: `operator.read` (`chat.history`, `sessions.list`, `sessions.subscribe`), `operator.write` (`chat.send`).
+- `chat.history(sessionKey, ...)` returns `messages`, `hasMore`, `inFlightRun` (`runId`, `text`) and `sessionInfo`; rows carry `__openclaw` metadata (`id`, `seq`, `kind` of `compaction` or `reset`).
+- Streaming arrives as `agent` events with `runId` and a per-run `seq` (a forward gap means reload `chat.history`); **tool events only reach connections that advertise the `tool-events` capability**; `sessions.changed` events announce changes (including **another client typing in the session**), a delete keeps the id with no replacement row, a reset appears as a `kind: "reset"` row.
+
+Notes on the chat-completions route: it **streams only the final text** (no tool visibility, no reasoning), and any proxy or bridge in front of the gateway adds its own request and rate limits.
+
+Proposed design: a **WebSocket connector** (`type: "openclaw"`), zero new dependencies (Node 22 has a WebSocket client):
+
+1. Handshake and **device pairing as Paperclip does it** (generate a device key once, request pairing, the operator approves it on the OpenClaw side, persist the device token in the hub's data directory, never in config).
+2. `run()`: `chat.send` for the mapped session key, then map `agent` events to hub events (text, reasoning, tool start, args, result, end) with the `tool-events` capability, dropping duplicates by `seq` and reloading `chat.history` on a gap. This also gives real tool visibility, which the chat-completions route cannot.
+3. `transcript()`: `chat.history` (rows, `__openclaw.id` for stable matching, `kind: "reset"` and delete events as the session-gone state), reusing `reconcile`. A `sessions.subscribe` stream can later replace the 20 s poll with push.
+4. A directly reachable gateway port avoids the limits of a proxy in front of it; otherwise long runs need a keep-alive or a raised timeout.
+
+Unknowns:
+
+- Frame shapes (`req`, `res`, `event`), the payload of tool events, `chat.send` parameters and `chat.abort`: read the Gateway protocol specification, then capture a real session as a fixture (as was done for Agent Zero and Hermes).
+- The device-pairing signing scheme and key type (copy from Paperclip's implementation rather than guess).
+- How to name the session key for a hub thread and whether the gateway lets the hub create one.
+- Whether the gateway port may be exposed directly, or must stay behind the bridge.
+- Whether history rows include timestamps and the model's `usage` (it would also make token stats exact).
+
+### Order and effort
+
+1. **Hermes first**: plain HTTP, documented endpoints, an existing connector to extend; reuses `reconcile`, the UI and the tests. About 2 to 3 days, most of it spent on one live capture and the session mapping table, with a fake Hermes server for tests as in `test/sync.test.ts`.
+2. **OpenClaw second**: a new connector with a handshake, pairing and event mapping; about 5 to 7 days, mostly protocol reading, the pairing flow and fixtures. Tool visibility is a bonus that makes it the larger win.
+3. Then a connector page per agent saying what is exact (history, tokens, tools, timestamps), about half a day.
+
+Parity requirements for both (same tests as Agent Zero): content-matched import with no duplicates, the from-agent tag with the agent's timestamps, undo, an explicit "session no longer exists" state that never touches the hub transcript, and no change for chats that stay hub-sent.

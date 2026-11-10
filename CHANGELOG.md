@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- Roadmap: agent-side sync for Hermes and OpenClaw (0.8) is now a **blocker for the public announcement**; the research note and plan are in [docs/SYNC.md](docs/SYNC.md#hermes-and-openclaw-plan). Docs only.
+
 ## 0.7.6
 
 - **Read-through sync for Agent Zero** ([docs/SYNC.md](docs/SYNC.md)): messages typed or produced directly in the agent show up in the hub chat. On opening a chat, with a **Refresh from agent** icon next to the title and by a light 20 s poll while the chat is open, the hub reads Agent Zero's own log for that context and adds the turns it lacks, matched by order and content (whitespace-insensitive), never duplicated, tagged **from agent** with the agent's own timestamps. The log stays append-only; **Undo** hides an import and keeps it from returning.

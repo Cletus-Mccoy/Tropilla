@@ -134,11 +134,22 @@ Also in this phase:
 - [ ] CONTRIBUTING, issue/PR templates, security policy, code of conduct, semantic versioning and a changelog.
 - [ ] CI on a public forge: tests, typecheck, container scan, release workflow.
 - [ ] Browser tests for the UI (login, switch chats, stream a run against a fake agent).
+- [ ] **Agent-side sync for Hermes and OpenClaw (0.8)**: **blocks the public announcement**, because they are the agents most people will connect. Plan and unknowns in [SYNC.md](SYNC.md#hermes-and-openclaw-plan).
+  - Hermes: a session mapping (hub thread to Hermes session id) and read-back of messages typed elsewhere.
+  - OpenClaw: a WebSocket connector for the Gateway (handshake, roles and scopes, device pairing as Paperclip does) with tool visibility and read-back.
+  - Parity with the Agent Zero sync: no duplicates, the from-agent marker, an explicit session-deleted state, undo.
+  - A connector page per agent saying what is exact (history, tokens, tools, timestamps) and what is not.
 - [ ] Public GitHub release only after the account work in phase 2, so the first public version is safe by default.
+
+### Pre-release checklist (all must be done before the public announcement)
+
+- [ ] Authentication beyond the single token (phase 2, [AUTH.md](AUTH.md) security checklist).
+- [ ] Agent-side sync for Hermes and OpenClaw (0.8, above).
+- [ ] Final name and domain, signed multi-arch images with an SBOM, a README that reaches a working chat in five minutes.
 
 ## Suggested order
 
-0.2 (daily use) → 0.3 (accounts + web config and enableable connectors) → 0.4 (reverse connector) → public release →
+0.2 (daily use) → 0.3 (accounts + web config and enableable connectors) → 0.4 (reverse connector) → 0.8 (Hermes and OpenClaw sync) → public release →
 0.5 (hosted) → more connectors driven by what users ask for.
 
 ## Name

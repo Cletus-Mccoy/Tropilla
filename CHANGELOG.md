@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.10.7
+
+- **One favicon.** Every icon is now the whole rider and horse. Before, the 16, 32 and 48 px tab icons (and `favicon.ico`) were a cropped horse head while the 192 px and touch icons were the full picture, so a browser showed one or the other depending on which size it picked, and after a redeploy the first reload could differ from the next. The dark-mode variants and `/favicon.svg` follow the same art; `tools/make-logo.py` builds them all from one drawing.
+
 ## 0.10.6
 
 - **Activity timeline.** The home page has an Agents / Timeline switch. The timeline lists what happened across agents, newest first and grouped by day: runs finished, failed or stopped (with the duration), new chats, chats sorted by the Wrangler, and an agent becoming unreachable or reachable again. Filter by agent; 50 entries, then Load more. A click opens the chat. New `GET /api/activity` (`agent`, `before`); a small `activity` table holds only short facts (kind, agent, chat, a duration or project name), never message text, and is pruned with the stats retention and cleared with the stats.

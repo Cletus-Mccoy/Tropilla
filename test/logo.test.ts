@@ -101,3 +101,9 @@ test('the README opens with the centred wordmark, switching with the colour sche
   assert.match(top, /<source media="\(prefers-color-scheme: dark\)" srcset="web\/assets\/logo-on-dark\.png">/);
   assert.match(top, /<img src="web\/assets\/logo-on-light\.png" alt="Tropilla: lightweight agent management"/);
 });
+
+test('favicon.svg embeds the same art as favicon-192.png', () => {
+  const svg = readFileSync(new URL('web/favicon.svg', ROOT), 'utf8');
+  const png = readFileSync(new URL('web/assets/favicon-192.png', ROOT)).toString('base64');
+  assert.ok(svg.includes(png), 'the svg wraps the current 192 px icon');
+});

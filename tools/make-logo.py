@@ -75,6 +75,7 @@ def make_logos():
 #   H: the horse's head and neck only, redrawn bold for 16 and 32 px, where the whole rider is mud.
 ICON_ART = {'A': (452, 200, 668, 414), 'B': (690, 150, 962, 392), 'C': None, 'H': None}  # H is cut by HEAD_POLY
 ICON_CHOICE = os.environ.get('ICON_ART', 'A')
+FILL = {16: 0.98, 32: 0.96}   # small sizes: fill the square more, the art is wide and the margins cost whole pixels
 
 
 HEAD_POLY = [(612, 282), (640, 246), (682, 246), (682, 300), (641, 302), (634, 324), (612, 324)]  # ear, forehead, muzzle, throat, a bust-style neck
@@ -126,13 +127,12 @@ def icon(size, rounded, fill=0.92, ink=PAPER, bg=TEAL, art=None):
 
 if __name__ == '__main__':
     make_logos()
-    # Tabs (16, 32, 48 and the .ico) use the bold horse head; the 192 icon and the touch icon keep the whole rider.
-    icons = {n: icon(n, True, art='H') for n in (16, 32, 48)}
-    icons[192] = icon(192, True, art='A')
+    # Every icon is the same art, the whole rider and horse, so a browser never shows a different picture depending on which size it picks.
+    icons = {n: icon(n, True, fill=FILL.get(n, 0.92), art='A') for n in (16, 32, 48, 192)}
     for n, im in icons.items():
         save(im, f'favicon-{n}.png', quantize=False)
     for n in (16, 32, 48):  # teal art on a light square, for browsers in dark mode (the page links these with a media query)
-        save(icon(n, True, ink=TEAL, bg=(244, 245, 247), art='H'), f'favicon-light-{n}.png', quantize=False)
+        save(icon(n, True, fill=FILL.get(n, 0.92), ink=TEAL, bg=(244, 245, 247), art='A'), f'favicon-light-{n}.png', quantize=False)
     save(icon(180, False, art='A'), 'apple-touch-icon.png', quantize=False)
     icons[48].save(OUT / 'favicon.ico', format='ICO', sizes=[(16, 16), (32, 32), (48, 48)], append_images=[icons[16], icons[32]])
     print(f"favicon.ico                  {(OUT / 'favicon.ico').stat().st_size / 1024:.1f} KB")

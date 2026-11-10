@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- Roadmap and design (docs only): *Multi-user with per-user keys and connectors* and *Modular connectors* (including an ACP connector and direct Claude Code and Codex options) are now on the public MVP list, with [docs/CONNECTORS-DESIGN.md](docs/CONNECTORS-DESIGN.md): the connector interface and capability model, the secret precedence and how per-user keys reach a connector, the conformance kit, the security model for connectors that spawn CLIs, and an ordered plan with estimates.
+
 ## 0.9.1
 
 - **The New chat button only shows inside a chat:** it is hidden on the new-chat screen (you are already in a new chat) and appears as soon as the first message is sent; the composer does not move when it appears. The sidebar entries and the logo home link are unchanged.

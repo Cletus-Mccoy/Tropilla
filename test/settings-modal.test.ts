@@ -8,7 +8,7 @@ const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8')
 const between = (from: string, to: string) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
 
 test('New chat is a floating button that unfolds a compact card, and the sidebar block is gone', () => {
-  const side = between('<aside>', '</aside>');
+  const side = between('<aside id="side" aria-label="Menu">', '</aside>');
   assert.ok(!side.includes('class="newchat"') && !side.includes('id="agent"') && !side.includes('id="proj"'), 'no pickers in the sidebar');
   const fab = between('<div id="fab">', '</footer>');
   assert.match(fab, /<button id="fabbtn" class="primary"[^>]*aria-expanded="false"[^>]*><svg[\s\S]*<\/svg><span>New chat<\/span><\/button>/, 'the button has a plus icon');
@@ -94,7 +94,7 @@ test('Esc closes the top modal', () => {
 });
 
 test('search and settings are labelled buttons at the top of the sidebar', () => {
-  const side = between('<aside>', '<div class="label row">');
+  const side = between('<aside id="side" aria-label="Menu">', '<div class="label row">');
   assert.match(side, /<div class="sidenav">/);
   assert.match(side, /<button id="srchbtn" class="navbtn"[^>]*aria-label="Search chats">[\s\S]*<span>Search<\/span><kbd>Ctrl K<\/kbd>/);
   assert.match(side, /<button id="setbtn" class="navbtn"[^>]*aria-label="Settings">[\s\S]*<span>Settings<\/span>/);
@@ -102,7 +102,7 @@ test('search and settings are labelled buttons at the top of the sidebar', () =>
 });
 
 test('one Projects entry in the sidebar replaces the Organize and Projects buttons, with a badge fed by the Organize list', () => {
-  const side = between('<aside>', '</aside>');
+  const side = between('<aside id="side" aria-label="Menu">', '</aside>');
   assert.ok(!side.includes('id="orgbtn"') && !side.includes('id="orghint"') && !side.includes('id="newproj"'), 'the old buttons are gone');
   assert.equal((side.match(/id="projbtn"/g) ?? []).length, 1);
   assert.match(html, /const reviewCount = \(\) => \(job \? job\.results\.filter\(pending\)\.length : 0\);/, 'the same count as the Organize list (its To review)');
@@ -111,7 +111,7 @@ test('one Projects entry in the sidebar replaces the Organize and Projects butto
 });
 
 test('connectors live in the Settings modal as a tab, with no standalone button or page', () => {
-  const side = between('<aside>', '</aside>');
+  const side = between('<aside id="side" aria-label="Menu">', '</aside>');
   assert.ok(!side.includes('id="connbtn"') && !html.includes('id="conn"'), 'button and page are gone');
   const gm = between('<div id="gm"', '<div id="pm"');
   assert.match(gm, /role="tablist"[\s\S]*id="tabConn"[\s\S]*id="tabMgr"/, 'Connectors and Management LLM tabs');

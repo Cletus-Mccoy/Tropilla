@@ -10,7 +10,7 @@ test('search is a modal opened from a sidebar button, not a box in the sidebar',
   assert.match(html, /<button id="srchbtn"[^>]*aria-label="Search chats"/);
   assert.match(html, /<div id="sm" hidden>/, 'the modal starts hidden');
   assert.match(html, /role="dialog" aria-modal="true"/);
-  const aside = html.slice(html.indexOf('<aside>'), html.indexOf('</aside>'));
+  const aside = html.slice(html.indexOf('<aside id="side" aria-label="Menu">'), html.indexOf('</aside>'));
   assert.ok(!aside.includes('id="q"'), 'the input lives in the modal');
   assert.ok(!aside.includes('id="hits"'), 'no inline result list in the sidebar');
   assert.ok(html.indexOf('id="q"') > html.indexOf('</aside>'));

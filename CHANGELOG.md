@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.9.2
+
+- **Phone drawer:** tapping the dimmed page next to the open drawer closes it (a full-screen backdrop; the tap is taken on click, so nothing underneath gets it), as do Escape (focus returns to the menu button), a swipe left, and choosing a chat, New chat, Projects or Settings. The page behind does not scroll while it is open. Closed, the drawer is inert and hidden from screen readers; open, it is a modal dialog and the menu button says it is expanded. No change on a wide screen.
+
 ## Unreleased
 
 - Design spike (docs only): [docs/CONNECTORS-DESIGN.md](docs/CONNECTORS-DESIGN.md) section 12 compares ACP, Claude Code headless and Codex exec from the vendors' documentation (nothing installed or run, no logins used) and recommends building ACP first, then the two direct connectors, all in a sandboxed runner with the user's own API key.

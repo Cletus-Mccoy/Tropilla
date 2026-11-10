@@ -206,11 +206,14 @@
 
   #login { position:fixed; inset:0; background:var(--bg); display:none; align-items:center; justify-content:center; z-index:20; }
   #login form { display:flex; flex-direction:column; gap:12px; width:min(360px, 90vw); text-align:center; } 
-  #menu { display:none; }
+  #menu { display:none; } #scrim { display:none; } #side:focus { outline:none; }
   @media (max-width:760px) { #rz { display:none; } }
   @media (max-width:760px) {
     aside { position:fixed; inset:0 22% 0 0; z-index:10; transform:translateX(-102%); transition:transform .18s; width:auto; box-shadow:var(--shadow); }
     body.nav aside { transform:none; } #menu { display:inline-block; } header { display:flex !important; }
+    /* The dimmed page next to the open drawer is a full-screen tap target that closes it; the page behind does not scroll or receive the tap. */
+    #scrim { display:block; position:fixed; inset:0; z-index:9; background:rgba(0,0,0,.42); opacity:0; pointer-events:none; transition:opacity .18s; -webkit-tap-highlight-color:transparent; }
+    body.nav #scrim { opacity:1; pointer-events:auto; } body.nav { overflow:hidden; overscroll-behavior:none; }
   }
 
   /* ---- design pass (0.6.6): one scale for space, radius and focus; every control and row has hover, active and focus states ---- */
@@ -329,7 +332,8 @@
 </style>
 </head>
 <body>
-<aside>
+<div id="scrim" aria-hidden="true"></div>
+<aside id="side" aria-label="Menu">
   <a class="brand" id="home" href="/" aria-label="Tropilla home"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/mark-on-dark.png"><img class="brandmark" src="/assets/mark-on-light.png" alt="" width="71" height="32"></picture><span class="bn"><span data-product>Tropilla</span><small data-tagline>Lightweight agent management</small></span></a>
   <div class="sidenav">
     <button id="srchbtn" class="navbtn" title="Search chats (Ctrl+K or /)" aria-label="Search chats"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
@@ -784,7 +788,7 @@ async function follow(id, agentId) {
 // ---- views ----
 function setView() { // the chat bar and the move-to-project picker follow whether a chat is open
   $('bar').style.display = threadId ? 'flex' : 'none'; $('movew').hidden = !threadId;
-  document.body.classList.remove('nav'); document.body.classList.toggle('inchat', !!threadId);
+  setNav(false); document.body.classList.toggle('inchat', !!threadId);
   if (!threadId) fab(false); // the card belongs to the button
   drawTarget();
 }
@@ -956,7 +960,7 @@ function openSearch() { $('sm').hidden = false; $('q').value = ''; $('sres').rep
 function closeSearch() { $('sm').hidden = true; clearTimeout(searchTimer); searchGen++; }
 const items = () => [...$('sres').querySelectorAll('.hit')];
 function select(i) { const l = items(); $('sfoot').hidden = !l.length; if (!l.length) return; sel = (i + l.length) % l.length; l.forEach((n, k) => n.classList.toggle('sel', k === sel)); l[sel].scrollIntoView({ block: 'nearest' }); }
-function pick(h) { closeSearch(); document.body.classList.remove('nav'); openHit(h); }
+function pick(h) { closeSearch(); setNav(false); openHit(h); }
 function metaRow(agentId, threadId, extra) { // agent chip, relative time of the chat, and an optional extra such as the project
   const m = el('div', 'meta'), ag = el('span', 'ag'), dot = el('i'); dot.style.background = `hsl(${hue(agentId)} 55% 45%)`; ag.append(dot, agentName(agentId)); m.append(ag);
   const t = threadList.find((x) => x.id === threadId); if (t) m.append(el('span', '', ago(t.lastAt || t.createdAt))); if (extra) m.append(el('span', '', extra));
@@ -1056,6 +1060,7 @@ function showTab(tab) {
   if (tab === 'use') drawUsage();
 }
 async function openSettings(tab) {
+  setNav(false); // the phone drawer steps aside for a dialog
   await loadSettings();
   $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgMax').value = mgr.maxChars || 400; $('mgCap').value = mgr.dailyTokenCap || '';
   $('mgErr').textContent = ''; $('mgTestR').textContent = ''; $('mgSaved').textContent = ''; keyLine();
@@ -1249,6 +1254,7 @@ function showProjTab(tab) {
 }
 /** One modal for everything about projects. The default tab is Organize when there is something to review, Manage otherwise. */
 async function openProjects(tab) {
+  setNav(false);
   pEdit = pConfirm = null; $('perr').textContent = ''; $('pm').hidden = false; await refreshThreads(); if (mgr.ready) await fetchJob();
   const proposeMode = mgr.ready && !projects.length && threadList.filter((x) => !x.projectId).length >= 3; // a fresh install: nothing to sort into, so open on proposals
   const t = tab === 'org' || tab === 'man' ? tab : (mgr.ready && (reviewCount() > 0 || proposeMode) ? 'org' : 'man');
@@ -1418,6 +1424,7 @@ $('oall').onclick = async () => {
 };
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  if (document.body.classList.contains('nav') && !modalOpen()) { e.preventDefault(); setNav(false, true); return; }
   if (!$('fabcard').hidden && !modalOpen()) { e.preventDefault(); fab(false); return; }
   if (!$('pm').hidden) { e.preventDefault(); closeProjects(); } else if (!$('gm').hidden) { e.preventDefault(); closeSettings(); }
 });
@@ -1578,7 +1585,25 @@ setInterval(() => { if (!document.hidden && !dragging && signedIn && $('login').
 document.addEventListener('visibilitychange', () => { if (!document.hidden && signedIn) refreshThreads(); });
 $('autohdr').onclick = openOrganize;
 $('move').onchange = async () => { if (!threadId) return; await patchThread(threadId, $('move').value || null); await refreshThreads(); };
-$('menu').onclick = () => document.body.classList.toggle('nav');
+// The phone drawer: open on the menu button; closed by a tap on the dimmed page, Escape, a swipe left, or choosing something in it. While it is
+// closed it is inert (no tab stops, hidden from screen readers); while open it is a modal dialog and the page behind does not scroll.
+const phoneNav = () => matchMedia('(max-width:760px)').matches;
+function setNav(open, focusMenu) {
+  const side = $('side'), phone = phoneNav(), was = document.body.classList.contains('nav');
+  document.body.classList.toggle('nav', open && phone);
+  const isOpen = open && phone;
+  side.inert = phone && !isOpen; if (phone && !isOpen) side.setAttribute('aria-hidden', 'true'); else side.removeAttribute('aria-hidden'); $('menu').setAttribute('aria-expanded', String(isOpen));
+  if (phone && isOpen) { side.setAttribute('role', 'dialog'); side.setAttribute('aria-modal', 'true'); } else { side.removeAttribute('role'); side.removeAttribute('aria-modal'); }
+  if (phone && isOpen && !was) { side.tabIndex = -1; side.focus({ preventScroll: true }); } // focus moves into the dialog; the first Tab reaches its first control
+  if (focusMenu && was && !isOpen) $('menu').focus();
+}
+$('menu').onclick = () => setNav(!document.body.classList.contains('nav'));
+$('scrim').onclick = (e) => { e.preventDefault(); e.stopPropagation(); setNav(false, true); }; // click, not pointerdown: the page underneath never gets the tap
+let swipe = null;
+$('side').addEventListener('touchstart', (e) => { const t = e.touches[0]; swipe = { x: t.clientX, y: t.clientY }; }, { passive: true });
+$('side').addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (swipe && t.clientX - swipe.x < -60 && Math.abs(t.clientY - swipe.y) < 40) setNav(false, true); swipe = null; }, { passive: true });
+matchMedia('(max-width:760px)').addEventListener('change', () => setNav(false));
+setNav(false);
 $('input').oninput = autosize;
 $('input').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
 migrateToken().then(boot);

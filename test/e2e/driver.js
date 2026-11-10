@@ -92,6 +92,31 @@
         const card = rect($('fabcard')), fab = rect($('fabbtn'));
         if (card.bottom > fab.top + 1 || card.right > innerWidth + 1 || card.left < -1) throw new Error('the New chat card is not above its button or goes off screen');
       });
+      await step('the phone drawer: a tap on the dimmed page closes it (and nothing underneath gets the tap), a tap inside does not, Escape closes, focus returns to the menu button', async () => {
+        const side = $('side');
+        if (!side.inert || side.getAttribute('aria-hidden') !== 'true') throw new Error('the closed drawer is not hidden from keyboard and screen readers');
+        $('menu').click(); await waitFor('the drawer', () => document.body.classList.contains('nav'));
+        if (side.inert || side.getAttribute('aria-modal') !== 'true' || side.getAttribute('role') !== 'dialog') throw new Error('the open drawer is not a modal dialog');
+        if (getComputedStyle(document.body).overflow !== 'hidden') throw new Error('the page behind the drawer can still scroll');
+        if ($('menu').getAttribute('aria-expanded') !== 'true') throw new Error('the menu button does not say it is expanded');
+        const edge = Math.round(innerWidth * 0.93), mid = Math.round(innerHeight / 2);
+        if (document.elementFromPoint(edge, mid)?.id !== 'scrim') throw new Error('next to the drawer the tap would land on ' + document.elementFromPoint(edge, mid)?.tagName + ', not on the backdrop');
+        let leaked = 0; document.addEventListener('click', (e) => { if (e.target.closest('#msgs, #foot, #bar')) leaked++; }, true);
+        side.click(); await frames(); if (!document.body.classList.contains('nav')) throw new Error('a tap inside the drawer closed it');
+        $('scrim').click(); await waitFor('the drawer to close', () => !document.body.classList.contains('nav'));
+        if (document.activeElement !== $('menu')) throw new Error('focus did not return to the menu button');
+        if (leaked) throw new Error('the tap reached the page underneath');
+        if (!side.inert) throw new Error('the closed drawer is reachable again');
+        $('menu').click(); await waitFor('the drawer again', () => document.body.classList.contains('nav'));
+        key(document, 'Escape'); await waitFor('Escape to close it', () => !document.body.classList.contains('nav'));
+        if (document.activeElement !== $('menu')) throw new Error('after Escape focus is not on the menu button');
+        $('menu').click(); await waitFor('the drawer a third time', () => document.body.classList.contains('nav'));
+        side.dispatchEvent(new TouchEvent('touchstart', { touches: [new Touch({ identifier: 1, target: side, clientX: 200, clientY: 300 })], bubbles: true }));
+        side.dispatchEvent(new TouchEvent('touchend', { changedTouches: [new Touch({ identifier: 1, target: side, clientX: 60, clientY: 305 })], bubbles: true }));
+        await waitFor('a swipe left to close it', () => !document.body.classList.contains('nav'));
+        $('menu').click(); await waitFor('the drawer a fourth time', () => document.body.classList.contains('nav'));
+        threads()[0]?.click(); await waitFor('choosing a chat to close it', () => !document.body.classList.contains('nav'));
+      });
       return;
     }
     await step('the sidebar shows the logo and the landing page offers the demo agent', async () => {
@@ -285,6 +310,10 @@
       $('home').click(); await waitFor('home again', () => !visible($('fab')));
       threads()[0].click(); await waitFor('a saved chat', () => visible($('fab')) && /^#t=/.test(location.hash));
       $('fabbtn').click(); await waitFor('the card', () => visible($('fabcard'))); $('new').click(); await waitFor('a new chat from the button', () => !visible($('fab')) && !location.hash);
+    });
+    await step('on a wide screen the sidebar stays and there is no backdrop', async () => {
+      if (getComputedStyle($('scrim')).display !== 'none') throw new Error('the drawer backdrop shows on a wide screen');
+      if ($('side').inert) throw new Error('the persistent sidebar is inert');
     });
     await step('the logo is a home link: a click opens the start state, closes modals and leaves the chat alone', async () => {
       const home = $('home');

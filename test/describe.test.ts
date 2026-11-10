@@ -48,6 +48,15 @@ test('checkAgent reports reachable and unreachable hosts', async () => {
   assert.equal((await checkAgent({ id: 'x', type: 'x', options: {} })).ok, false);
 });
 
+test('checkAgent: an OpenClaw WebSocket agent (options.url, no baseUrl) is checked at its gateway address', async () => {
+  const mock = await startMockAgent();
+  const ws = mock.baseUrl.replace(/^http/, 'ws');
+  assert.equal((await checkAgent({ id: 'c', type: 'openclaw', options: { url: ws } })).ok, true, 'reachable gateway, whatever its model credentials');
+  mock.server.closeAllConnections(); mock.server.close();
+  assert.equal((await checkAgent({ id: 'c', type: 'openclaw', options: { url: 'ws://127.0.0.1:1' } })).ok, false);
+  assert.match((await checkAgent({ id: 'c', type: 'openclaw', options: {} })).error ?? '', /url or baseUrl/);
+});
+
 test('history rebuilds assistant text honouring snapshots', async () => {
   const { Store } = await import('../src/server/store.ts');
   const s = new Store(':memory:');

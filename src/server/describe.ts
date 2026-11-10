@@ -70,10 +70,13 @@ export function describeAgent(a: AgentConfig) {
 
 /** Reachability only: any HTTP answer (even 401 or 404) means the host and port are up. */
 export async function checkAgent(a: AgentConfig): Promise<{ ok: boolean; status?: number; ms: number; error?: string }> {
-  const target = safeUrl(a.options?.baseUrl);
+  // A WebSocket connector (OpenClaw with options.url) has no baseUrl: check its gateway address over plain HTTP, where any answer
+  // (even 426 Upgrade Required or 404) means the gateway is up. This is independent of the gateway's own model credentials.
+  const target = safeUrl(a.options?.baseUrl)
+    ?? (a.type === 'openclaw' ? safeUrl(a.options?.url)?.replace(/^ws(s?):/, 'http$1:') : undefined);
   const started = Date.now();
   if (a.type === 'demo') return { ok: true, ms: 0 }; // runs inside the hub
-  if (!target) return { ok: false, ms: 0, error: 'no baseUrl configured' };
+  if (!target) return { ok: false, ms: 0, error: a.type === 'openclaw' ? 'no url or baseUrl configured' : 'no baseUrl configured' };
   try {
     const res = await guardedFetch(target, { method: 'GET', signal: AbortSignal.timeout(4000) });
     await res.body?.cancel();

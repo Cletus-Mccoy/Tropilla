@@ -320,12 +320,15 @@
       const first = document.querySelector('#homecards .hc');
       if (!first.querySelector('.hcs')?.textContent) throw new Error('a card shows no state');
       if (!first.querySelector('button')) throw new Error('a card has no New chat button');
-      const sw = document.querySelector('.boardsw input'); if (!sw || sw.checked) throw new Error('the Board switch is missing or on by default');
-      sw.click(); await waitFor('the board', () => !!document.querySelector('#homecards.board .bcol'));
+      if (document.querySelector('.boardsw')) throw new Error('the old Board checkbox is still there');
+      if (document.querySelectorAll('.homeseg button').length !== 3) throw new Error('Agents, Board and Timeline are not one segmented control');
+      document.querySelector('.homeseg [data-view=board]').click(); await waitFor('the board', () => !!document.querySelector('#homecards.board .bcol'));
       if (document.querySelectorAll('#homecards .bcol').length !== 3) throw new Error('the board does not have three columns');
       if (document.querySelectorAll('#homecards .bcol .hc').length !== document.querySelectorAll('#agent option').length) throw new Error('the board lost or duplicated a card');
       const b = document.querySelector('#homecards').getBoundingClientRect(); if (b.right > innerWidth + 1 || b.left < -1) throw new Error('the board goes off screen');
-      sw.click(); await waitFor('the cards again', () => !document.querySelector('#homecards.board'));
+      for (const h of document.querySelectorAll('#homecards .bcol h3')) if (getComputedStyle(h).textAlign !== 'center') throw new Error('a board column header is not centred');
+      const ws = [...document.querySelectorAll('#homecards .bcol')].map((c) => Math.round(c.getBoundingClientRect().width)); if (Math.max(...ws) - Math.min(...ws) > 2) throw new Error('the board columns are uneven: ' + ws);
+      document.querySelector('.homeseg [data-view=cards]').click(); await waitFor('the cards again', () => !document.querySelector('#homecards.board'));
       document.querySelector('.homeseg [data-view=timeline]').click(); await waitFor('the timeline', () => !!document.querySelector('#homecards.timeline select'));
       const tl = document.querySelector('#homecards').getBoundingClientRect(); if (tl.right > innerWidth + 1 || tl.left < -1) throw new Error('the timeline goes off screen');
       document.querySelector('.homeseg [data-view=cards]').click(); await waitFor('the cards after the timeline', () => document.querySelectorAll('#homecards .hc').length > 0);

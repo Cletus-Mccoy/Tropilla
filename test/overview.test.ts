@@ -71,9 +71,12 @@ test('/api/overview: an agent whose last run failed is marked failed', async () 
 });
 
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
-test('the home page: cards with state, last activity and today numbers, an optional board remembered in the browser, off by default', () => {
+test('the home page: cards with state, last activity and today numbers (replies, tokens), Agents | Board | Timeline as one remembered tab choice', () => {
   assert.match(html, /async function drawHome\(\)[\s\S]*\/api\/overview/);
-  assert.match(html, /store\.get\('homeBoard'\) === '1'/);
+  assert.match(html, /\['cards', 'Agents'\], \['board', 'Board'\], \['timeline', 'Timeline'\]/);
+  assert.match(html, /function homeViewNow\(\)[\s\S]*homeBoard[\s\S]*store\.set\('homeView', 'board'\)/, 'the old checkbox preference migrates to the Board tab');
+  assert.doesNotMatch(html, /type = 'checkbox'; cb\.checked = store\.get\('homeBoard'\)/, 'no loose checkbox');
+  assert.match(html, /tokens`/); assert.doesNotMatch(html, /\$\{o\.tokPerSec\}/, 'tok/s lives in the Usage tab only');
   assert.match(html, /\['idle', 'Idle'\], \['running', 'Running'\], \['attn', 'Needs attention'\]/);
   assert.match(html, /'replies'\} today/); assert.match(html, /'Last run failed'/); assert.match(html, /'Unreachable'/);
   assert.match(html, /nb\.onclick = \(e\) => \{ e\.stopPropagation\(\); startChatWith/, 'the New chat button does not also open the last chat');
@@ -104,8 +107,8 @@ test('/api/activity: runs and new chats land on the timeline with no message tex
   } finally { h.close(); a.close(); b.close(); }
 });
 
-test('the home page has an Agents / Timeline switch; the timeline groups by day, filters by agent and pages', () => {
-  assert.match(html, /\['cards', 'Agents'\], \['timeline', 'Timeline'\]/);
+test('the home page has an Agents | Board | Timeline switch; the timeline groups by day, filters by agent and pages', () => {
+  assert.match(html, /\['board', 'Board'\], \['timeline', 'Timeline'\]/);
   assert.match(html, /async function loadTimeline\(more\)[\s\S]*\/api\/activity/);
   assert.match(html, /Load more/); assert.match(html, /All agents/);
 });

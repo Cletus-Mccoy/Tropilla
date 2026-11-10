@@ -18,18 +18,18 @@ The landing view becomes a grid of one card per agent, replacing the empty "new 
 - **state**: Idle, Running (with the chat title and elapsed time), or Unreachable (from the existing
   reachability check, with the reason on hover);
 - **last activity**: relative time and the title of the last chat;
-- one line of today's numbers: replies and average tok/s (from `message_stats`, estimated values marked `~`);
+- one line of today's numbers: replies and token volume today (prompt plus output tokens from `message_stats`, estimated values marked `~`); tok/s lives in the Usage tab only;
 - actions: **New chat** (starts a chat with this agent) and a click on the card opens its latest chat.
 
 Nothing else: no sparklines, no per-card token totals (those live in Settings, Usage). Cards are ordered by
 last activity; running agents stay first. No new tables: state comes from the run registry and
-`message_stats`. `GET /api/overview` returns `[{agentId, state, runningThread?, lastThread?, lastAt?, repliesToday, tokPerSec?}]`.
+`message_stats`. `GET /api/overview` returns `[{agentId, state, runningThread?, lastThread?, lastAt?, repliesToday, tokens?, estimated?}]`.
 
 ### 2. Board toggle (optional, 0.10.5)
 
-A switch on the home header changes the cards into columns: **Idle / Running / Needs attention**
-(unreachable or last run failed), with the same cards inside. It is a view of the same data, remembered in
-the browser, off by default. It is not a task board: Tropilla does not own tasks (Ticky and similar do).
+A **Board** tab in the home header, next to Agents and Timeline in one segmented control, changes the cards into columns: **Idle / Running / Needs attention**
+(unreachable or last run failed), with the same cards inside. It is a view of the same data, the choice of tab is
+remembered in the browser (Agents is the default; the 0.10.5 checkbox preference moves to this tab). It is not a task board: Tropilla does not own tasks (Ticky and similar do).
 
 ### 3. Activity timeline (0.10.6)
 

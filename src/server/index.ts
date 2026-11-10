@@ -408,7 +408,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
             agentId: a.id, state: runningT ? 'running' : n?.lastStatus && n.lastStatus !== 'ok' && n.lastStatus !== 'cancelled' ? 'failed' : 'idle',
             ...(runningT ? { runningThread: { id: runningT.id, title: runningT.title }, runningSince: runStartedAt.get(runningT.id) ?? Date.now() } : {}),
             ...(lastT ? { lastThread: { id: lastT.id, title: lastT.title }, lastAt: Math.max(lastT.lastAt, lastT.createdAt) } : {}),
-            repliesToday: n?.repliesToday ?? 0, ...(n?.tokPerSec != null ? { tokPerSec: n.tokPerSec, estimated: n.estimated } : {}),
+            repliesToday: n?.repliesToday ?? 0, ...(n?.tokens ? { tokens: n.tokens, estimated: n.estimated } : {}),
           };
         });
         const rank = (r: { state: string }) => (r.state === 'running' ? 0 : 1);

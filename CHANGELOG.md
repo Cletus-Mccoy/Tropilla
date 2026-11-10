@@ -2,6 +2,13 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.10.8
+
+- **Home: Agents | Board | Timeline** is one segmented control; the loose Board checkbox is gone. The choice is remembered in the browser, and an old "Board on" preference moves to the Board tab. Board columns are equal width with their headers centred above them (the empty column keeps its header).
+- **Cards show token volume** (for example `7 replies today · 12.4k tokens`, `~` when estimated) instead of tok/s; speed stays in the Usage tab. `GET /api/overview` now returns `tokens` and no `tokPerSec`.
+- **OpenClaw over WebSocket no longer shows Unreachable.** The reachability check only looked at `options.baseUrl`, so a gateway configured with `options.url` always failed with "no baseUrl configured". It now checks the gateway address over plain HTTP (any answer means it is up), independent of the gateway's own model credentials.
+- Long agent names truncate with an ellipsis on the card, with the full name as a tooltip.
+
 ## 0.10.7
 
 - **One favicon.** Every icon is now the whole rider and horse. Before, the 16, 32 and 48 px tab icons (and `favicon.ico`) were a cropped horse head while the 192 px and touch icons were the full picture, so a browser showed one or the other depending on which size it picked, and after a redeploy the first reload could differ from the next. The dark-mode variants and `/favicon.svg` follow the same art; `tools/make-logo.py` builds them all from one drawing.

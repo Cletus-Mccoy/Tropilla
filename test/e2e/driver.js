@@ -245,6 +245,7 @@
       type($('input'), 'where am I going'); $('send').click();
       await waitFor('the chat to exist in the project', () => threadList.some((x) => x.title.startsWith('where am I') && x.projectId === proj.id));
       if (visible($('tgtrow'))) throw new Error('the chip stays once the chat has started');
+      await waitFor('the reply to finish', finished, 30000); // the next step sends a message, which is ignored while a run is open
       await api(`/api/projects/${proj.id}`, { method: 'DELETE' }); await refreshThreads();
     });
     await step('the logo is a home link: a click opens the start state, closes modals and leaves the chat alone', async () => {

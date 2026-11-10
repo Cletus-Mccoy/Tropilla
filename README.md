@@ -1,28 +1,32 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="web/assets/logo-on-dark.png">
-    <img src="web/assets/logo-on-light.png" alt="Remuda: multi-agent harness" width="360">
+    <img src="web/assets/logo-on-light.png" alt="Tropilla: lightweight agent management" width="360">
   </picture>
 </p>
 
-# Remuda
+# Tropilla
 
-> One chat for all your AI agents, and you can see what each one is doing.
+> Lightweight agent management: one chat for all your AI agents, and you can see what each one is doing.
 
 A lightweight web UI for chatting with several AI agents, like Claude or ChatGPT in the browser, but showing what each agent is *doing*: tool calls, steps, reasoning. Each agent plugs in through a small **connector** that translates its native stream into one event model ([AG-UI](https://docs.ag-ui.com/concepts/events)-style).
 
-Status: early prototype. Working name.
+Status: early prototype.
+
+## Name
+
+**Tropilla** is the troop of horses that travels together behind a lead mare wearing a bell, the *madrina*. It succeeds the working name Remuda (which other projects in the same space use). Environment variables are `TROPILLA_*`; the previous `REMUDA_*` names keep working as deprecated aliases, and the older `AGENT_HUB_*` names still win when set. The artwork is the owner's and may be regenerated later; the name lives in one constant per side (`src/core/product.ts`, `PRODUCT_NAME` in `web/index.html`).
 
 ## Quick start
 
 ```sh
 cp config.example.json config.json      # edit: your agents and keys
-export REMUDA_TOKEN=$(openssl rand -hex 24)
-docker build -t remuda .
+export TROPILLA_TOKEN=$(openssl rand -hex 24)
+docker build -t tropilla .
 docker run --rm -p 127.0.0.1:8787:8787 \
-  -e REMUDA_TOKEN -e HERMES_API_KEY \
-  -v "$PWD/config.json:/config/config.json:ro" -v remuda-data:/data remuda
-# open http://127.0.0.1:8787/?token=$REMUDA_TOKEN
+  -e TROPILLA_TOKEN -e HERMES_API_KEY \
+  -v "$PWD/config.json:/config/config.json:ro" -v tropilla-data:/data tropilla
+# open http://127.0.0.1:8787/?token=$TROPILLA_TOKEN
 ```
 
 Without Docker: Node >= 22.18, `npm install`, `npm start config.json`.

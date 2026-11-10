@@ -249,7 +249,7 @@ test('the title request respects data minimisation and carries no tools', async 
 });
 
 test('an older database gets the title columns in place and its chats count as default-titled', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'remuda-title-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tropilla-title-'));
   try {
     const old = new DatabaseSync(join(dir, 'hub.db'));
     old.exec(`CREATE TABLE threads (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL, project_id TEXT);

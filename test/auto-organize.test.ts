@@ -260,7 +260,7 @@ test('settings: the toggle defaults to off, the threshold to 90, both persist, a
 });
 
 test('after a restart the backlog is worked through, and chats already checked are not asked about again', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'remuda-auto-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tropilla-auto-'));
   try {
     let store = new Store(dir);
     store.createProject('p-back', 'Backups'); store.createProject('p-net', 'Networking');
@@ -326,7 +326,7 @@ test('an Organize job is refused while a background call is in flight, and the w
 });
 
 test('an existing database is migrated in place: chats keep working and become eligible', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'remuda-mig-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tropilla-mig-'));
   try {
     const old = new DatabaseSync(join(dir, 'hub.db'));
     old.exec(`CREATE TABLE threads (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL, project_id TEXT);

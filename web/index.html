@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Remuda</title>
+<title>Tropilla</title>
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16.png">
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
@@ -11,14 +11,14 @@
 <link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" href="/assets/favicon-light-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/assets/favicon-192.png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
-<meta name="theme-color" content="#2563eb">
+<meta name="theme-color" content="#0f6b69">
 <style>
   :root {
-    --bg:#ffffff; --fg:#1b1d21; --mut:#6b7280; --line:#e6e8ec; --acc:#2563eb; --acc-fg:#fff; --card:#f5f6f8; --side:#f0f1f4;
+    --bg:#ffffff; --fg:#1b1d21; --mut:#6b7280; --line:#e6e8ec; --acc:#0f6b69; --acc-fg:#fff; --card:#f5f6f8; --side:#f0f1f4;
     --code:#f1f3f5; --ok:#16a34a; --bad:#dc2626; --shadow:0 1px 2px rgba(0,0,0,.06), 0 4px 14px rgba(0,0,0,.05);
   }
   @media (prefers-color-scheme: dark) { :root {
-    --bg:#121418; --fg:#e7e8ea; --mut:#9aa1ad; --line:#272b32; --acc:#6ea0ff; --acc-fg:#0b0d10; --card:#1a1d23; --side:#0e1014;
+    --bg:#121418; --fg:#e7e8ea; --mut:#9aa1ad; --line:#272b32; --acc:#5ecfc4; --acc-fg:#04201e; --card:#1a1d23; --side:#0e1014;
     --code:#1e2229; --ok:#4ade80; --bad:#f87171; --shadow:0 1px 2px rgba(0,0,0,.4), 0 4px 14px rgba(0,0,0,.3);
   } }
   * { box-sizing:border-box; }
@@ -280,7 +280,7 @@
 </head>
 <body>
 <aside>
-  <div class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/mark-on-dark.png"><img class="brandmark" src="/assets/mark-on-light.png" alt="" width="71" height="32"></picture><span class="bn"><span data-product>Remuda</span><small>Multi-agent harness</small></span></div>
+  <div class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/mark-on-dark.png"><img class="brandmark" src="/assets/mark-on-light.png" alt="" width="71" height="32"></picture><span class="bn"><span data-product>Tropilla</span><small data-tagline>Lightweight agent management</small></span></div>
   <div class="sidenav">
     <button id="srchbtn" class="navbtn" title="Search chats (Ctrl+K or /)" aria-label="Search chats"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
     <button id="setbtn" class="navbtn" title="Settings: connectors, management LLM, projects" aria-label="Settings"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6"/></svg><span>Settings</span></button>
@@ -324,7 +324,7 @@
       <label class="chk"><input type="checkbox" id="mgOn"> Enabled</label>
       <label class="fld">Base URL (ends in /v1)<input id="mgUrl" placeholder="http://litellm.example:4000/v1" autocomplete="off" spellcheck="false"></label>
       <label class="fld">Model<input id="mgModel" placeholder="a small, cheap model" autocomplete="off" spellcheck="false"></label>
-      <label class="fld">Key env var (its name only, never the key)<input id="mgEnv" placeholder="REMUDA_MANAGER_KEY" autocomplete="off" spellcheck="false"></label>
+      <label class="fld">Key env var (its name only, never the key)<input id="mgEnv" placeholder="TROPILLA_MANAGER_KEY" autocomplete="off" spellcheck="false"></label>
       <div class="sub" id="mgKey"></div>
       <label class="fld">Characters sent per message<input id="mgMax" type="number" min="50" max="4000" step="50"></label>
       <div class="asec" id="agSec">
@@ -388,14 +388,16 @@
   </div></footer>
 </div>
 <div id="login"><form id="loginform">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="/assets/logo-on-dark.png"><img class="loginmark" src="/assets/logo-on-light.png" alt="Remuda: multi-agent harness"></picture><strong style="font-size:18px">Sign in</strong>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="/assets/logo-on-dark.png"><img class="loginmark" src="/assets/logo-on-light.png" alt="Tropilla: lightweight agent management"></picture><strong style="font-size:18px">Sign in</strong>
   <span style="color:var(--mut)">Enter the access token for this hub.</span>
   <input id="tokenin" type="password" placeholder="Access token" autocomplete="current-password" required>
   <button class="primary">Sign in</button><span id="loginerr" class="err"></span>
 </form></div>
 <script>
-const PRODUCT_NAME = 'Remuda'; // the one place in the page that spells the product name; src/core/product.ts is the server's
+const PRODUCT_NAME = 'Tropilla'; // the one place in the page that spells the product name; src/core/product.ts is the server's
+const TAGLINE = 'Lightweight agent management';
 for (const n of document.querySelectorAll('[data-product]')) n.textContent = PRODUCT_NAME;
+for (const n of document.querySelectorAll('[data-tagline]')) n.textContent = TAGLINE;
 const $ = (id) => document.getElementById(id);
 const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
                 set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
@@ -673,7 +675,7 @@ function clearLog(agent) { $('msgs').replaceChildren(); els = { agent: agent ?? 
 function logoPic() { // the wordmark; the light-line variant on dark themes (the page follows prefers-color-scheme)
   const pic = document.createElement('picture'), src = document.createElement('source'), img = new Image();
   src.media = '(prefers-color-scheme: dark)'; src.srcset = '/assets/logo-on-dark.png';
-  img.src = '/assets/logo-on-light.png'; img.alt = 'Remuda: multi-agent harness'; img.className = 'herologo';
+  img.src = '/assets/logo-on-light.png'; img.alt = 'Tropilla: lightweight agent management'; img.className = 'herologo';
   pic.append(src, img); return pic;
 }
 function newChat(projectId) {

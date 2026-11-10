@@ -5,7 +5,7 @@ An LLM connection the hub uses for its own housekeeping, separate from the agent
 ## Recommendation
 
 - **Not a connector.** Connectors run chats and stream events. The management LLM never runs a chat, has no tools and returns a suggestion. It has its own config block (`manager`) and its own interface in `src/core/manager.ts`, so nothing in the connector contract changes.
-- **OpenAI-compatible endpoint only.** `baseUrl` (with `/v1`), `model`, `apiKeyEnv`. In the homelab that is LiteLLM with a **dedicated virtual key** for Remuda, so its usage is visible and revocable on its own, and a small, cheap model rather than the big agent model.
+- **OpenAI-compatible endpoint only.** `baseUrl` (with `/v1`), `model`, `apiKeyEnv`. In the homelab that is LiteLLM with a **dedicated virtual key** for Tropilla, so its usage is visible and revocable on its own, and a small, cheap model rather than the big agent model.
 - **Key by reference.** The config holds the *name* of an env var (`apiKeyEnv`), never the key, and nothing key-like goes into the SQLite database. The homelab role renders that env var from a vault variable name, the same way the agent connectors do.
 - **Off by default.** No `manager` block, or `enabled: false`, means the routes answer 503 and the UI shows no management buttons. Nothing is sent anywhere until the owner turns it on.
 - **Data minimisation.** A task gets only what it needs: the chat title and the first few turns, each cut to `maxChars` (default 400), plus project *names*. No tool output, no reasoning, no other chats, no credentials. Say so in the UI next to the switch.

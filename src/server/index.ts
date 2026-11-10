@@ -8,7 +8,7 @@ import { builtinConnectors } from '../connectors/index.ts';
 import { isLoopback, loadConfig, type HubConfig, type ManagerConfig } from '../core/config.ts';
 import type { Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
-import { makeManager, type Manager } from '../core/manager.ts';
+import { makeManager, managerKey, type Manager } from '../core/manager.ts';
 import { checkAgent, describeAgent } from './describe.ts';
 import { PRODUCT_NAME } from '../core/product.ts';
 import { AutoOrganizer, type AutoOptions } from './auto-organize.ts';
@@ -61,7 +61,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const e = effectiveManager();
     return {
       enabled: !!e && e.enabled !== false, baseUrl: e?.baseUrl ?? '', model: e?.model ?? '', apiKeyEnv: e?.apiKeyEnv ?? '', maxChars: e?.maxChars ?? 400,
-      keySet: !!(e?.apiKeyEnv && process.env[e.apiKeyEnv]), ready: !!manager, source: savedManager() ? 'saved' : cfg.manager ? 'config' : 'none',
+      keySet: !!managerKey(e?.apiKeyEnv), ready: !!manager, source: savedManager() ? 'saved' : cfg.manager ? 'config' : 'none',
       autoOrganize: autoSettings().enabled, autoTitle: autoSettings().titles, autoThreshold: Math.round(autoSettings().threshold * 100),
       auto: { busy: auto.busy, moved: auto.stats.moved, renamed: auto.stats.renamed, failed: auto.stats.failed, checked: auto.stats.checked, backoffUntil: auto.backoffUntil },
     };

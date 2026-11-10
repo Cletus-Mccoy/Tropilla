@@ -49,10 +49,23 @@ export function parseJsonObject(text: string): Record<string, unknown> | undefin
   try { return JSON.parse(m[0]) as Record<string, unknown>; } catch { return undefined; }
 }
 
+/** The management LLM key's default variable, and the previous default that keeps working. */
+export const DEFAULT_KEY_ENV = 'TROPILLA_MANAGER_KEY';
+export const DEPRECATED_KEY_ENV = 'REMUDA_MANAGER_KEY';
+
+/**
+ * The key for a configured variable name. TROPILLA_MANAGER_KEY is the default; when it is named (or nothing is named) and only the
+ * deprecated REMUDA_MANAGER_KEY is set, that one is used, so a deployment that has not renamed its variable keeps working.
+ */
+export function managerKey(name: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (!name) return env[DEFAULT_KEY_ENV] ?? env[DEPRECATED_KEY_ENV] ?? undefined;
+  return env[name] ?? (name === DEFAULT_KEY_ENV ? env[DEPRECATED_KEY_ENV] : undefined);
+}
+
 export function makeManager(cfg: ManagerConfig, env = process.env): Manager | undefined {
   if (cfg.enabled === false) return undefined;
   const base = cfg.baseUrl.replace(/\/$/, '');
-  const key = cfg.apiKeyEnv ? env[cfg.apiKeyEnv] : undefined;
+  const key = managerKey(cfg.apiKeyEnv, env);
   const max = cfg.maxChars ?? 400;
   const clip = (s: string) => (s.length > max ? `${s.slice(0, max)}…` : s);
 

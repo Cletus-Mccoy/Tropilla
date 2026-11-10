@@ -1,4 +1,4 @@
-# AGENTS.md — remuda
+# AGENTS.md — tropilla
 
 Instructions for every coding agent working here (Claude Code via `@AGENTS.md` in `CLAUDE.md`, Codex, Copilot, Cursor).
 
@@ -28,7 +28,7 @@ A deployment-agnostic web UI for chatting with several AI agents, with per-agent
 
 ## Commands
 
-`npm install`, `npm run typecheck`, `npm test`, `npm start config.json`, `docker build -t remuda .`
+`npm install`, `npm run typecheck`, `npm test`, `npm start config.json`, `docker build -t tropilla .`
 
 ## Workflow
 

@@ -1,17 +1,17 @@
 # Example only. Copy to docker-compose.yml, copy config.example.json to config.json
 # (both are yours to edit; config.json is gitignored), then: docker compose up -d --build
 services:
-  remuda:
+  tropilla:
     build: .
     ports:
       - "127.0.0.1:8787:8787"   # put your own reverse proxy / VPN in front for remote access
     environment:
-      REMUDA_TOKEN: "${REMUDA_TOKEN:?set a long random token}"
+      TROPILLA_TOKEN: "${TROPILLA_TOKEN:?set a long random token}"
       HERMES_API_KEY: "${HERMES_API_KEY:-}"
     volumes:
       - ./config.json:/config/config.json:ro
-      - remuda-data:/data
+      - tropilla-data:/data
     restart: unless-stopped
 
 volumes:
-  remuda-data:
+  tropilla-data:

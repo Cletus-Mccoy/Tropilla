@@ -1,0 +1,6 @@
+# Artwork
+
+- `tropilla-logo-original.jpg`: the logo supplied by the owner (1408 x 768, flat teal art on an off-white background: a rider on a galloping horse whose lasso turns into a small network graph, the word *Tropilla* and the tagline *Lightweight agent management*). It is the only source: every image in `web/assets/` is derived from it by `tools/make-logo.py` (Pillow and numpy; run `python3 tools/make-logo.py docs/assets/tropilla-logo-original.jpg`). The owner may regenerate the artwork later; replace this file and rerun the script.
+- Derived files in `web/assets/`: `logo-on-light.png` and `logo-on-dark.png` (mark, wordmark and tagline), `mark-on-light.png` and `mark-on-dark.png` (rider, horse and lasso graph without text), `favicon-16/32/48/192.png`, `favicon-light-16/32/48.png` (a light square for dark browser themes), `favicon.ico` and `apple-touch-icon.png`. The favicon is the rider and horse silhouette; the lasso graph and the whole mark were tried and read worse at 16 to 32 px.
+- Colours: teal `#0f6b69` on light backgrounds (6.3:1 against white) and `#5ecfc4` on dark ones (more than 9:1 against the dark surface); the same two are the interface accent.
+- No fonts are bundled: the text in the logo is part of the supplied artwork.

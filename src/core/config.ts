@@ -1,4 +1,4 @@
-import { ENV_PREFIX, LEGACY_ENV_PREFIX } from './product.ts';
+import { DEPRECATED_ENV_PREFIX, ENV_PREFIX, LEGACY_ENV_PREFIX } from './product.ts';
 import { readFileSync } from 'node:fs';
 import type { AgentConfig } from './connector.ts';
 
@@ -31,8 +31,9 @@ export type ManagerConfig = {
 
 const DEFAULTS = { host: '127.0.0.1', port: 8787, dataDir: './data', allowedHosts: [] as string[] };
 
-/** <PREFIX>_<NAME>; the old AGENT_HUB_<NAME> still works and wins when set, so existing deployments keep running. */
-const envVar = (env: NodeJS.ProcessEnv, name: string): string | undefined => env[`${LEGACY_ENV_PREFIX}_${name}`] ?? env[`${ENV_PREFIX}_${name}`];
+/** TROPILLA_<NAME>; the previous name's REMUDA_<NAME> still works (deprecated), and the oldest AGENT_HUB_<NAME> still works and wins when set, so existing deployments keep running. */
+const envVar = (env: NodeJS.ProcessEnv, name: string): string | undefined =>
+  env[`${LEGACY_ENV_PREFIX}_${name}`] ?? env[`${ENV_PREFIX}_${name}`] ?? env[`${DEPRECATED_ENV_PREFIX}_${name}`];
 
 export function loadConfig(path: string | undefined, env = process.env): HubConfig {
   const file = path ?? envVar(env, 'CONFIG');

@@ -60,7 +60,7 @@ test('web/assets is served without a token, only for flat allow-listed names', a
   for (const bad of ['/assets/nope.png', '/assets/logo.txt', '/assets/Logo-on-light.png', '/assets/../package.json', '/assets/%2e%2e%2fpackage.json', '/assets/..%2fpackage.json', '/assets/sub/mark-on-light.png', '/assets/.hidden.png', '/assets/', '/assets']) {
     const x = await fetch(base + bad);
     assert.notEqual(x.status, 200, `${bad} is not served`);
-    assert.ok(!(await x.text()).includes('"name": "remuda"'), `${bad} leaks nothing`);
+    assert.ok(!(await x.text()).includes('"name": "tropilla"'), `${bad} leaks nothing`);
   }
   assert.notEqual((await fetch(`${base}/assets/mark-on-light.png`, { method: 'POST' })).status, 200, 'GET and HEAD only');
   close();
@@ -77,17 +77,17 @@ test('the page has the favicon links, the mark in the sidebar header and the wor
   const brand = between('<div class="brand">', '</div>');
   assert.match(brand, /<source media="\(prefers-color-scheme: dark\)" srcset="\/assets\/mark-on-dark\.png">/);
   assert.match(brand, /<img class="brandmark" src="\/assets\/mark-on-light\.png"/);
-  assert.match(brand, /<span class="bn"><span data-product>Remuda<\/span><small>Multi-agent harness<\/small><\/span>/, 'the name and tagline stay next to the mark');
-  assert.match(html, /function logoPic\(\)[\s\S]*prefers-color-scheme: dark[\s\S]*logo-on-dark\.png[\s\S]*logo-on-light\.png[\s\S]*Remuda: multi-agent harness/);
+  assert.match(brand, /<span class="bn"><span data-product>Tropilla<\/span><small data-tagline>Lightweight agent management<\/small><\/span>/, 'the name and tagline stay next to the mark');
+  assert.match(html, /function logoPic\(\)[\s\S]*prefers-color-scheme: dark[\s\S]*logo-on-dark\.png[\s\S]*logo-on-light\.png[\s\S]*Tropilla: lightweight agent management/);
   assert.match(html, /hero\.append\(logoPic\(\), el\('h1'/, 'the landing state shows the wordmark');
   const login = between('<div id="login">', '</form>');
-  assert.match(login, /srcset="\/assets\/logo-on-dark\.png"[\s\S]*src="\/assets\/logo-on-light\.png" alt="Remuda: multi-agent harness"/);
+  assert.match(login, /srcset="\/assets\/logo-on-dark\.png"[\s\S]*src="\/assets\/logo-on-light\.png" alt="Tropilla: lightweight agent management"/);
   assert.ok(!html.includes('class="logo"'), 'the placeholder R badge is gone');
 });
 
 test('the README opens with the centred wordmark, switching with the colour scheme', () => {
-  const top = readme.slice(0, readme.indexOf('# Remuda'));
+  const top = readme.slice(0, readme.indexOf('# Tropilla'));
   assert.match(top, /<p align="center">/);
   assert.match(top, /<source media="\(prefers-color-scheme: dark\)" srcset="web\/assets\/logo-on-dark\.png">/);
-  assert.match(top, /<img src="web\/assets\/logo-on-light\.png" alt="Remuda: multi-agent harness"/);
+  assert.match(top, /<img src="web\/assets\/logo-on-light\.png" alt="Tropilla: lightweight agent management"/);
 });

@@ -1,5 +1,5 @@
 FROM node:22-alpine AS base
-LABEL org.opencontainers.image.title="remuda" \
+LABEL org.opencontainers.image.title="tropilla" \
       org.opencontainers.image.description="Lightweight web UI to chat with multiple AI agents, with per-agent connectors that show live progress" \
       org.opencontainers.image.licenses="Apache-2.0"
 WORKDIR /app
@@ -12,10 +12,10 @@ COPY web ./web
 
 RUN mkdir -p /data && chown node:node /data
 USER node
-ENV REMUDA_HOST=0.0.0.0 \
-    REMUDA_PORT=8787 \
-    REMUDA_DATA_DIR=/data \
-    REMUDA_CONFIG=/config/config.json
+ENV TROPILLA_HOST=0.0.0.0 \
+    TROPILLA_PORT=8787 \
+    TROPILLA_DATA_DIR=/data \
+    TROPILLA_CONFIG=/config/config.json
 VOLUME ["/data"]
 EXPOSE 8787
 

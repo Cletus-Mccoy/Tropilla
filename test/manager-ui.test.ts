@@ -92,7 +92,7 @@ test('settings: PUT validates, saves, takes effect at once, and reports whether 
 });
 
 test('settings are saved in the store (so they survive a restart) and override the config file', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'remuda-ui-'));
+  const dir = mkdtempSync(join(tmpdir(), 'tropilla-ui-'));
   try {
     const store = new Store(dir);
     const h = await hub({ store, manager: { enabled: false, baseUrl: 'http://file.example/v1', model: 'from-file' } });

@@ -34,10 +34,10 @@ test('automatic renames raise a toast with Undo and can be undone from the heade
 });
 
 test('the product name is spelled out in one place per side, so a rename is a small change', () => {
-  assert.match(html, /const PRODUCT_NAME = 'Remuda';/);
+  assert.match(html, /const PRODUCT_NAME = 'Tropilla';/);
   assert.match(html, /querySelectorAll\('\[data-product\]'\)/);
   assert.match(html, /\+ PRODUCT_NAME;/, 'the tab title uses the constant');
   const server = readFileSync(new URL('../src/core/product.ts', import.meta.url), 'utf8');
-  assert.match(server, /export const PRODUCT_NAME = 'Remuda';/);
+  assert.match(server, /export const PRODUCT_NAME = 'Tropilla';/);
   assert.match(readFileSync(new URL('../src/server/index.ts', import.meta.url), 'utf8'), /PRODUCT_NAME\.toLowerCase\(\)\} listening on/);
 });

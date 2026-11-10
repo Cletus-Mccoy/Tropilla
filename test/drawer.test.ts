@@ -29,3 +29,9 @@ test('the version shows in Settings and on the sign-in screen; a newer release a
   assert.match(html, /`Version \$\{u\.latest\} is available · `/);
   assert.match(html, /a\.rel = 'noopener noreferrer'/, 'the release-notes link does not leak the opener');
 });
+
+test('a connector card is one table: the explanation sits on the history row as a tooltip, Appearance is a labelled row, and no loose sentence repeats a row', () => {
+  assert.doesNotMatch(html, /if \(c\.note\) card\.append\(el\('div', 'sub', c\.note\)\)/, 'no loose note under the card');
+  assert.match(html, /if \(k === 'history' && c\.note\) \{ const i = el\('span', 'info', 'ⓘ'\)/);
+  assert.match(html, /ap\.append\(el\('td', '', 'Appearance'\), apv\); kv\.append\(ap\)/);
+});

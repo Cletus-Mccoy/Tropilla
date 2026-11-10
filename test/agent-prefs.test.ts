@@ -72,7 +72,7 @@ test('the page uses one colour source everywhere and offers an Appearance row wi
   assert.match(html, /const colorOf = \(id\) => agents\.find\(\(a\) => a\.id === id\)\?\.color \|\| `hsl\(\$\{hue\(id\)\} 55% 45%\)`/);
   assert.match(html, /dot\.style\.background = colorOf\(agentId\)/, 'the chat list marker');
   assert.match(html, /e\.style\.background = c; if \(c\[0\] === '#'\) e\.style\.color = textOn\(c\)/, 'avatars: sidebar, home cards, header, picker');
-  assert.match(html, /function appearance\(c\)/); assert.match(html, /card\.append\(appearance\(c\)\)/);
+  assert.match(html, /function appearance\(c\)/); assert.match(html, /apv\.append\(appearance\(c\)\)/);
   assert.match(html, /contrast \$\{r\.toFixed\(1\)\}:1, 4\.5:1 needed/);
   assert.match(html, /reset\.onclick = \(\) => save\(\{ color: null, name: null \}\)/);
   assert.match(html, /setAttribute\('aria-pressed', String\(cur === hx\)\)/, 'the chosen swatch is announced');

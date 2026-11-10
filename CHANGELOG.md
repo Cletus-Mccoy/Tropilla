@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.9.7
+
+- **Connector cards read as one table:** the loose sentence under a card ("Agent Zero keeps its own memory per chat.", and the same kind of note on the Hermes, OpenClaw and demo cards) is gone; its explanation is now an info mark (ⓘ) with a tooltip on the **history** row it explains. **Appearance** is a labelled row in the same label column as history, baseUrl and the rest.
+
 ## 0.9.6
 
 - **Settings restructured:** tabs are now **General**, Connectors, Wrangler, Usage and **Security**. General holds the app settings (show generation stats, auto-scroll, check for updates, how long to keep stats and Clear stats); Usage only shows numbers; the footer keeps just the version.

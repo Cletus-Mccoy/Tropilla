@@ -1,6 +1,6 @@
 {
   "name": "tropilla",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "description": "Lightweight web UI to chat with multiple AI agents, with per-agent connectors that surface live progress (tool calls, steps, reasoning).",
   "private": true,
   "type": "module",

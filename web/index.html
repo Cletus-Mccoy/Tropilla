@@ -73,6 +73,8 @@
   .tabs [role=tab][aria-selected=true] { color:var(--fg); border-bottom-color:var(--acc); }
   .mbody[hidden], .mfoot[hidden] { display:none; }
   #mgSrc:empty { display:none; }
+  .info { color:var(--mut); cursor:help; font-size:12px; border-radius:50%; } .info:hover, .info:focus-visible { color:var(--acc); }
+  table.kv tr.aprow td { padding-top:8px; vertical-align:middle; word-break:normal; } table.kv tr.aprow > td:first-child { padding-top:8px; } .aprow .appear { border-top:0; padding-top:0; }
   .tkform { display:flex; flex-wrap:wrap; gap:8px; align-items:center; } .tkform input[type=text], .tkform input:not([type]) { flex:1 1 180px; min-width:0; } .tkform select { width:auto; }
   .tkshown { padding:12px 14px; border:2px solid var(--acc); border-radius:12px; background:color-mix(in srgb, var(--acc) 9%, var(--bg)); display:flex; flex-direction:column; gap:8px; } .tkshown[hidden] { display:none; }
   .tkrow { display:flex; gap:8px; align-items:center; } .tkrow code { flex:1; min-width:0; overflow-wrap:anywhere; padding:8px 10px; border-radius:8px; background:var(--card); border:1px solid var(--line); font-size:13px; user-select:all; } .tkshown .ghost { align-self:flex-start; }
@@ -1607,8 +1609,12 @@ async function renderConnectors() {
     const chips = el('div', 'chips'); for (const s of c.streams) chips.append(el('span', 'chip', s));
     const kv = el('table', 'kv');
     const rows = [['history', c.history === 'none' ? 'agent keeps its own session' : 'hub resends the conversation'], ...Object.entries(c.settings), ...Object.entries(c.credentials).map(([k, v]) => [k, v ? 'set (hidden)' : 'not set'])];
-    for (const [k, v] of rows) { const tr = el('tr'); tr.append(el('td', '', k), el('td', '', String(v))); kv.append(tr); }
-    card.append(hd, chips, kv); if (c.note) card.append(el('div', 'sub', c.note)); card.append(appearance(c)); list.append(card);
+    for (const [k, v] of rows) {
+      const tr = el('tr'), val = el('td', '', String(v)); tr.append(el('td', '', k), val); kv.append(tr);
+      if (k === 'history' && c.note) { const i = el('span', 'info', 'ⓘ'); i.tabIndex = 0; i.title = c.note; i.setAttribute('aria-label', c.note); val.append(' ', i); } // the explanation lives on the row it belongs to, not as a loose sentence under the card
+    }
+    const ap = el('tr', 'aprow'), apv = el('td'); apv.append(appearance(c)); ap.append(el('td', '', 'Appearance'), apv); kv.append(ap); // the same label column as the settings
+    card.append(hd, chips, kv); list.append(card);
     const check = async () => { badge.className = 'badge'; badge.textContent = 'checking…';
       try { const x = await (await api(`/api/connectors/${c.id}/check`)).json();
         badge.className = 'badge ' + (x.ok ? 'ok' : 'bad'); badge.textContent = x.ok ? `reachable · ${x.ms} ms` : `unreachable${x.error ? ' · ' + x.error : ''}`; }

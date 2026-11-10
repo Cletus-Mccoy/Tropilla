@@ -72,14 +72,36 @@ def make_logos():
 
 # The favicon: pixel boxes in the 1408 x 768 artwork (left, top, right, bottom).
 #   A: the rider and horse; B: the lasso that turns into a network graph; C: the whole mark.
-ICON_ART = {'A': (452, 200, 668, 414), 'B': (690, 150, 962, 392), 'C': None}
+#   H: the horse's head and neck only, redrawn bold for 16 and 32 px, where the whole rider is mud.
+ICON_ART = {'A': (452, 200, 668, 414), 'B': (690, 150, 962, 392), 'C': None, 'H': None}  # H is cut by HEAD_POLY
 ICON_CHOICE = os.environ.get('ICON_ART', 'A')
 
 
-def icon(size, rounded, fill=0.9, ink=PAPER, bg=TEAL, art=None):
+HEAD_POLY = [(612, 282), (640, 246), (682, 246), (682, 300), (641, 302), (634, 324), (612, 324)]  # ear, forehead, muzzle, throat, a bust-style neck
+
+
+def head_art():
+    """The horse's head and neck, smoothed at 8x and thickened a little, so the ear, the muzzle and the neck survive 16 px."""
+    k = 8
+    xs = [p[0] for p in HEAD_POLY]; ys = [p[1] for p in HEAD_POLY]
+    x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+    big = Image.fromarray(A[y0:y1, x0:x1]).resize(((x1 - x0) * k, (y1 - y0) * k), Image.LANCZOS)
+    mask = Image.new('L', big.size, 0)
+    ImageDraw.Draw(mask).polygon([((x - x0) * k, (y - y0) * k) for x, y in HEAD_POLY], fill=255)
+    solid = Image.fromarray(((np.asarray(big) > 110) * 255).astype(np.uint8))
+    solid = Image.fromarray(np.minimum(np.asarray(solid), np.asarray(mask)))
+    return np.asarray(solid.filter(ImageFilter.MaxFilter(13)))   # about one source pixel thicker on every side
+
+
+def icon(size, rounded, fill=0.92, ink=PAPER, bg=TEAL, art=None):
     """The favicon art, solid, centred in a square (rounded for tabs, plain for the apple-touch icon)."""
-    box = ICON_ART[art or ICON_CHOICE]
-    if box is None:
+    which = art or ICON_CHOICE
+    box = ICON_ART[which]
+    if which == 'H':
+        a = head_art()
+        ys, xs = np.where(a > 40)
+        a = a[ys.min(): ys.max() + 1, xs.min(): xs.max() + 1]
+    elif box is None:
         x0, y0, x1, y1 = bbox(A, MARK_BOTTOM)
         a = A[y0:y1, x0:x1]
     else:
@@ -87,6 +109,7 @@ def icon(size, rounded, fill=0.9, ink=PAPER, bg=TEAL, art=None):
         ys, xs = np.where(a > 40)
         a = a[ys.min(): ys.max() + 1, xs.min(): xs.max() + 1]
     img = Image.fromarray(((a > 110) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))  # solid, no pinholes
+
     scale = min(size * fill / img.size[0], size * fill / img.size[1])
     img = img.resize((max(1, round(img.size[0] * scale)), max(1, round(img.size[1] * scale))), Image.LANCZOS)
     canvas = Image.new('RGBA', (size, size), bg + (255,))
@@ -103,11 +126,13 @@ def icon(size, rounded, fill=0.9, ink=PAPER, bg=TEAL, art=None):
 
 if __name__ == '__main__':
     make_logos()
-    icons = {n: icon(n, True) for n in (16, 32, 48, 192)}
+    # Tabs (16, 32, 48 and the .ico) use the bold horse head; the 192 icon and the touch icon keep the whole rider.
+    icons = {n: icon(n, True, art='H') for n in (16, 32, 48)}
+    icons[192] = icon(192, True, art='A')
     for n, im in icons.items():
         save(im, f'favicon-{n}.png', quantize=False)
     for n in (16, 32, 48):  # teal art on a light square, for browsers in dark mode (the page links these with a media query)
-        save(icon(n, True, ink=TEAL, bg=(244, 245, 247)), f'favicon-light-{n}.png', quantize=False)
-    save(icon(180, False), 'apple-touch-icon.png', quantize=False)
+        save(icon(n, True, ink=TEAL, bg=(244, 245, 247), art='H'), f'favicon-light-{n}.png', quantize=False)
+    save(icon(180, False, art='A'), 'apple-touch-icon.png', quantize=False)
     icons[48].save(OUT / 'favicon.ico', format='ICO', sizes=[(16, 16), (32, 32), (48, 48)], append_images=[icons[16], icons[32]])
     print(f"favicon.ico                  {(OUT / 'favicon.ico').stat().st_size / 1024:.1f} KB")

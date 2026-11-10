@@ -27,7 +27,25 @@ export function cleanTitle(raw: unknown): string | undefined {
   return s;
 }
 
+export type ProposeProjectsInput = {
+  /** Unsorted chats, each cut to its title and first turns. */
+  chats: { id: string; title: string; turns: { role: 'user' | 'assistant'; text: string }[] }[];
+  /** Existing project names, so a proposal does not repeat one. */
+  existing: string[];
+  /** Names the user already dismissed, so they are not proposed again. */
+  dismissed: string[];
+};
+export type ProjectProposal = { name: string; description: string; members: { id: string; confidence: number }[] };
+
+/** A model's project name: one line, no markup, at most 40 characters; undefined when nothing usable. */
+export function cleanProjectName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const s = raw.split('\n')[0]!.replace(/[*_`#>]/g, '').replace(/[\s"'“”‘’«».:;,!]+$/g, '').replace(/^[\s"'“”‘’«»]+/, '').replace(/\s+/g, ' ').trim();
+  return s && s.length <= 40 ? s : undefined;
+}
+
 export interface Manager {
+  proposeProjects(input: ProposeProjectsInput, opts?: { signal?: AbortSignal }): Promise<ProjectProposal[]>;
   suggestProject(input: SuggestProjectInput, opts?: { signal?: AbortSignal }): Promise<ProjectSuggestion>;
   suggestTitle(input: SuggestTitleInput, opts?: { signal?: AbortSignal }): Promise<{ title: string | null }>;
   /** A tiny round trip, to check the URL, key and model before anything real is sent. */
@@ -42,6 +60,12 @@ const SYSTEM =
 const TITLE_SYSTEM =
   'You name chats. Answer with one JSON object and nothing else: {"title": "<a short descriptive title, at most 6 words, in the same language as the chat, no quotes, no trailing punctuation>"}. ' +
   'Describe what the chat is about, not how it starts. If you cannot tell, use {"title": null}.';
+
+const PROPOSE_SYSTEM =
+  'You group chats into new projects. Answer with one JSON object and nothing else: ' +
+  '{"proposals": [{"name": "<2 to 4 words, same language as the chats>", "description": "<one short sentence>", "members": [{"id": "<a given chat id>", "confidence": <0..1>}]}]}. ' +
+  'Only propose a project when at least three chats clearly belong together. Use each chat at most once. Never invent an id. ' +
+  'Do not repeat an existing project or a dismissed name. Answer {"proposals": []} when nothing fits.';
 
 /** The first JSON object in a model answer, tolerating code fences and chatter around it. */
 export function parseJsonObject(text: string): Record<string, unknown> | undefined {
@@ -94,6 +118,30 @@ export function makeManager(cfg: ManagerConfig, env = process.env): Manager | un
       const r = await complete([{ role: 'system', content: TITLE_SYSTEM }, { role: 'user', content: `Current title: ${clip(input.title)}\n${turns}` }], opts?.signal);
       const out = parseJsonObject(r.text);
       return { title: cleanTitle(out?.title) ?? null };
+    },
+    async proposeProjects(input, opts) {
+      const chats = input.chats.map((c) => `- id ${c.id}: ${clip(c.title)} | ${c.turns.slice(0, 2).map((x) => `${x.role}: ${clip(x.text).replace(/\s+/g, ' ')}`).join(' | ')}`).join('\n');
+      const r = await complete(
+        [
+          { role: 'system', content: PROPOSE_SYSTEM },
+          { role: 'user', content: `Existing projects: ${input.existing.join(', ') || '(none)'}\nDismissed names: ${input.dismissed.join(', ') || '(none)'}\n\nChats:\n${chats}` },
+        ],
+        opts?.signal,
+      );
+      const raw = parseJsonObject(r.text)?.proposals;
+      const known = new Set(input.chats.map((c) => c.id)), used = new Set<string>(), out: ProjectProposal[] = [];
+      for (const p of Array.isArray(raw) ? raw : []) {
+        const name = cleanProjectName((p as { name?: unknown }).name);
+        if (!name) continue;
+        const members: ProjectProposal['members'] = [];
+        for (const m of Array.isArray((p as { members?: unknown }).members) ? (p as { members: { id?: unknown; confidence?: unknown }[] }).members : []) {
+          const c = Number(m?.confidence);
+          if (typeof m?.id !== 'string' || !known.has(m.id) || used.has(m.id) || !Number.isFinite(c)) continue;
+          used.add(m.id); members.push({ id: m.id, confidence: Math.min(1, Math.max(0, c)) });
+        }
+        out.push({ name, description: String((p as { description?: unknown }).description ?? '').slice(0, 200), members });
+      }
+      return out;
     },
     async suggestProject(input, opts) {
       const turns = input.turns.slice(0, 4).map((t) => `${t.role}: ${clip(t.text)}`).join('\n');

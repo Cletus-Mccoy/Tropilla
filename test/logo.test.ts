@@ -45,7 +45,8 @@ test('web/assets is served without a token, only for flat allow-listed names', a
   const r = await fetch(`${base}/assets/mark-on-light.png`);
   assert.equal(r.status, 200);
   assert.equal(r.headers.get('content-type'), 'image/png');
-  assert.match(r.headers.get('cache-control') ?? '', /max-age=\d+/);
+  assert.equal(r.headers.get('cache-control'), 'no-cache', 'revalidated, so a release shows its new icon at once');
+  assert.match(r.headers.get('etag') ?? '', /^"[0-9a-f]{20}"$/);
   assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
   const body = Buffer.from(await r.arrayBuffer());
   assert.ok(body.subarray(0, 8).equals(PNG));
@@ -54,6 +55,14 @@ test('web/assets is served without a token, only for flat allow-listed names', a
   assert.equal(ico.status, 200);
   assert.equal(ico.headers.get('content-type'), 'image/x-icon');
 
+  const again = await fetch(`${base}/assets/mark-on-light.png`, { headers: { 'if-none-match': r.headers.get('etag')! } });
+  assert.equal(again.status, 304, 'an unchanged file costs one small request');
+  assert.equal((await again.arrayBuffer()).byteLength, 0);
+  assert.equal((await fetch(`${base}/assets/mark-on-light.png`, { headers: { 'if-none-match': '"stale"' } })).status, 200, 'a changed file is sent in full');
+  for (const f of ['/favicon.ico', '/favicon.svg']) {
+    const x = await fetch(base + f);
+    assert.equal(x.status, 200); assert.equal(x.headers.get('cache-control'), 'no-cache'); assert.ok(x.headers.get('etag'), `${f} has an ETag`);
+  }
   const head = await fetch(`${base}/assets/mark-on-light.png`, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal((await head.arrayBuffer()).byteLength, 0);
@@ -75,7 +84,7 @@ test('the page has the favicon links, the mark in the sidebar header and the wor
   }
   assert.match(html, /<link rel="icon" type="image\/png" sizes="192x192" href="\/assets\/favicon-192\.png">/);
   assert.match(html, /<link rel="apple-touch-icon" href="\/assets\/apple-touch-icon\.png">/);
-  const brand = between('<div class="brand">', '</div>');
+  const brand = between('<a class="brand"', '</a>');
   assert.match(brand, /<source media="\(prefers-color-scheme: dark\)" srcset="\/assets\/mark-on-dark\.png">/);
   assert.match(brand, /<img class="brandmark" src="\/assets\/mark-on-light\.png"/);
   assert.match(brand, /<span class="bn"><span data-product>Tropilla<\/span><small data-tagline>Lightweight agent management<\/small><\/span>/, 'the name and tagline stay next to the mark');

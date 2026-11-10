@@ -22,7 +22,8 @@ test('Projects is one modal with an Organize tab and a Manage tab', () => {
 });
 
 test('the default tab is Organize when there is something to review, Manage otherwise; an explicit tab wins', () => {
-  assert.match(html, /const t = tab === 'org' \|\| tab === 'man' \? tab : \(mgr\.ready && reviewCount\(\) > 0 \? 'org' : 'man'\);/);
+  assert.match(html, /const t = tab === 'org' \|\| tab === 'man' \? tab : \(mgr\.ready && \(reviewCount\(\) > 0 \|\| proposeMode\) \? 'org' : 'man'\);/);
+  assert.match(html, /const proposeMode = mgr\.ready && !projects\.length && threadList\.filter\(\(x\) => !x\.projectId\)\.length >= 3;/, 'a fresh install opens on proposals');
   assert.match(html, /const openOrganize = \(\) => openProjects\('org'\);/);
   assert.match(html, /\$\('autohdr'\)\.onclick = openOrganize/, 'the auto marker in the chat header opens the Organize tab');
 });
@@ -41,4 +42,10 @@ test('the tabs work from the keyboard and the modal closes on Esc and on the bac
 test('Organize points to Settings when there is no manager, and Settings never points back', () => {
   assert.match(html, /\$\('orgSettings'\)\.onclick = \(\) => \{ closeProjects\(\); openSettings\('mgr'\); \};/);
   assert.ok(!/project|organi[sz]e|sort/i.test(between('<div id="gm"', '<div id="pm"')), 'Settings is backend configuration only');
+});
+
+test('the logo in the sidebar is a real link home that closes modals and starts a new chat without a page load', () => {
+  assert.match(html, /<a class="brand" id="home" href="\/" aria-label="Tropilla home">/);
+  assert.match(html, /\.brand:focus-visible \{ outline:2px solid var\(--acc\)/);
+  assert.match(html, /\$\('home'\)\.onclick = \(e\) => \{\n  if \(e\.button !== 0 \|\| e\.metaKey \|\| e\.ctrlKey \|\| e\.shiftKey \|\| e\.altKey\) return;\n  e\.preventDefault\(\); closeProjects\(\); closeSettings\(\); closeSearch\(\); fab\(false\); newChat\(\);/, 'modified clicks follow the href; a plain click goes home in place');
 });

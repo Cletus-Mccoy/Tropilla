@@ -58,13 +58,13 @@ Optional, **off by default**: "Rename chats automatically" under Preferences at 
 - **Undo and audit:** every automatic rename is logged in the `title_changes` table (`GET /api/auto/titles`). Undo (`POST /api/auto/titles/:id/undo`, from the toast or the chat header's "auto title · undo") restores the previous title and marks it as the user's, so it is not renamed again; it refuses (409) when the chat was renamed since.
 - **By hand:** a **Suggest title** button in the chat header (`POST /api/manage/suggest-title`) works whether or not automatic renaming is on. It only suggests: a bar offers Rename or Dismiss, and Rename counts as the user's own rename.
 
-## Project proposals (planned)
+## Project proposals (0.7.3)
 
-Organize only moves chats into projects that exist, so on a fresh install it has nothing to offer. A later stage lets the management LLM **propose new projects** from the ungrouped chats.
+Organize only moves chats into projects that exist, so on a fresh install it has nothing to offer. **Propose projects** (Organize tab) asks the management LLM to group the unsorted chats into new projects.
 
-- **Input:** the same minimal slice as suggest-project: each ungrouped chat's title and first messages, cut to the configured length. Nothing else is sent.
-- **Output:** a list of proposals, each with a name, a one-line description and member chats with a confidence. A proposal never creates anything by itself.
-- **In the UI:** the Organize modal shows **Proposed projects** cards with **Create** (creates the project and moves the accepted members), **Edit name** and **Dismiss**. Dismissed proposals are remembered (by their member set) so they do not come back. With no projects at all, Organize opens in this mode instead of the "create a project first" message.
-- **Auto-organize** (0.6.7) never creates projects: it only moves chats into existing ones above the confidence threshold.
-- **Stages:** (1) proposals on demand; (2) a sidebar nudge once more than N chats are ungrouped, and re-proposal as they pile up; (3) merge, rename and split proposals for existing projects.
-- **Open questions:** the minimum cluster size (two chats is probably too few), keeping names consistent from one run to the next (feed in the existing project names and earlier dismissed names), and the language of the names (follow the chats, or one configured language).
+- **Input:** up to 40 unsorted chats (no project, nobody decided for them, at least one assistant reply), each as its title and first user turns cut to the configured length, plus the existing project names and the names of dismissed proposals. Nothing else is sent.
+- **Output:** proposals with a name (2 to 4 words), a one-line description and member chats with a confidence. Unknown ids, a chat in two proposals and members below the confidence threshold (Preferences) are dropped; a proposal with fewer than **three** members is not offered.
+- **Nothing is created by a proposal.** **Create** makes the project and files the members that are still unsorted, in one transaction, each logged in the Auto-sorted list (so the audit log and per-chat Undo cover it); **Undo** next to the confirmation reverses the whole proposal and removes the project again if it is empty. **Edit name** changes the name first. **Dismiss** is remembered by member set and by name, and the dismissed names are passed to the model so it does not suggest them again.
+- With no projects at all, Organize opens on the proposals (when there are three or more unsorted chats). Auto-organize never creates projects.
+- API: `GET/POST /api/manage/proposals`, `POST /api/manage/proposals/:id/accept|dismiss|undo`. One proposal call at a time; it waits for an Organize job or automatic sorting.
+- **Later:** a sidebar nudge once many chats are ungrouped, and merge, rename and split proposals for existing projects.

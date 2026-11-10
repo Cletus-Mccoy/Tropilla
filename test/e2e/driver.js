@@ -37,6 +37,7 @@
   const rect = (n) => n.getBoundingClientRect();
   const cy = (r) => (r.top + r.bottom) / 2;
   // The New chat button sits in the composer row: its vertical centre is the composer's, and it never overlaps Send or Go to bottom.
+  const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30)))); // the footer height variable follows a ResizeObserver
   const checkLayout = (label) => {
     const fab = rect($('fabbtn')), col = rect(document.querySelector('#foot .col')), send = rect($('send'));
     if (Math.abs(cy(fab) - cy(col)) > 4) throw new Error(`${label}: the New chat button is not centred on the composer (button ${cy(fab).toFixed(1)}, composer ${cy(col).toFixed(1)})`);
@@ -44,7 +45,14 @@
     if (overlap(fab, send)) throw new Error(`${label}: the New chat button overlaps Send`);
     if (fab.right > innerWidth + 1 || fab.left < 0) throw new Error(`${label}: the New chat button is off screen`);
     const tb = $('tobottom');
-    if (visible(tb)) { const r = rect(tb); if (overlap(fab, r)) throw new Error(`${label}: Go to bottom overlaps the New chat button`); if (r.bottom > col.top + 1) throw new Error(`${label}: Go to bottom is not above the composer`); }
+    for (const [name, n] of [['Go to bottom', tb], ['the follow toggle', $('autoscroll')]]) {
+      if (!visible(n)) continue; const r = rect(n);
+      if (overlap(fab, r)) throw new Error(`${label}: ${name} overlaps the New chat button`);
+      if (r.bottom > col.top + 1) throw new Error(`${label}: ${name} is not above the composer`);
+      if (r.right > innerWidth + 1 || r.left < 0) throw new Error(`${label}: ${name} is off screen`);
+    }
+    if (visible(tb) && overlap(rect(tb), rect($('autoscroll')))) throw new Error(`${label}: Go to bottom overlaps the follow toggle`);
+    if (rect($('autoscroll')).left < rect($('tobottom')).right - 1 && visible(tb)) throw new Error(`${label}: Go to bottom is not left of the follow toggle`);
   };
   const scenario = new URLSearchParams(location.hash.slice(1)).get('scenario');
 
@@ -64,7 +72,7 @@
         checkLayout('after a chat');
         type($('input'), 'one\ntwo\nthree\nfour\nfive\nsix'); $('input').dispatchEvent(new Event('input', { bubbles: true }));
         await waitFor('the textarea to grow', () => $('input').offsetHeight > 90);
-        checkLayout('a tall composer');
+        await frames(); checkLayout('a tall composer');
         $('fabbtn').click(); await waitFor('the card', () => visible($('fabcard')));
         const card = rect($('fabcard')), fab = rect($('fabbtn'));
         if (card.bottom > fab.top + 1 || card.right > innerWidth + 1 || card.left < -1) throw new Error('the New chat card is not above its button or goes off screen');
@@ -147,14 +155,39 @@
     await step('the New chat button is level with the composer on the desktop too', async () => {
       checkLayout('desktop');
       type($('input'), 'a\nb\nc\nd\ne'); await waitFor('the textarea to grow', () => $('input').offsetHeight > 90);
-      checkLayout('desktop, tall composer');
+      await frames(); checkLayout('desktop, tall composer');
       type($('input'), '');
+    });
+    await step('the Suggest title icon sits right after the chat title, even with a long title and the auto-title chip', async () => {
+      const title = $('title'), sug = $('sugbtn'), chip = $('autottl'), was = title.textContent;
+      sug.hidden = false; chip.hidden = false; title.textContent = 'A very long chat title that goes on and on and would push everything else off the header if it were allowed to ' + 'x'.repeat(80);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const t = rect(title), s = rect(sug), c = rect(chip), bar = rect($('bar'));
+      if (Math.abs(s.left - t.right) > 12) throw new Error(`the icon is not next to the title (${Math.round(s.left - t.right)} px apart)`);
+      if (s.right > innerWidth || s.left < 0 || s.width < 20) throw new Error('the icon is off screen or squeezed');
+      if (c.left < s.right - 1 && c.width) throw new Error('the auto-title chip overlaps the icon');
+      if (title.scrollWidth <= title.clientWidth) throw new Error('a long title is not truncated');
+      if (getComputedStyle(title).textOverflow !== 'ellipsis' || bar.height > 70) throw new Error('the title does not truncate with an ellipsis, or the header grew');
+      title.textContent = was; sug.hidden = true; chip.hidden = true;
+    });
+    await step('the logo is a home link: a click opens the start state, closes modals and leaves the chat alone', async () => {
+      const home = $('home');
+      if (home.tagName !== 'A' || home.getAttribute('href') !== '/' || home.getAttribute('aria-label') !== 'Tropilla home') throw new Error('the logo is not an anchor to / labelled Tropilla home');
+      const before = location.hash; if (!/^#t=/.test(before)) throw new Error('no chat is open to leave');
+      $('projbtn').click(); await waitFor('the Projects modal', () => visible($('pm')));
+      home.focus(); if (document.activeElement !== home) throw new Error('the logo cannot take keyboard focus');
+      const o = getComputedStyle(home); if (o.outlineStyle === 'none') throw new Error('no visible focus ring');
+      home.click();
+      await waitFor('the start state', () => !visible($('pm')) && !location.hash && !!document.querySelector('#msgs .hero'));
+      const id = before.slice(3);
+      const r = await fetch('/api/threads', { headers: { authorization: 'Bearer e2e-token' } }); const list = await r.json();
+      if (!list.some((x) => x.id === id)) throw new Error('the chat that was open is gone from the list');
     });
     await step('Go to bottom, the new-messages dot and the Auto-scroll toggle', async () => {
       const log = $('log');
       await newChat('give me a long answer');
       await waitFor('some streamed lines', () => text($('msgs')).includes('Step 30 of 60'));
-      if (distBottom() > 5) throw new Error('auto-scroll on: the view is not pinned to the latest line (' + distBottom() + ' px away)');
+      try { await waitFor('the view to settle on the latest line', () => distBottom() <= 5, 5000); } catch { throw new Error('auto-scroll on: the view is not pinned to the latest line (' + distBottom() + ' px away)'); } // the pin runs a frame after the text arrives
       if (visible($('tobottom'))) throw new Error('Go to bottom is showing while the view is at the bottom');
       log.scrollTop = 0; log.dispatchEvent(new Event('scroll')); // the user scrolls up
       await waitFor('Go to bottom to appear', () => visible($('tobottom')));
@@ -169,16 +202,16 @@
       if (visible($('tobottom'))) throw new Error('Go to bottom stays after jumping');
       const n = text($('msgs')).length;
       await waitFor('further lines', () => text($('msgs')).length > n + 120);
-      if (distBottom() > 5) throw new Error('auto-scroll did not resume after Go to bottom');
+      try { await waitFor('auto-scroll to follow the new lines', () => distBottom() <= 5); } catch { throw new Error('auto-scroll did not resume after Go to bottom'); } // a smooth glide may still be catching up on a loaded machine
       // the toggle: off keeps the view where it is, and it is remembered
       $('autoscroll').click();
-      if ($('autoscroll').getAttribute('aria-checked') !== 'false' || localStorage.getItem('autoScroll') !== '0') throw new Error('the toggle did not turn off and persist');
+      if ($('autoscroll').getAttribute('aria-pressed') !== 'false' || localStorage.getItem('autoScroll') !== '0') throw new Error('the toggle did not turn off and persist');
       const m = text($('msgs')).length;
       await waitFor('more lines with auto-scroll off', () => text($('msgs')).length > m + 160);
       if (distBottom() < 80) throw new Error('auto-scroll off: the view still followed the stream');
       await waitFor('Go to bottom to show', () => visible($('tobottom')));
       $('autoscroll').click();
-      if ($('autoscroll').getAttribute('aria-checked') !== 'true' || localStorage.getItem('autoScroll') !== '1') throw new Error('the toggle did not turn back on and persist');
+      if ($('autoscroll').getAttribute('aria-pressed') !== 'true' || localStorage.getItem('autoScroll') !== '1') throw new Error('the toggle did not turn back on and persist');
       $('tobottom').click(); await waitFor('the bottom', () => distBottom() <= 5);
       $('stop').click(); await waitFor('the run to end', () => !visible($('stop')));
     });

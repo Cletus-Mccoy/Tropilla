@@ -2,6 +2,17 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.7.3
+
+- **Proposed projects:** Organize has a **Propose projects** action. The management LLM groups unsorted chats (titles and first turns only) into proposed new projects with a name, description and members. **Create** (optionally after **Edit name**) makes the project and files the members; it is logged in Auto-sorted and undoable as a whole. **Dismiss** is remembered, so the same group does not come back. Groups need three or more chats at or above your confidence threshold. With no projects, Organize opens on the proposals.
+- **Favicon:** the tab icons (16, 32, 48 px and `favicon.ico`, plus the light variants for dark tabs) are now a bold horse head, redrawn from the logo with thick shapes and almost no padding, instead of the full rider that turned to mud at small sizes. The 192 px and Apple touch icons keep the rider. `tools/make-logo.py` regenerates all of them.
+- **Icons are revalidated:** `/assets/*`, `/favicon.ico` and `/favicon.svg` are sent with an `ETag` and `Cache-Control: no-cache` (a 304 when unchanged) instead of a day-long max-age, so a release shows its new logo and icon at once.
+- **Scroll controls:** **Go to bottom** is now a single chevron-down circle (with the new-messages dot) and the Auto-scroll switch is a double-chevron **Follow new messages** toggle (teal filled and `aria-pressed` when on, outline when off, tooltip "Follow new messages: on/off", remembered). They sit as a pair just above the composer on the right, over the New chat button, no longer in the header.
+- **Suggest title** is a small sparkle icon right after the chat title (tooltip, `aria-label`), coexisting with the auto-title chip; long titles truncate with an ellipsis and the icon is never pushed off, also on a phone.
+- The **logo** in the sidebar is a real link home (`href="/"`, "Tropilla home", focus ring): a click closes modals and menus, opens the start state and the phone drawer closes; the chat that was open and its run are untouched; middle and cmd/ctrl click open a new tab.
+- **Image:** the npm, corepack and yarn bundled in the Node base image are removed from the runtime image (the hub never uses them); a new CVE in npm's bundled `sigstore` was failing the image scan.
+- The Organize start button is now **Sort chats** (it sorts into existing projects), so it is not confused with proposing.
+
 ## 0.7.2
 
 - **One Projects modal:** the Projects and Organize windows are now one modal with two tabs. **Organize** (queue, progress, preferences, newest first) opens by default when there are chats to review; **Manage** creates, renames and deletes projects. One sidebar entry, **Projects**, replaces both buttons and shows an "N to review" badge (hidden at 0) from the same count the Organize list uses.

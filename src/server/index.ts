@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -16,6 +16,8 @@ import { AutoOrganizer, type AutoOptions } from './auto-organize.ts';
 import { Jobs } from './jobs.ts';
 import { Store } from './store.ts';
 
+/** A proposed project needs at least this many chats: two is a coincidence. */
+const MIN_PROPOSAL_MEMBERS = 3;
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
 
 export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions } = {}): Promise<{ server: Server; store: Store }> {
@@ -59,6 +61,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   rebuildManager();
   const jobs = new Jobs();
   /** Automatic sorting is off unless the saved settings turn it on, and it needs a working management LLM. */
+  let proposing = false; // one proposal call at a time
   const autoSettings = () => { const a = savedManager(); return { enabled: a?.autoOrganize === true, titles: a?.autoTitle === true, threshold: Math.min(100, Math.max(50, a?.autoThreshold ?? 90)) / 100 }; };
   const managerView = () => {
     const e = effectiveManager();
@@ -110,7 +113,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const activeRun = new Map<string, string>(); // threadId -> runId of that run
   const auto = new AutoOrganizer(
     store,
-    { manager: () => manager, settings: autoSettings, ratePerMin: () => effectiveManager()?.ratePerMin, busy: () => !!jobs.running(), isRunning: (id) => active.has(id) },
+    { manager: () => manager, settings: autoSettings, ratePerMin: () => effectiveManager()?.ratePerMin, busy: () => !!jobs.running() || proposing, isRunning: (id) => active.has(id) },
     opts.auto,
   );
   auto.sync(); // the backlog is looked at on start when automatic sorting was left on
@@ -178,27 +181,21 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(readFileSync(join(WEB_DIR, 'index.html')));
       }
-      if (path === '/favicon.ico') { // browsers ask for this by default: the multi-size horse-head icon
-        res.writeHead(200, { 'content-type': 'image/x-icon', 'cache-control': 'public, max-age=86400' });
-        return res.end(readFileSync(join(WEB_DIR, 'assets', 'favicon.ico')));
-      }
-      if (path === '/favicon.svg') {
-        res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' });
-        return res.end(readFileSync(join(WEB_DIR, 'favicon.svg')));
-      }
-      // Logo and icon images from web/assets: flat names only (lowercase letters, digits and dashes, .png or .svg), so no
-      // directory traversal is possible; the page needs them before it has a token.
+      // Icons and logos: always revalidated (ETag + no-cache), so a release shows its new icon at once instead of a day later.
+      // A 304 costs one small request. Logo and icon images come from web/assets, flat names only (lowercase letters, digits
+      // and dashes, .png, .svg or .ico), so no directory traversal is possible; the page needs them before it has a token.
       const asset = /^\/assets\/([a-z0-9][a-z0-9-]*\.(png|svg|ico))$/.exec(path);
-      if (asset && (req.method === 'GET' || req.method === 'HEAD')) {
-        const file = join(WEB_DIR, 'assets', asset[1]!);
-        if (!existsSync(file)) return json(res, 404, { error: 'not found' });
-        const body = readFileSync(file);
-        res.writeHead(200, {
-          'content-type': asset[2] === 'png' ? 'image/png' : asset[2] === 'ico' ? 'image/x-icon' : 'image/svg+xml',
-          'content-length': body.length,
-          'cache-control': 'public, max-age=86400',
-          'x-content-type-options': 'nosniff',
-        });
+      const staticFile = path === '/favicon.ico' ? join(WEB_DIR, 'assets', 'favicon.ico') : path === '/favicon.svg' ? join(WEB_DIR, 'favicon.svg') : asset ? join(WEB_DIR, 'assets', asset[1]!) : undefined;
+      if (staticFile && (req.method === 'GET' || req.method === 'HEAD')) {
+        if (!existsSync(staticFile)) return json(res, 404, { error: 'not found' });
+        const body = readFileSync(staticFile);
+        const etag = `"${createHash('sha1').update(body).digest('hex').slice(0, 20)}"`;
+        const headers = {
+          etag, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
+          'content-type': staticFile.endsWith('.png') ? 'image/png' : staticFile.endsWith('.ico') ? 'image/x-icon' : 'image/svg+xml',
+        };
+        if (req.headers['if-none-match']?.split(',').some((v) => v.trim().replace(/^W\//, '') === etag)) { res.writeHead(304, headers); return res.end(); }
+        res.writeHead(200, { ...headers, 'content-length': body.length });
         return res.end(req.method === 'HEAD' ? undefined : body);
       }
       if (!authorized(req)) return json(res, 401, { error: 'unauthorized' });
@@ -306,6 +303,37 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         } catch (err) {
           return json(res, 200, { ok: false, ms: Date.now() - t0, error: String((err as Error).message ?? err).slice(0, 200) });
         }
+      }
+      // Project proposals (0.7.3): the manager groups unsorted chats into new projects; nothing is created until the user accepts.
+      if (path === '/api/manage/proposals' && req.method === 'GET') return json(res, 200, { proposals: store.listProposals(MIN_PROPOSAL_MEMBERS) });
+      if (path === '/api/manage/proposals' && req.method === 'POST') {
+        if (!manager) return json(res, 503, { error: 'the management LLM is not configured' });
+        if (proposing || jobs.running() || auto.busy) return json(res, 409, { error: 'the management LLM is busy, try again in a moment' });
+        const cand = store.proposalCandidates(40);
+        if (cand.length < MIN_PROPOSAL_MEMBERS) return json(res, 200, { proposals: store.listProposals(MIN_PROPOSAL_MEMBERS), note: `Only ${cand.length} chat${cand.length === 1 ? ' has' : 's have'} no project: at least ${MIN_PROPOSAL_MEMBERS} are needed.` });
+        proposing = true;
+        try {
+          const found = await manager.proposeProjects({
+            chats: cand.map((c) => ({ id: c.id, title: c.title, turns: store.history(c.id).slice(0, 2) })),
+            existing: store.listProjects().map((p) => p.name),
+            dismissed: store.dismissedProposalNames(),
+          });
+          const thr = autoSettings().threshold; // members below the confidence threshold are left out, so a thin cluster is not offered
+          const kept = found
+            .map((p) => ({ name: p.name, description: p.description, members: p.members.filter((m) => m.confidence >= thr).map((m) => ({ threadId: m.id, confidence: m.confidence })) }))
+            .filter((p) => p.members.length >= MIN_PROPOSAL_MEMBERS);
+          return json(res, 200, { proposals: store.storeProposals(kept) });
+        } catch (err) { return json(res, 502, { error: String((err as Error).message) }); }
+        finally { proposing = false; }
+      }
+      const pp = path.match(/^\/api\/manage\/proposals\/([\w-]+)\/(accept|dismiss|undo)$/);
+      if (pp && req.method === 'POST') {
+        if (pp[2] === 'dismiss') return store.dismissProposal(pp[1]!) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'unknown or already decided proposal' });
+        if (pp[2] === 'undo') { const r = store.undoProposal(pp[1]!); return r.ok ? json(res, 200, { ok: true }) : json(res, r.status, { error: r.error }); }
+        const body = await readBody(req);
+        if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 60)) return json(res, 400, { error: 'name must be 1 to 60 characters' });
+        const r = store.acceptProposal(pp[1]!, body.name, MIN_PROPOSAL_MEMBERS);
+        return r ? json(res, 200, { project: r.project, moves: r.moves }) : json(res, 409, { error: 'this proposal is gone or fewer than three of its chats are still unsorted' });
       }
       const jb = path.match(/^\/api\/manage\/jobs(?:\/([\w-]+)(?:\/(cancel))?)?$/);
       if (jb) {

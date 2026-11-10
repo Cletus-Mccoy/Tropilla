@@ -17,7 +17,8 @@ test('"Rename chats automatically" is a preference in the Organize view, saved w
 });
 
 test('the chat header has a Suggest title button, a suggestion bar and an auto-title marker with undo', () => {
-  assert.match(html, /<button id="sugbtn" class="ghost mini" hidden title="Ask the management LLM for a short title">Suggest title<\/button>/);
+  assert.match(html, /<strong id="title"><\/strong><button id="sugbtn" class="ghost mini iconbtn" hidden aria-label="Suggest a title" title="Suggest a title \(asks the management LLM\)"><svg/, 'an icon right after the chat title, with a tooltip');
+  assert.doesNotMatch(html, />Suggest title<\/button>/);
   assert.match(html, /<div id="sugbar" hidden><span id="sugtx"><\/span><button id="sugok" class="primary mini" hidden>Rename<\/button><button id="sugno" class="ghost mini">Dismiss<\/button><\/div>/);
   assert.match(html, /<button id="autottl" class="autotag" hidden title="Named automatically\. Click to restore the previous title\.">auto title · undo<\/button>/);
   assert.match(html, /\$\('autottl'\)\.hidden = !\(t && t\.titleSource === 'auto'\); \$\('sugbtn'\)\.hidden = !\(t && mgr\.ready\)/, 'only for an open chat; the button needs a working manager');

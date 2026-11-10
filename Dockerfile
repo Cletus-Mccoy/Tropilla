@@ -10,7 +10,10 @@ COPY package.json ./
 COPY src ./src
 COPY web ./web
 
-RUN mkdir -p /data && chown node:node /data
+# The hub never runs a package manager, so the ones bundled in the base image (and their dependencies, which keep turning up in
+# vulnerability scans) are removed: a smaller image and nothing there to patch.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+ && mkdir -p /data && chown node:node /data
 USER node
 ENV TROPILLA_HOST=0.0.0.0 \
     TROPILLA_PORT=8787 \

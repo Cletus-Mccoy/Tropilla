@@ -32,6 +32,7 @@
   button.ghost { background:none; border-color:transparent; color:var(--mut); } button.ghost:hover { color:var(--fg); background:var(--card); }
 
   aside { position:relative; width:var(--sw, 320px); background:var(--side); border-right:1px solid var(--line); display:flex; flex-direction:column; flex-shrink:0; }
+  .brand { color:inherit; text-decoration:none; border-radius:var(--r-md, 10px); } .brand:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
   .brand { display:flex; align-items:center; gap:10px; padding:16px 16px 6px; font-weight:700; font-size:16px; letter-spacing:-.01em; }
   .brandmark { height:32px; width:auto; display:block; } .herologo { display:block; width:min(240px, 70%); height:auto; margin:0 auto 18px; } .loginmark { display:block; width:150px; height:auto; margin:0 auto; }
   .side-actions { padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
@@ -231,10 +232,12 @@
   #new kbd, #fab kbd { font:11px ui-monospace, Menlo, Consolas, monospace; background:color-mix(in srgb, currentColor 18%, transparent); border-radius:5px; padding:1px 6px; }
   main { padding-bottom:16px; }
   #chat { position:relative; }
-  #tobottom { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(var(--foot-h, 78px) + 10px); z-index:30; display:inline-flex; align-items:center; gap:8px; height:36px; padding:0 14px; border-radius:999px; font-weight:600; font-size:13.5px; background:var(--bg); color:var(--fg); border:1px solid var(--line); box-shadow:var(--pop); }
-  #tobottom:hover { border-color:var(--acc); color:var(--acc); } #tobottom[hidden] { display:none; }
+  #scrollctl { position:absolute; right:18px; bottom:calc(var(--foot-h, 78px) + 10px); z-index:30; display:flex; gap:8px; align-items:center; }
+  #scrollctl .sc { position:relative; width:36px; height:36px; padding:0; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:var(--bg); color:var(--mut); border:1px solid var(--line); box-shadow:var(--pop); }
+  #scrollctl .sc:hover { border-color:var(--acc); color:var(--acc); } #scrollctl .sc[hidden] { display:none; }
+  #tobottom { color:var(--fg); } #tobottom .newdot { position:absolute; top:-2px; right:-2px; }
+  #autoscroll[aria-pressed=true] { background:var(--acc); color:var(--acc-fg); border-color:var(--acc); } #autoscroll[aria-pressed=true]:hover { color:var(--acc-fg); filter:brightness(1.08); }
   .newdot { width:9px; height:9px; border-radius:50%; background:var(--acc); box-shadow:0 0 0 3px color-mix(in srgb, var(--acc) 25%, transparent); } .newdot[hidden] { display:none; }
-  #autoscroll[aria-checked=true] { color:var(--acc); } #autoscroll[aria-checked=false] { color:var(--mut); }
   body.nav #fab { display:none; }
   .mrow[hidden] { display:none; } .mbox input[type=checkbox] { width:16px; height:16px; padding:0; accent-color:var(--acc); border-radius:4px; }
 
@@ -271,13 +274,16 @@
   .autotag { display:inline-block; font:600 10.5px/16px ui-sans-serif, system-ui, sans-serif; letter-spacing:.04em; text-transform:uppercase; padding:0 6px; border-radius:999px; color:var(--acc); background:color-mix(in srgb, var(--acc) 13%, transparent); border:1px solid color-mix(in srgb, var(--acc) 35%, transparent); vertical-align:1px; }
   .th .t small span.autotag { display:inline-block; overflow:visible; white-space:nowrap; font-size:10.5px; }
   button.autotag { height:auto; cursor:pointer; padding:0 8px; } button.autotag:hover { background:color-mix(in srgb, var(--acc) 22%, transparent); border-color:color-mix(in srgb, var(--acc) 35%, transparent); } button.autotag[hidden] { display:none; }
+  .ohead[hidden] { display:none; }
   .ohead { position:sticky; top:0; z-index:3; margin:0 -18px; padding:12px 18px; background:var(--bg); display:flex; flex-direction:column; gap:10px; box-shadow:0 10px 10px -12px rgba(0,0,0,.3); }
   #ojump { align-self:flex-start; } #ojump[hidden] { display:none; }
   #odone > summary { cursor:pointer; color:var(--mut); font-size:13px; font-weight:600; padding:6px 2px; user-select:none; } #odone[open] > summary { margin-bottom:8px; } #odone[hidden] { display:none; } #odl { display:flex; flex-direction:column; gap:8px; }
   .orow.fresh { animation:fresh 3.2s ease-out; } @keyframes fresh { from { box-shadow:0 0 0 2px color-mix(in srgb, var(--acc) 55%, transparent); background:color-mix(in srgb, var(--acc) 14%, var(--card)); } to { box-shadow:0 0 0 2px transparent; } }
   #sugbar { display:flex; align-items:center; gap:10px; padding:8px 20px; border-bottom:1px solid var(--line); background:color-mix(in srgb, var(--acc) 7%, var(--bg)); font-size:13.5px; } #sugbar[hidden] { display:none; } #sugbar > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  #autottl { height:auto; margin-left:8px; flex-shrink:0; } #autottl[hidden] { display:none; } header .grp #sugbtn[hidden] { display:none; }
+  #autottl { height:auto; margin-left:8px; flex-shrink:0; } #autottl[hidden] { display:none; } #sugbtn { width:28px; height:28px; padding:0; flex-shrink:0; margin-left:-4px; display:inline-flex; align-items:center; justify-content:center; color:var(--acc); } #sugbtn[hidden] { display:none; } #title { min-width:5em; }
+  @media (max-width:760px) { header .grp { gap:8px; } header #sub { display:none; } header .pj { font-size:0; } header .pj select { font-size:13px; max-width:130px; } #autottl { margin-left:4px; } }
   .asec { display:flex; flex-direction:column; gap:10px; padding:14px; border:1px solid var(--line); border-radius:var(--r-lg); background:color-mix(in srgb, var(--card) 55%, transparent); }
+  #proplist { display:flex; flex-direction:column; gap:8px; } .pcard input { width:100%; } .pcard .tx small { white-space:normal; }
   .asec .ah { display:flex; align-items:baseline; justify-content:space-between; gap:10px; } .asec .ah strong { font-size:14px; font-weight:650; } #alist { display:flex; flex-direction:column; gap:8px; }
   .fld.rng b { color:var(--fg); font-weight:650; } input[type=range] { padding:0; height:24px; accent-color:var(--acc); background:none; border:0; box-shadow:none; }
   #toasts { position:fixed; left:336px; bottom:calc(var(--foot-h, 78px) + 26px); z-index:60; display:flex; flex-direction:column; gap:8px; max-width:min(420px, calc(100vw - 32px)); pointer-events:none; } #toasts > * { pointer-events:auto; }
@@ -291,7 +297,7 @@
 </head>
 <body>
 <aside>
-  <div class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/mark-on-dark.png"><img class="brandmark" src="/assets/mark-on-light.png" alt="" width="71" height="32"></picture><span class="bn"><span data-product>Tropilla</span><small data-tagline>Lightweight agent management</small></span></div>
+  <a class="brand" id="home" href="/" aria-label="Tropilla home"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/mark-on-dark.png"><img class="brandmark" src="/assets/mark-on-light.png" alt="" width="71" height="32"></picture><span class="bn"><span data-product>Tropilla</span><small data-tagline>Lightweight agent management</small></span></a>
   <div class="sidenav">
     <button id="srchbtn" class="navbtn" title="Search chats (Ctrl+K or /)" aria-label="Search chats"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
     <button id="setbtn" class="navbtn" title="Settings: connectors and management LLM" aria-label="Settings"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6"/></svg><span>Settings</span></button>
@@ -354,11 +360,18 @@
         <div class="sub">Gives chats with a placeholder title a short one. Never overwrites a title you set.</div>
         <div class="sub" id="agNote" hidden>These need the management LLM.</div>
       </div>
+      <div class="asec" id="propSec">
+        <div class="ah"><strong>Proposed projects</strong><span class="sub" id="propStat"></span></div>
+        <div class="sub" id="propHelp">The management LLM looks for groups of three or more unsorted chats that belong together. Nothing is created until you accept.</div>
+        <div class="mrow"><button id="propGo">Propose projects</button><span class="sub" id="propNote"></span></div>
+        <div id="proplist"></div>
+        <div class="sub" id="propDone" hidden><span id="propDoneT"></span> <button id="propUndo" class="ghost mini">Undo</button></div>
+      </div>
       <div class="ohead" id="ohead">
         <div class="pbar" id="obar" hidden><div id="ofill"></div></div>
         <div class="sub" id="ostat"></div>
         <div class="mrow">
-          <button id="ostart" class="primary">Suggest projects</button><button id="ocancel" hidden>Cancel</button>
+          <button id="ostart" class="primary">Sort chats</button><button id="ocancel" hidden>Cancel</button>
           <span id="oacc" class="mrow" hidden>Accept all at or above <input id="othr" type="number" min="0" max="100" step="5" value="70" style="width:76px">%<button id="oall">Accept</button></span>
         </div>
         <button id="ojump" class="primary mini" hidden></button>
@@ -382,9 +395,9 @@
   </div>
 </div>
 <div id="chat">
-  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><button id="autottl" class="autotag" hidden title="Named automatically. Click to restore the previous title.">auto title · undo</button><div class="grp"><button id="autoscroll" class="ghost mini" role="switch" aria-checked="true" aria-label="Auto-scroll to new messages" title="Keep the view at the latest message while an answer streams in">Auto-scroll: on</button><button id="sugbtn" class="ghost mini" hidden title="Ask the management LLM for a short title">Suggest title</button><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="Sorted into this project automatically. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
+  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><button id="sugbtn" class="ghost mini iconbtn" hidden aria-label="Suggest a title" title="Suggest a title (asks the management LLM)"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6-5.6-1.9 5.6-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg></button><button id="autottl" class="autotag" hidden title="Named automatically. Click to restore the previous title.">auto title · undo</button><div class="grp"><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="Sorted into this project automatically. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
   <div id="sugbar" hidden><span id="sugtx"></span><button id="sugok" class="primary mini" hidden>Rename</button><button id="sugno" class="ghost mini">Dismiss</button></div>
-  <button id="tobottom" hidden aria-label="Go to the latest message"><span>↓ Latest</span><i class="newdot" hidden></i></button>
+  <div id="scrollctl"><button id="tobottom" class="sc" hidden aria-label="Go to the latest message" title="Go to the latest message"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><i class="newdot" hidden></i></button><button id="autoscroll" class="sc" aria-pressed="true" aria-label="Follow new messages" title="Follow new messages: on"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 6 6 6-6"/><path d="m6 13 6 6 6-6"/></svg></button></div>
   <main id="log"><div class="col" id="msgs"></div><div class="col"><div id="live"><i></i><span id="livetx"></span></div></div></main>
   <footer id="foot"><div class="col">
     <textarea id="input" rows="1" placeholder="Message the agent  (Enter to send, Shift+Enter for a new line)"></textarea>
@@ -464,7 +477,7 @@ $('log').addEventListener('scroll', () => {
   updateJump();
 });
 $('tobottom').onclick = () => { paused = false; unseen = 0; pin(true); $('input').focus(); };
-function drawAutoScroll() { const b = $('autoscroll'); b.setAttribute('aria-checked', String(autoScroll)); b.textContent = autoScroll ? 'Auto-scroll: on' : 'Auto-scroll: off'; }
+function drawAutoScroll() { const b = $('autoscroll'); b.setAttribute('aria-pressed', String(autoScroll)); b.title = autoScroll ? 'Follow new messages: on' : 'Follow new messages: off'; }
 $('autoscroll').onclick = () => { autoScroll = !autoScroll; store.set('autoScroll', autoScroll ? '1' : '0'); drawAutoScroll(); if (autoScroll && distBottom() <= 80) paused = false; };
 drawAutoScroll();
 const showLogin = (msg = '') => { $('login').style.display = 'flex'; $('loginerr').textContent = msg; $('tokenin').focus(); };
@@ -725,6 +738,12 @@ function logoPic() { // the wordmark; the light-line variant on dark themes (the
   img.src = '/assets/logo-on-light.png'; img.alt = 'Tropilla: lightweight agent management'; img.className = 'herologo';
   pic.append(src, img); return pic;
 }
+// The logo is a real link to the start state: a plain click goes home without a page load (modals and menus close, the chat that was open
+// is left as it is and its run keeps going on the server); middle click and cmd/ctrl click follow the href into a new tab.
+$('home').onclick = (e) => {
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault(); closeProjects(); closeSettings(); closeSearch(); fab(false); newChat(); // newChat also closes the phone drawer
+};
 function newChat(projectId) {
   if (location.hash) history.replaceState(null, '', location.pathname);
   follower?.abort(); threadId = null; threadAgent = null; clearLog(); setView('chat'); markActive();
@@ -1000,6 +1019,46 @@ $('gm').onmousedown = (e) => { if (e.target === $('gm')) closeSettings(); };
 
 // ---- projects: create, rename and delete in a modal ----
 let pEdit = null, pConfirm = null;
+// ---- proposed projects: groups of unsorted chats the manager suggests; created only on Accept, and undoable ----
+let proposals = [], lastCreated = null;
+async function fetchProposals() { const r = await api('/api/manage/proposals'); proposals = r.ok ? (await r.json()).proposals : []; }
+function drawProposals() {
+  const list = $('proplist'); $('propStat').textContent = proposals.length ? `${proposals.length} to review` : '';
+  $('propDone').hidden = !lastCreated; if (lastCreated) $('propDoneT').textContent = `Created ${lastCreated.name} with ${lastCreated.n} chat${lastCreated.n === 1 ? '' : 's'}.`;
+  list.replaceChildren(...proposals.map((p) => {
+    const card = el('div', 'orow pcard'), tx = el('div', 'tx'), act = el('div', 'act'), name = el('b', '', p.name);
+    const shown = p.members.slice(0, 3).map((m) => m.title).join(', ');
+    tx.append(name, el('small', '', p.description || ''), el('small', '', `${p.members.length} chats: ${shown}${p.members.length > 3 ? ` and ${p.members.length - 3} more` : ''}`));
+    const ok = el('button', 'primary mini', 'Create'), ed = el('button', 'ghost mini', 'Edit name'), no = el('button', 'ghost mini', 'Dismiss');
+    let input = null;
+    ed.onclick = () => {
+      if (input) { input.focus(); return; }
+      input = el('input'); input.value = p.name; input.maxLength = 60; input.setAttribute('aria-label', 'Project name');
+      input.onkeydown = (e) => { if (e.key === 'Enter') ok.click(); };
+      name.replaceWith(input); input.focus(); input.select();
+    };
+    ok.onclick = async () => {
+      ok.disabled = no.disabled = true;
+      const r = await api(`/api/manage/proposals/${p.id}/accept`, { method: 'POST', body: JSON.stringify(input && input.value.trim() ? { name: input.value.trim() } : {}) }); const j = await r.json().catch(() => ({}));
+      if (!r.ok) toast(j.error || 'Could not create the project'); else lastCreated = { id: p.id, name: j.project.name, n: j.moves.length };
+      await refreshThreads(); await fetchProposals(); drawProposals(); drawJob(); drawAuto();
+    };
+    no.onclick = async () => { no.disabled = true; await api(`/api/manage/proposals/${p.id}/dismiss`, { method: 'POST' }); await fetchProposals(); drawProposals(); };
+    act.append(ok, ed, no); card.append(tx, act); return card;
+  }));
+}
+$('propGo').onclick = async () => {
+  $('propGo').disabled = true; $('propNote').textContent = 'Asking the management LLM…'; lastCreated = null;
+  const r = await api('/api/manage/proposals', { method: 'POST' }); const j = await r.json().catch(() => ({}));
+  $('propGo').disabled = false;
+  if (!r.ok) $('propNote').textContent = j.error || 'Could not get proposals'; else { proposals = j.proposals; $('propNote').textContent = j.note || (j.proposals.length ? '' : 'Nothing worth proposing right now.'); }
+  drawProposals();
+};
+$('propUndo').onclick = async () => {
+  if (!lastCreated) return; const r = await api(`/api/manage/proposals/${lastCreated.id}/undo`, { method: 'POST' }); const j = await r.json().catch(() => ({}));
+  toast(r.ok ? 'Undone: the chats are back in No project' : (j.error || 'Could not undo')); lastCreated = null;
+  await refreshThreads(); await fetchProposals(); drawProposals(); drawJob(); drawAuto();
+};
 let projTab = 'man';
 const closeProjects = () => { $('pm').hidden = true; pEdit = pConfirm = null; clearTimeout(jobTimer); }; // a running job keeps going on the server
 const reviewCount = () => (job ? job.results.filter(pending).length : 0);
@@ -1016,13 +1075,14 @@ function showProjTab(tab) {
   $('pOrg').hidden = tab !== 'org'; $('pMan').hidden = tab !== 'man'; $('pfootOrg').hidden = tab !== 'org'; $('pfootMan').hidden = tab !== 'man';
   if (tab === 'org') {
     baseline = new Set((job?.results ?? []).map((r) => r.threadId)); seenRows.clear(); newSince = 0; // what is already there does not flash
-    drawPrefs(); drawOrgNeeds(); drawJob(); pollJob(); drawAuto();
+    drawPrefs(); drawOrgNeeds(); drawJob(); pollJob(); drawAuto(); $('propSec').hidden = !mgr.ready; (projects.length ? $('ohead') : $('agSec')).before($('propSec')); // with no project yet, proposals come first; if (mgr.ready) fetchProposals().then(drawProposals); $('propNote').textContent = '';
   } else { clearTimeout(jobTimer); drawProjects(); }
 }
 /** One modal for everything about projects. The default tab is Organize when there is something to review, Manage otherwise. */
 async function openProjects(tab) {
   pEdit = pConfirm = null; $('perr').textContent = ''; $('pm').hidden = false; await refreshThreads(); if (mgr.ready) await fetchJob();
-  const t = tab === 'org' || tab === 'man' ? tab : (mgr.ready && reviewCount() > 0 ? 'org' : 'man');
+  const proposeMode = mgr.ready && !projects.length && threadList.filter((x) => !x.projectId).length >= 3; // a fresh install: nothing to sort into, so open on proposals
+  const t = tab === 'org' || tab === 'man' ? tab : (mgr.ready && (reviewCount() > 0 || proposeMode) ? 'org' : 'man');
   showProjTab(t);
   if (t === 'man') { drawProjects(); $('pnew').focus(); } else document.querySelector('#pm [role=tab][aria-selected=true]').focus();
 }
@@ -1135,9 +1195,9 @@ function orgRow(r, fresh) {
 function drawJob() {
   const ungrouped = threadList.filter((t) => !t.projectId).length;
   const running = jobRunning();
-  $('ointro').textContent = !projects.length ? 'Create a project first: there is nothing to sort chats into.'
+  $('ointro').textContent = !projects.length ? (ungrouped >= 3 ? `No projects yet. ${ungrouped} chats have no project: propose some below, or create one under Manage.` : 'No projects yet: create one under Manage, or chat a little more and propose some here.')
     : `${ungrouped} chat${ungrouped === 1 ? ' has' : 's have'} no project. The management LLM suggests one for each, a few per minute; nothing moves until you accept.`;
-  $('ostart').hidden = running; $('ostart').textContent = job ? 'Run again' : 'Suggest projects'; $('ostart').disabled = !projects.length || !ungrouped;
+  $('ostart').hidden = running; $('ostart').textContent = job ? 'Run again' : 'Sort chats'; $('ohead').hidden = !projects.length && !job; $('ostart').disabled = !projects.length || !ungrouped;
   $('ocancel').hidden = !running;
   $('obar').hidden = !job; $('ofill').style.width = job && job.total ? Math.round((100 * job.done) / job.total) + '%' : job ? '100%' : '0';
   const rows = job ? [...job.results].reverse() : []; // newest processed first

@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+const org = html.slice(html.indexOf('id="pOrg"'), html.indexOf('id="pMan"'));
+
+test('Organize has a Proposed projects section with Propose, and each card offers Create, Edit name and Dismiss', () => {
+  assert.match(org, /id="propSec"[\s\S]*Proposed projects/);
+  assert.match(org, /id="propGo"/);
+  assert.match(html, /el\('button', 'primary mini', 'Create'\), ed = el\('button', 'ghost mini', 'Edit name'\), no = el\('button', 'ghost mini', 'Dismiss'\)/);
+  assert.match(html, /\/api\/manage\/proposals\/\$\{p\.id\}\/accept/);
+  assert.match(html, /\/api\/manage\/proposals\/\$\{lastCreated\.id\}\/undo/, 'a created project can be undone');
+});
+
+test('the chat sort button is no longer called Suggest projects, and the section is hidden without a manager', () => {
+  assert.doesNotMatch(html, /Suggest projects/);
+  assert.match(html, /\$\('propSec'\)\.hidden = !mgr\.ready/);
+});

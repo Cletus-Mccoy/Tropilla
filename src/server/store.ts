@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -25,6 +26,12 @@ export type AutoMove = {
   undoneAt: number | null;
 };
 export type AutoCandidate = { id: string; title: string; lastSeq: number; lastAt: number };
+export type Proposal = {
+  id: string; ts: number; name: string; description: string;
+  /** Member chats with the model's confidence; `title` is filled when listing. */
+  members: { threadId: string; confidence: number; title?: string }[];
+  status: 'open' | 'accepted' | 'dismissed'; projectId: string | null; undoneAt: number | null;
+};
 export type ProjectRow = { id: string; name: string; createdAt: number; /** Chats in the project; only set by listProjects. */ chats?: number };
 export type SearchHit = {
   threadId: string; title: string; agentId: string; projectId: string | null;
@@ -88,6 +95,12 @@ export class Store {
       CREATE TABLE IF NOT EXISTS auto_moves (
         id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, thread_id TEXT NOT NULL, project_id TEXT NOT NULL,
         project_name TEXT NOT NULL, confidence REAL NOT NULL, reason TEXT NOT NULL, undone_at INTEGER);
+    `);
+    // Project proposals (0.7.3): clusters of unsorted chats the manager suggests as a new project. Names and ids only, never chat text.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS proposals (
+        id TEXT PRIMARY KEY, ts INTEGER NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, members TEXT NOT NULL,
+        member_key TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', project_id TEXT, move_ids TEXT, undone_at INTEGER);
     `);
     this.searchEnabled = this.initSearch();
     if (this.searchEnabled) this.backfillSearch();
@@ -430,6 +443,101 @@ export class Store {
     this.db.prepare('UPDATE threads SET project_id=NULL, project_source=NULL, auto_dismissed=1 WHERE id=?').run(m.threadId);
     this.db.prepare('UPDATE auto_moves SET undone_at=? WHERE id=?').run(Date.now(), id);
     return { ok: true, move: this.getAutoMove(id)! };
+  }
+
+  // ---- project proposals ----
+
+  /** Unsorted chats a proposal may draw on: no project, nobody decided for them, an assistant reply; newest first. */
+  proposalCandidates(limit = 40): { id: string; title: string }[] {
+    return this.db
+      .prepare(
+        `SELECT id, title FROM threads WHERE project_id IS NULL AND project_source IS NULL
+           AND EXISTS (SELECT 1 FROM events e WHERE e.thread_id = threads.id AND e.type IN ('TEXT_MESSAGE_START', 'TEXT_MESSAGE_SNAPSHOT'))
+         ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(limit) as { id: string; title: string }[];
+  }
+
+  private static memberKey(ids: string[]): string { return [...ids].sort().join(','); }
+
+  /** Names of dismissed proposals, to feed back to the model. */
+  dismissedProposalNames(): string[] {
+    return (this.db.prepare("SELECT name FROM proposals WHERE status='dismissed' ORDER BY ts DESC LIMIT 20").all() as { name: string }[]).map((r) => r.name);
+  }
+
+  /** Replace the open proposals with a fresh set; one the user dismissed before (same members, or same name) is not stored again. */
+  storeProposals(list: { name: string; description: string; members: { threadId: string; confidence: number }[] }[]): Proposal[] {
+    this.db.prepare("DELETE FROM proposals WHERE status='open'").run();
+    const dis = this.db.prepare("SELECT name, member_key FROM proposals WHERE status='dismissed'").all() as { name: string; member_key: string }[];
+    const keys = new Set(dis.map((d) => d.member_key)), names = new Set(dis.map((d) => d.name.toLowerCase()));
+    const ins = this.db.prepare('INSERT INTO proposals (id, ts, name, description, members, member_key) VALUES (?,?,?,?,?,?)');
+    for (const p of list) {
+      const key = Store.memberKey(p.members.map((m) => m.threadId));
+      if (keys.has(key) || names.has(p.name.toLowerCase())) continue;
+      ins.run(randomUUID(), Date.now(), p.name, p.description, JSON.stringify(p.members), key);
+    }
+    return this.listProposals();
+  }
+
+  private toProposal(r: { id: string; ts: number; name: string; description: string; members: string; status: Proposal['status']; project_id: string | null; undone_at: number | null }): Proposal {
+    const members = (JSON.parse(r.members) as { threadId: string; confidence: number }[]).map((m) => ({ ...m, title: this.getThread(m.threadId)?.title }));
+    return { id: r.id, ts: r.ts, name: r.name, description: r.description, members, status: r.status, projectId: r.project_id, undoneAt: r.undone_at };
+  }
+
+  /** Open proposals with only the members that are still unsorted; a proposal left with fewer than `minMembers` is hidden. */
+  listProposals(minMembers = 3): Proposal[] {
+    const rows = this.db.prepare("SELECT * FROM proposals WHERE status='open' ORDER BY ts DESC, name").all() as Parameters<Store['toProposal']>[0][];
+    return rows.map((r) => this.toProposal(r)).map((p) => ({
+      ...p, members: p.members.filter((m) => { const t = this.getThread(m.threadId); return t && !t.projectId && !t.projectSource; }),
+    })).filter((p) => p.members.length >= minMembers);
+  }
+
+  getProposal(id: string): Proposal | undefined {
+    const r = this.db.prepare('SELECT * FROM proposals WHERE id=?').get(id) as Parameters<Store['toProposal']>[0] | undefined;
+    return r ? this.toProposal(r) : undefined;
+  }
+
+  dismissProposal(id: string): boolean {
+    return Number(this.db.prepare("UPDATE proposals SET status='dismissed' WHERE id=? AND status='open'").run(id).changes) === 1;
+  }
+
+  /**
+   * Create the project and file the members that are still unsorted, each logged like an automatic move (so the Auto-sorted list and
+   * its Undo cover it). One transaction. Returns undefined when the proposal is not open or fewer than `minMembers` are left.
+   */
+  acceptProposal(id: string, name: string | undefined, minMembers = 3): { project: ProjectRow; moves: AutoMove[] } | undefined {
+    const p = this.getProposal(id);
+    if (!p || p.status !== 'open') return undefined;
+    const live = this.listProposals(minMembers).find((x) => x.id === id);
+    if (!live) return undefined;
+    const pname = (name ?? p.name).trim().slice(0, 60) || p.name;
+    this.db.exec('BEGIN');
+    try {
+      const project = this.createProject(randomUUID(), pname);
+      const moveIds: number[] = [];
+      for (const m of live.members) {
+        const r = this.db.prepare("UPDATE threads SET project_id=?, project_source='auto' WHERE id=? AND project_id IS NULL AND project_source IS NULL").run(project.id, m.threadId);
+        if (Number(r.changes) !== 1) continue;
+        const ins = this.db.prepare('INSERT INTO auto_moves (ts, thread_id, project_id, project_name, confidence, reason) VALUES (?,?,?,?,?,?)')
+          .run(Date.now(), m.threadId, project.id, project.name, m.confidence, 'accepted proposal');
+        moveIds.push(Number(ins.lastInsertRowid));
+      }
+      this.db.prepare("UPDATE proposals SET status='accepted', project_id=?, move_ids=? WHERE id=?").run(project.id, JSON.stringify(moveIds), id);
+      this.db.exec('COMMIT');
+      return { project, moves: moveIds.map((i) => this.getAutoMove(i)!) };
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+
+  /** Undo an accepted proposal: every move back to "no project" and the project removed if nothing else was put in it. */
+  undoProposal(id: string): { ok: true } | { ok: false; status: 404 | 409; error: string } {
+    const r = this.db.prepare('SELECT status, project_id, move_ids, undone_at FROM proposals WHERE id=?').get(id) as { status: string; project_id: string | null; move_ids: string | null; undone_at: number | null } | undefined;
+    if (!r) return { ok: false, status: 404, error: 'unknown proposal' };
+    if (r.status !== 'accepted' || r.undone_at) return { ok: false, status: 409, error: 'nothing to undo' };
+    for (const mid of JSON.parse(r.move_ids ?? '[]') as number[]) this.undoAutoMove(mid);
+    const rest = r.project_id ? Number((this.db.prepare('SELECT COUNT(*) AS n FROM threads WHERE project_id=?').get(r.project_id) as { n: number }).n) : 0;
+    if (r.project_id && !rest) this.db.prepare('DELETE FROM projects WHERE id=?').run(r.project_id);
+    this.db.prepare("UPDATE proposals SET status='dismissed', undone_at=? WHERE id=?").run(Date.now(), id);
+    return { ok: true };
   }
 
   createThread(id: string, agentId: string, title: string, projectId: string | null = null): ThreadRow {

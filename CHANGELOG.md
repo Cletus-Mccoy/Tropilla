@@ -2,6 +2,11 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.8.6
+
+- **OpenClaw client identity:** the gateway checks `client.id` and `client.mode` against enums; the connector now sends the documented `gateway-client` / `backend` pair by default (`options.clientId` and `options.clientMode` override it) and a rejection says what to set. `tools/capture-openclaw.ts` prints the full validation message and tries candidate pairs (about twelve, never a chat message), reporting which one is accepted.
+- Docs: the Hermes read-back was confirmed for sessions of every surface (api_server, a2a, tui, cli, kanban, telegram).
+
 ## 0.8.5
 
 - **A new chat says where it will start:** one compact chip above the composer, "New chat in **Project**" (or "No project", with ", the Wrangler may file it" when automatic sorting is on), with a native picker to change it before sending. It defaults to the last used project, or the project of the chat you start from, shares its choice with the floating New chat card, and disappears once the chat has started.

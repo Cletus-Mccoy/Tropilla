@@ -10,7 +10,7 @@ const between = (from: string, to: string) => html.slice(html.indexOf(from), htm
 test('New chat is a floating button that unfolds a compact card, and the sidebar block is gone', () => {
   const side = between('<aside>', '</aside>');
   assert.ok(!side.includes('class="newchat"') && !side.includes('id="agent"') && !side.includes('id="proj"'), 'no pickers in the sidebar');
-  const fab = between('<div id="fab">', '<div id="sm"');
+  const fab = between('<div id="fab">', '</footer>');
   assert.match(fab, /<button id="fabbtn" class="primary"[^>]*aria-expanded="false"[^>]*><svg[\s\S]*<\/svg><span>New chat<\/span><\/button>/, 'the button has a plus icon');
   const card = between('<div id="fabcard"', '<button id="fabbtn"');
   assert.match(card, /hidden>/, 'folded by default');
@@ -18,9 +18,13 @@ test('New chat is a floating button that unfolds a compact card, and the sidebar
   for (const id of ['agent', 'proj', 'new', 'agIcon']) assert.ok(card.includes(`id="${id}"`), `#${id} is in the card`);
   assert.equal((card.match(/class="sel"/g) ?? []).length, 2, 'both pickers are custom-styled selects with an icon');
   assert.match(card, /<button id="new" class="primary">Start chat <kbd>↵<\/kbd><\/button>/, 'the primary button shows its keyboard hint');
-  assert.match(html, /#fab \{ position:fixed; right:20px; bottom:calc\(var\(--foot-h, 78px\) \+ 14px\);/, 'lifted above the composer, never over Send');
-  assert.match(html, /ResizeObserver[\s\S]*--foot-h/, 'the offset follows the composer height');
-  assert.match(html, /main \{ padding-bottom:72px; \}/, 'room under the last message');
+  const foot = between('<footer id="foot">', '</footer>');
+  assert.ok(foot.includes('<div id="fab">') && foot.indexOf('</div>\n  <div id="fab">') > 0, 'the button is in the composer row, after the composer');
+  assert.match(html, /footer \{ display:flex; align-items:center; gap:12px; \} footer \.col \{ flex:1 1 0;/, 'centred on the composer however tall it grows, and it never overlaps Send');
+  assert.match(html, /#fab \{ position:relative; flex-shrink:0;/);
+  assert.match(html, /#fabcard \{[^}]*position:absolute; right:0; bottom:calc\(100% \+ 14px\);/, 'the card unfolds above the button');
+  assert.match(html, /#fabbtn \{ width:44px; padding:0; justify-content:center; \} #fabbtn > span \{ display:none; \}/, 'an icon on a phone, so the composer keeps its width');
+  assert.match(html, /ResizeObserver[\s\S]*--foot-h/, 'the Go to bottom button follows the composer height');
   assert.match(html, /#fabcard \{ width:min\(304px, calc\(100vw - 40px\)\)/, 'compact, and never wider than a phone screen');
   assert.match(html, /@keyframes pop[\s\S]*@keyframes popout/, 'subtle open and close animation');
   assert.match(html, /@media \(prefers-reduced-motion: reduce\)/, 'and it respects reduced motion');

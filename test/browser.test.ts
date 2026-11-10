@@ -29,11 +29,11 @@ function findChrome(): string | undefined {
 const chrome = findChrome();
 const required = process.env.REQUIRE_BROWSER_TEST === '1';
 
-test('browser: sign in, chat with the demo agent, switch, search, projects, stop, settings', { skip: !chrome && !required ? 'no Chrome or Chromium (set CHROME_BIN)' : false, timeout: 180_000 }, async () => {
+async function runBrowser(o: { width: number; height: number; hash?: string; minSteps: number; delayMs?: number }) {
   assert.ok(chrome, 'REQUIRE_BROWSER_TEST=1 but no Chrome or Chromium was found (set CHROME_BIN)');
   const driver = readFileSync(fileURLToPath(new URL('./e2e/driver.js', import.meta.url)), 'utf8');
   const { server: hub } = await createHub(
-    { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [{ id: 'demo', name: 'Demo agent', type: 'demo', options: { delayMs: 3 } }] },
+    { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [{ id: 'demo', name: 'Demo agent', type: 'demo', options: { delayMs: o.delayMs ?? 3 } }] },
     { token: 'e2e-token', store: new Store(':memory:') },
   );
   await new Promise<void>((r) => hub.listen(0, '127.0.0.1', r));
@@ -68,7 +68,7 @@ test('browser: sign in, chat with the demo agent, switch, search, projects, stop
   const base = win ? execFileSync('wslpath', ['-u', execFileSync('cmd.exe', ['/c', 'echo %TEMP%'], { encoding: 'utf8', cwd: '/mnt/c' }).trim()], { encoding: 'utf8' }).trim() : tmpdir();
   const profile = mkdtempSync(join(base, 'tropilla-e2e-'));
   const dataDir = win ? execFileSync('wslpath', ['-w', profile], { encoding: 'utf8' }).trim() : profile;
-  const child = spawn(chrome!, ['--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1280,900', `--user-data-dir=${dataDir}`, `http://127.0.0.1:${proxyPort}/`], { stdio: 'ignore' });
+  const child = spawn(chrome!, ['--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage', `--window-size=${o.width},${o.height}`, `--user-data-dir=${dataDir}`, `http://127.0.0.1:${proxyPort}/${o.hash ? '#' + o.hash : ''}`], { stdio: 'ignore' });
   let guard: ReturnType<typeof setTimeout> | undefined;
   try {
     const raw = await Promise.race([result, new Promise<string>((_, rej) => { guard = setTimeout(() => rej(new Error('the page produced no result within 150 s')), 150_000); }), new Promise<string>((_, rej) => child.on('error', rej))]);
@@ -76,7 +76,7 @@ test('browser: sign in, chat with the demo agent, switch, search, projects, stop
     const failed = out.steps.filter((s) => !s.ok);
     assert.deepEqual(failed, [], `failed steps (the run said: ${out.error ?? 'ok'})`);
     assert.equal(out.ok, true);
-    assert.ok(out.steps.length >= 9, `all ${out.steps.length} steps ran`);
+    assert.ok(out.steps.length >= o.minSteps, `all ${out.steps.length} steps ran`);
   } finally {
     clearTimeout(guard);
     child.kill();
@@ -87,4 +87,8 @@ test('browser: sign in, chat with the demo agent, switch, search, projects, stop
     try { rmSync(profile, { recursive: true, force: true }); } catch { /* chrome may still hold a file; the OS temp cleaner gets it */ }
     hub.closeAllConnections(); hub.close(); proxy.closeAllConnections(); proxy.close();
   }
-});
+}
+
+const skip = !chrome && !required ? 'no Chrome or Chromium (set CHROME_BIN)' : false;
+test('browser: sign in, chat with the demo agent, switch, search, projects, scroll controls, stop, settings', { skip, timeout: 240_000 }, () => runBrowser({ width: 1280, height: 900, minSteps: 12, delayMs: 8 }));
+test('browser: on a phone-sized window the New chat button is level with the composer and nothing overlaps', { skip, timeout: 150_000 }, () => runBrowser({ width: 500, height: 800, hash: 'scenario=layout', minSteps: 2 }));

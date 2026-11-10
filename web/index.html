@@ -212,11 +212,13 @@
   .side-foot { padding:10px 12px; }
 
   /* New chat: a floating button and a small card, lifted above the composer so they never cover Send or the end of the list */
-  #fab { position:fixed; right:20px; bottom:calc(var(--foot-h, 78px) + 14px); z-index:40; display:flex; flex-direction:column; align-items:flex-end; gap:10px; pointer-events:none; } #fab > * { pointer-events:auto; }
+  /* the New chat button lives in the composer row, so it is centred on the composer however tall the textarea grows, and never covers Send */
+  footer { display:flex; align-items:center; gap:12px; } footer .col { flex:1 1 0; width:auto; min-width:0; }
+  #fab { position:relative; flex-shrink:0; z-index:40; }
   #fabbtn { display:inline-flex; align-items:center; gap:8px; height:44px; padding:0 18px 0 14px; border-radius:999px; font-weight:650; box-shadow:0 8px 22px color-mix(in srgb, var(--acc) 34%, transparent), 0 2px 6px rgba(0,0,0,.18); transition:transform .16s var(--ease), box-shadow .16s var(--ease), filter .12s; }
   #fabbtn:hover { transform:translateY(-2px); box-shadow:0 12px 28px color-mix(in srgb, var(--acc) 40%, transparent), 0 3px 8px rgba(0,0,0,.2); }
   #fabbtn:active { transform:translateY(0) scale(.98); } #fabbtn svg { transition:transform .2s var(--ease); } #fabbtn[aria-expanded=true] svg { transform:rotate(45deg); }
-  #fabcard { width:min(304px, calc(100vw - 40px)); display:flex; flex-direction:column; gap:10px; padding:14px; border:1px solid var(--line); border-radius:var(--r-xl); background:var(--bg); box-shadow:var(--pop); transform-origin:100% 100%; animation:pop .16s var(--ease); }
+  #fabcard { width:min(304px, calc(100vw - 40px)); display:flex; flex-direction:column; gap:10px; padding:14px; border:1px solid var(--line); border-radius:var(--r-xl); background:var(--bg); box-shadow:var(--pop); position:absolute; right:0; bottom:calc(100% + 14px); transform-origin:100% 100%; animation:pop .16s var(--ease); }
   #fabcard[hidden] { display:none; } #fabcard.out { animation:popout .12s ease-in forwards; }
   @keyframes pop { from { opacity:0; transform:translateY(8px) scale(.96); } } @keyframes popout { to { opacity:0; transform:translateY(6px) scale(.97); } } @keyframes fade { from { opacity:0; } }
   .fh { display:flex; flex-direction:column; gap:1px; padding:0 2px 2px; } .fh strong { font-size:15px; font-weight:650; } .fh .sub { font-size:12px; }
@@ -224,7 +226,12 @@
   .selicon { position:absolute; left:11px; top:50%; transform:translateY(-50%); width:22px; height:22px; display:grid; place-items:center; color:var(--mut); pointer-events:none; } .selicon .av { width:22px; height:22px; font-size:11px; }
   #new { height:40px; display:flex; align-items:center; justify-content:center; gap:10px; margin-top:2px; }
   #new kbd, #fab kbd { font:11px ui-monospace, Menlo, Consolas, monospace; background:color-mix(in srgb, currentColor 18%, transparent); border-radius:5px; padding:1px 6px; }
-  main { padding-bottom:72px; }
+  main { padding-bottom:16px; }
+  #chat { position:relative; }
+  #tobottom { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(var(--foot-h, 78px) + 10px); z-index:30; display:inline-flex; align-items:center; gap:8px; height:36px; padding:0 14px; border-radius:999px; font-weight:600; font-size:13.5px; background:var(--bg); color:var(--fg); border:1px solid var(--line); box-shadow:var(--pop); }
+  #tobottom:hover { border-color:var(--acc); color:var(--acc); } #tobottom[hidden] { display:none; }
+  .newdot { width:9px; height:9px; border-radius:50%; background:var(--acc); box-shadow:0 0 0 3px color-mix(in srgb, var(--acc) 25%, transparent); } .newdot[hidden] { display:none; }
+  #autoscroll[aria-checked=true] { color:var(--acc); } #autoscroll[aria-checked=false] { color:var(--mut); }
   body.nav #fab { display:none; }
   .mrow[hidden] { display:none; } .mbox input[type=checkbox] { width:16px; height:16px; padding:0; accent-color:var(--acc); border-radius:4px; }
 
@@ -274,7 +281,7 @@
   .toast { display:flex; align-items:center; gap:10px; padding:10px 12px 10px 14px; background:var(--bg); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--pop); font-size:13.5px; animation:pop .16s var(--ease); } .toast > span { flex:1; }
   @media (max-width:760px) { #toasts { left:14px; right:14px; bottom:calc(var(--foot-h, 78px) + 76px); max-width:none; } }
   @media (max-width:760px) {
-    #sm, .ov { padding:5vh 10px 10px; } .sbox { max-height:88vh; } #fab { right:14px; } header { padding:10px 14px; } main { padding-left:14px; padding-right:14px; }
+    #sm, .ov { padding:5vh 10px 10px; } .sbox { max-height:88vh; } footer { gap:8px; padding:8px 12px 12px; } #fabbtn { width:44px; padding:0; justify-content:center; } #fabbtn > span { display:none; } header { padding:10px 14px; } main { padding-left:14px; padding-right:14px; }
   }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; scroll-behavior:auto !important; } }
 </style>
@@ -293,15 +300,6 @@
   <div class="side-foot"><button id="logout" class="ghost">Sign out</button></div>
 </aside>
 <div id="toasts" aria-live="polite"></div>
-<div id="fab">
-  <div id="fabcard" role="dialog" aria-label="New chat" hidden>
-    <div class="fh"><strong>Start a new chat</strong><span class="sub">Pick an agent and a project</span></div>
-    <label class="sel"><span class="selicon" id="agIcon"></span><select id="agent" aria-label="Agent"></select></label>
-    <label class="sel"><span class="selicon"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M2.5 6.2c0-.9.7-1.6 1.6-1.6h3.3l1.7 2h6.8c.9 0 1.6.7 1.6 1.6v6c0 .9-.7 1.6-1.6 1.6H4.1c-.9 0-1.6-.7-1.6-1.6V6.2z"/></svg></span><select id="proj" aria-label="Project"><option value="">No project</option></select></label>
-    <button id="new" class="primary">Start chat <kbd>↵</kbd></button>
-  </div>
-  <button id="fabbtn" class="primary" aria-haspopup="dialog" aria-expanded="false" title="Start a new chat"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M10 4v12M4 10h12"/></svg><span>New chat</span></button>
-</div>
 <div id="sm" hidden>
   <div class="sbox" role="dialog" aria-modal="true" aria-label="Search chats">
     <div class="sinput"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><input id="q" type="search" placeholder="Search chats and messages" autocomplete="off" spellcheck="false" aria-label="Search chats and messages"><kbd>Esc</kbd></div>
@@ -381,13 +379,24 @@
   </div>
 </div>
 <div id="chat">
-  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><button id="autottl" class="autotag" hidden title="Named automatically. Click to restore the previous title.">auto title · undo</button><div class="grp"><button id="sugbtn" class="ghost mini" hidden title="Ask the management LLM for a short title">Suggest title</button><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="Sorted into this project automatically. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
+  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><button id="autottl" class="autotag" hidden title="Named automatically. Click to restore the previous title.">auto title · undo</button><div class="grp"><button id="autoscroll" class="ghost mini" role="switch" aria-checked="true" aria-label="Auto-scroll to new messages" title="Keep the view at the latest message while an answer streams in">Auto-scroll: on</button><button id="sugbtn" class="ghost mini" hidden title="Ask the management LLM for a short title">Suggest title</button><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="Sorted into this project automatically. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label></div></header>
   <div id="sugbar" hidden><span id="sugtx"></span><button id="sugok" class="primary mini" hidden>Rename</button><button id="sugno" class="ghost mini">Dismiss</button></div>
+  <button id="tobottom" hidden aria-label="Go to the latest message"><span>↓ Latest</span><i class="newdot" hidden></i></button>
   <main id="log"><div class="col" id="msgs"></div><div class="col"><div id="live"><i></i><span id="livetx"></span></div></div></main>
   <footer id="foot"><div class="col">
     <textarea id="input" rows="1" placeholder="Message the agent  (Enter to send, Shift+Enter for a new line)"></textarea>
     <button id="send" class="primary">Send</button><button id="nudge" hidden title="Poke the agent if it looks stuck">Nudge</button><button id="stop" hidden>Stop</button>
-  </div></footer>
+  </div>
+  <div id="fab">
+  <div id="fabcard" role="dialog" aria-label="New chat" hidden>
+    <div class="fh"><strong>Start a new chat</strong><span class="sub">Pick an agent and a project</span></div>
+    <label class="sel"><span class="selicon" id="agIcon"></span><select id="agent" aria-label="Agent"></select></label>
+    <label class="sel"><span class="selicon"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M2.5 6.2c0-.9.7-1.6 1.6-1.6h3.3l1.7 2h6.8c.9 0 1.6.7 1.6 1.6v6c0 .9-.7 1.6-1.6 1.6H4.1c-.9 0-1.6-.7-1.6-1.6V6.2z"/></svg></span><select id="proj" aria-label="Project"><option value="">No project</option></select></label>
+    <button id="new" class="primary">Start chat <kbd>↵</kbd></button>
+  </div>
+  <button id="fabbtn" class="primary" aria-haspopup="dialog" aria-expanded="false" title="Start a new chat"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M10 4v12M4 10h12"/></svg><span>New chat</span></button>
+</div>
+  </footer>
 </div>
 <div id="login"><form id="loginform">
   <picture><source media="(prefers-color-scheme: dark)" srcset="/assets/logo-on-dark.png"><img class="loginmark" src="/assets/logo-on-light.png" alt="Tropilla: lightweight agent management"></picture><strong style="font-size:18px">Sign in</strong>
@@ -421,7 +430,40 @@ const avatar = (id) => { const e = document.createElement('div'); e.className = 
 
 const api = (path, init = {}) => fetch(path, { ...init, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...(init.headers || {}) } });
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const scroll = () => { const m = $('log'); if (m.scrollHeight - m.scrollTop - m.clientHeight < 160) m.scrollTop = m.scrollHeight; };
+// Auto-scroll keeps the view at the latest message while an answer streams in. It pauses when you scroll up (it never fights you) and
+// resumes when you get back to the bottom or press Go to bottom; the toggle (remembered) turns it off altogether.
+let autoScroll = store.get('autoScroll') !== '0', paused = false, prog = false, smoothing = false, pinTop = -1, unseen = 0;
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const distBottom = () => { const m = $('log'); return m.scrollHeight - m.scrollTop - m.clientHeight; };
+function updateJump() {
+  const away = distBottom() > 160, fresh = away && unseen > 0;
+  $('tobottom').hidden = !away; $('tobottom').querySelector('.newdot').hidden = !fresh;
+  $('tobottom').setAttribute('aria-label', fresh ? 'Go to the latest message (new messages below)' : 'Go to the latest message');
+}
+function pin(smooth) {
+  const m = $('log'), glide = smooth && !reducedMotion(); prog = true; smoothing = glide;
+  m.scrollTo({ top: m.scrollHeight, behavior: glide ? 'smooth' : 'auto' }); pinTop = m.scrollTop; // our own scroll events are told apart from the user's by where they land
+  if (!glide) { setTimeout(() => { prog = false; updateJump(); }, 30); return; }
+  setTimeout(() => { // the glide aimed at where the bottom was; lines may have arrived since, so land on the real bottom and resume following
+    paused = false; m.scrollTop = m.scrollHeight; pinTop = m.scrollTop; smoothing = false;
+    setTimeout(() => { prog = false; updateJump(); }, 30);
+  }, 450);
+}
+const scroll = () => { // called whenever content was added
+  if (autoScroll && !paused) pin(false);
+  else if (distBottom() > 80) unseen++;
+  updateJump();
+};
+$('log').addEventListener('scroll', () => {
+  const mine = smoothing || (prog && Math.abs($('log').scrollTop - pinTop) < 4); // a scroll we made ourselves
+  if (!mine) paused = distBottom() > 80; // you moved away: stop pinning
+  if (distBottom() <= 80) { unseen = 0; paused = false; } // back at the bottom: resume
+  updateJump();
+});
+$('tobottom').onclick = () => { paused = false; unseen = 0; pin(true); $('input').focus(); };
+function drawAutoScroll() { const b = $('autoscroll'); b.setAttribute('aria-checked', String(autoScroll)); b.textContent = autoScroll ? 'Auto-scroll: on' : 'Auto-scroll: off'; }
+$('autoscroll').onclick = () => { autoScroll = !autoScroll; store.set('autoScroll', autoScroll ? '1' : '0'); drawAutoScroll(); if (autoScroll && distBottom() <= 80) paused = false; };
+drawAutoScroll();
 const showLogin = (msg = '') => { $('login').style.display = 'flex'; $('loginerr').textContent = msg; $('tokenin').focus(); };
 
 // ---- unwrap begin (mirror of src/core/unwrap.ts; test/unwrap.test.ts keeps them identical)
@@ -672,7 +714,7 @@ function setView() { // the chat bar and the move-to-project picker follow wheth
   $('bar').style.display = threadId ? 'flex' : 'none'; $('movew').hidden = !threadId;
   document.body.classList.remove('nav'); document.body.classList.toggle('inchat', !!threadId);
 }
-function clearLog(agent) { $('msgs').replaceChildren(); els = { agent: agent ?? $('agent').value }; endRun(); }
+function clearLog(agent) { $('msgs').replaceChildren(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
 
 function logoPic() { // the wordmark; the light-line variant on dark themes (the page follows prefers-color-scheme)
   const pic = document.createElement('picture'), src = document.createElement('source'), img = new Image();

@@ -2,6 +2,12 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.7.1
+
+- **Chat view:** a **Go to bottom** button (with a dot when messages arrived while you were scrolled up) and an **Auto-scroll** switch in the chat header (on by default, remembered). Auto-scroll pauses when you scroll up, resumes when you reach the bottom or press Go to bottom, and never fights a manual scroll.
+- The floating **New chat** button now sits in the composer row, level with the message box however tall it grows, never over Send; an icon on a phone.
+- The demo agent's long answer is a column of lines, so the scroll controls can be tried.
+
 ## 0.7.0
 
 - **Public onboarding:** a quick start from three copied files (`docker-compose.example.yml`, `config.example.json`, `.env.example`) to a running hub with a generated token; the compose file reads `.env`, so the management LLM key and every connector key reach the container; `config.example.json` shows one example per connector type (demo, OpenAI-compatible including LiteLLM, Hermes, Agent Zero, OpenClaw) and three management LLM endpoints (LiteLLM gateway, OpenAI-compatible cloud, local Ollama); `/api/health` alias for monitors; CI runs the quick start for real.

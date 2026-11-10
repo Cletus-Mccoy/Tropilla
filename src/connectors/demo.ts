@@ -77,7 +77,7 @@ export const demo: ConnectorFactory = (agent: AgentConfig): Connector => {
             break;
           }
           await wait(Math.max(delayMs, 1) * 14, sig);
-          yield { type: 'TEXT_MESSAGE_CONTENT', messageId: id, delta: `Step ${i} of 60: still working. ` };
+          yield { type: 'TEXT_MESSAGE_CONTENT', messageId: id, delta: `Step ${i} of 60: still working.\n\n` };
         }
         yield { type: 'TEXT_MESSAGE_END', messageId: id };
       } else {

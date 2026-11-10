@@ -67,12 +67,19 @@ const m1 = await step(`GET /api/sessions/${turn}/messages`, () => call('GET', `/
 if (m1 !== undefined) console.log('   ', roles(m1));
 
 console.log('--- 4. sessions of other surfaces (read-only)');
-const list = await step('GET /api/sessions?limit=30', () => call('GET', '/api/sessions?limit=30'));
+const list = await step('GET /api/sessions?limit=100', () => call('GET', '/api/sessions?limit=100'));
 const rows = rowsOf(list);
 console.log(`    ${rows.length} sessions listed; sources: ${[...new Set(rows.map((r) => r.source ?? '(none)'))].join(', ') || '(none)'}`);
-const foreign = rows.filter((r) => r.id && r.source && r.source !== 'api' && !String(r.id).startsWith('tropilla-capture-')).slice(0, 2);
-for (const f of foreign) await step(`GET messages of a "${f.source}" session`, () => call('GET', `/api/sessions/${encodeURIComponent(f.id!)}/messages`));
-if (!foreign.length) console.log('    no session from another surface to probe: the 409 question stays open. A POST to a foreign session is never tried here; the docs say it answers 409 permission_denied.');
+// One session of EACH other source (tui, a2a, cli, ...): GET messages only. This is the live answer to "does the sessions API answer 409
+// for a session owned by another surface?". A POST is never made against a real session.
+const bySource = new Map<string, { id?: string; source?: string }>();
+for (const r of rows) if (r.id && r.source && r.source !== 'api_server' && r.source !== 'api' && !String(r.id).startsWith('tropilla-capture-') && !bySource.has(r.source)) bySource.set(r.source, r);
+for (const [source, f] of bySource) {
+  const body = await step(`GET messages of one "${source}" session`, () => call('GET', `/api/sessions/${encodeURIComponent(f.id!)}/messages`));
+  if (body !== undefined) console.log('   ', roles(body));
+}
+if (!bySource.size) console.log('    no session from another surface in the first 100 to read: the 409 question stays open. A POST to a foreign session is never tried here; the docs say it answers 409 permission_denied.');
+else console.log('    (a POST to a foreign session is documented, not probed: the docs say 409 permission_denied)');
 
 console.log('--- 5. cleanup');
 for (const id of [empty, turn]) {

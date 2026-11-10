@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- Capture tools: `tools/capture-hermes.ts` now also reads (GET only) one session of each other source (tui, a2a, ...) to settle the 409 question; new `tools/capture-openclaw.ts` is a read-only live check of the Gateway WebSocket (handshake, pairing demand, `sessions.list`, `chat.history` of one session, events with and without a subscribe), shapes only, never a message or a session created.
+
 ## 0.8.4
 
 - `tools/capture-hermes.ts` reports every step (timeouts included), allows the model turn 180 s, creates an empty throwaway session without a model and probes other surfaces read-only.

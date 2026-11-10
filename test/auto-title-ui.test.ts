@@ -8,7 +8,7 @@ const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8')
 const between = (from: string, to: string) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
 
 test('"Rename chats automatically" is a preference in the Organize view, saved with the others and off by default', () => {
-  const sec = between('<div class="asec" id="agSec">', '<div class="ohead"');
+  const sec = between('<div class="asec prefs" id="agSec">', '<div class="ohead"');
   assert.match(sec, /<input type="checkbox" id="atOn"> Rename chats automatically/);
   assert.match(sec, /Never overwrites a title you set\./, 'a one-line explanation');
   assert.ok(!/id="atOn"[^>]*checked/.test(sec), 'not checked in the markup');

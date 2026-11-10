@@ -126,3 +126,24 @@ test('without a management LLM after a restart the job is stopped with the reaso
   assert.equal(j2.get('latest')?.status, 'cancelled');
   assert.match(j2.get('latest')?.lastError ?? '', /not set up/);
 });
+
+test('Retry failed runs only the failed chats again, inside the same job, and keeps what was already collected', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-retry-'));
+  const s = new Store(dir); s.createProject('p', 'P');
+  for (const id of ['c1', 'c2', 'c3']) seed(s, id);
+  let down = true; const asked: string[] = [];
+  const mgr: Manager = { ...fake([]), async suggestProject(i) { asked.push(i.title); if (down && i.title === 'Chat c2') throw new Error('the Wrangler could not be reached'); return { projectId: 'p', confidence: 0.9, reason: 'ok' }; } };
+  const jobs = new Jobs(s);
+  const job = jobs.startOrganize(s, mgr, 60_000 * 1000);
+  await until(() => job.status === 'done');
+  assert.deepEqual([job.done, job.failed], [3, 1]);
+  assert.equal(jobs.retryFailed('nope', s, mgr), undefined);
+  down = false; asked.length = 0;
+  const again = jobs.retryFailed(job.id, s, mgr, 60_000 * 1000)!;
+  assert.equal(again.id, job.id, 'the same job');
+  await until(() => again.status === 'done');
+  assert.deepEqual(asked, ['Chat c2'], 'only the failed chat was asked again');
+  assert.deepEqual([again.done, again.failed, again.results.length], [3, 0, 3]);
+  assert.ok(again.results.every((r) => !r.error));
+  assert.equal(jobs.retryFailed(job.id, s, mgr), undefined, 'nothing failed any more');
+});

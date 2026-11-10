@@ -286,8 +286,15 @@
   .autotag { display:inline-block; font:600 10.5px/16px ui-sans-serif, system-ui, sans-serif; letter-spacing:.04em; text-transform:uppercase; padding:0 6px; border-radius:999px; color:var(--acc); background:color-mix(in srgb, var(--acc) 13%, transparent); border:1px solid color-mix(in srgb, var(--acc) 35%, transparent); vertical-align:1px; }
   .th .t small span.autotag { display:inline-block; overflow:visible; white-space:nowrap; font-size:10.5px; }
   button.autotag { height:auto; cursor:pointer; padding:0 8px; } button.autotag:hover { background:color-mix(in srgb, var(--acc) 22%, transparent); border-color:color-mix(in srgb, var(--acc) 35%, transparent); } button.autotag[hidden] { display:none; }
-  .ohead[hidden] { display:none; }
-  .ohead { position:sticky; top:0; z-index:3; margin:0 -18px; padding:12px 18px; background:var(--bg); display:flex; flex-direction:column; gap:10px; box-shadow:0 10px 10px -12px rgba(0,0,0,.3); }
+  /* Organize: a fixed header zone (intro, preferences, progress) over ONE scrolling list, never a sticky overlay on scrolling rows. */
+  .opanel { padding:0; gap:0; overflow:hidden; } .opanel:not([hidden]) { height:min(64vh, 660px); } .opanel[hidden] { display:none; }
+  .ozone .err { margin:0; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .ozone .ah { align-items:center; } #agSum { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #agStat { max-width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ozone { flex:none; display:flex; flex-direction:column; gap:8px; padding:12px 18px; background:var(--bg); border-bottom:1px solid var(--line); max-height:52%; overflow:auto; }
+  .oscroll { flex:1 1 auto; min-height:0; overflow:auto; padding:14px 18px; display:flex; flex-direction:column; gap:12px; }
+  .ohead { display:flex; flex-direction:column; gap:8px; } .ohead[hidden] { display:none; } .oline { display:flex; align-items:center; gap:10px; min-height:24px; } .oline > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pbar.slim { height:4px; border:0; } .ozone .asec { padding:10px 12px; gap:8px; }
+  .phead { display:inline-flex; align-items:center; gap:6px; background:none; border:0; padding:2px 0; height:auto; color:var(--fg); cursor:pointer; } .phead svg { transition:transform .15s; transform:rotate(-90deg); } .phead[aria-expanded=true] svg { transform:none; }
+  #agBody { display:flex; flex-direction:column; gap:8px; } #agBody[hidden], #agSum[hidden] { display:none; }
   #ojump { align-self:flex-start; } #ojump[hidden] { display:none; }
   #odone > summary { cursor:pointer; color:var(--mut); font-size:13px; font-weight:600; padding:6px 2px; user-select:none; } #odone[open] > summary { margin-bottom:8px; } #odone[hidden] { display:none; } #odl { display:flex; flex-direction:column; gap:8px; }
   .orow.fresh { animation:fresh 3.2s ease-out; } @keyframes fresh { from { box-shadow:0 0 0 2px color-mix(in srgb, var(--acc) 55%, transparent); background:color-mix(in srgb, var(--acc) 14%, var(--card)); } to { box-shadow:0 0 0 2px transparent; } }
@@ -371,41 +378,47 @@
       <button role="tab" id="tabOrg" data-tab="org" aria-controls="pOrg" aria-selected="false" tabindex="-1">Organize<i id="orgCount" class="count" hidden></i></button>
       <button role="tab" id="tabMan" data-tab="man" aria-controls="pMan" aria-selected="true">Manage</button>
     </div>
-    <div class="mbody" id="pOrg" role="tabpanel" aria-labelledby="tabOrg" hidden>
-      <p class="sub" id="ointro"></p>
-      <div class="err" id="oerr" role="alert" hidden></div>
-      <div class="asec" id="agSec">
-        <div class="ah"><strong>Preferences</strong><span class="sub" id="agStat"></span></div>
-        <label class="chk"><input type="checkbox" id="agOn"> Sort chats automatically</label>
-        <label class="fld rng"><span>Only at or above <b id="agThrV">90%</b> confidence</span><input id="agThr" type="range" min="50" max="100" step="5" value="90" aria-label="Confidence threshold in percent"></label>
-        <div class="sub">Moves quiet chats into existing projects, never creates one. Lower confidence stays in the list below.</div>
-        <label class="chk"><input type="checkbox" id="atOn"> Rename chats automatically</label>
-        <div class="sub">Gives chats with a placeholder title a short one. Never overwrites a title you set.</div>
-        <div class="err" id="agErr" role="status" hidden></div>
-        <div class="sub" id="agNote" hidden>These need the Wrangler.</div>
-      </div>
-      <div class="asec" id="propSec">
-        <div class="ah"><strong>Proposed projects</strong><span class="sub" id="propStat"></span></div>
-        <div class="mrow"><button id="propGo">Propose projects</button><span class="sub" id="propNote"></span></div>
-        <div id="proplist"></div>
-        <div class="sub" id="propDone" hidden><span id="propDoneT"></span> <button id="propUndo" class="ghost mini">Undo</button></div>
-      </div>
-      <div class="ohead" id="ohead">
-        <div class="pbar" id="obar" hidden><div id="ofill"></div></div>
-        <div class="sub" id="ostat"></div>
-        <div class="mrow">
-          <button id="ostart" class="primary">Ask the Wrangler to sort</button><button id="ocancel" hidden>Cancel</button>
-          <span id="oacc" class="mrow" hidden>Accept all at or above <input id="othr" type="number" min="0" max="100" step="5" value="70" style="width:76px">%<button id="oall">Accept</button></span>
+    <div class="mbody opanel" id="pOrg" role="tabpanel" aria-labelledby="tabOrg" hidden>
+      <div class="ozone" id="ozone">
+        <p class="sub" id="ointro"></p>
+        <div class="err" id="oerr" role="alert" hidden></div>
+        <div class="asec prefs" id="agSec">
+          <div class="ah"><button id="agToggle" class="phead" aria-expanded="true" aria-controls="agBody"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><strong>Preferences</strong></button><span class="sub" id="agSum" hidden></span><span class="sub" id="agStat"></span></div>
+          <div id="agBody">
+            <label class="chk"><input type="checkbox" id="agOn"> Sort chats automatically</label>
+            <label class="fld rng"><span>Only at or above <b id="agThrV">90%</b> confidence</span><input id="agThr" type="range" min="50" max="100" step="5" value="90" aria-label="Confidence threshold in percent"></label>
+            <div class="sub">Moves quiet chats into existing projects, never creates one. Lower confidence stays in the list below.</div>
+            <label class="chk"><input type="checkbox" id="atOn"> Rename chats automatically</label>
+            <div class="sub">Gives chats with a placeholder title a short one. Never overwrites a title you set.</div>
+            <div class="sub" id="agNote" hidden>These need the Wrangler.</div>
+          </div>
+          <div class="err" id="agErr" role="status" hidden></div>
         </div>
-        <button id="ojump" class="primary mini" hidden></button>
+        <div class="ohead" id="ohead">
+          <div class="oline"><span class="sub" id="ostat"></span><button id="ocancel" class="ghost mini" hidden>Cancel</button></div>
+          <div class="pbar slim" id="obar" hidden><div id="ofill"></div></div>
+          <div class="mrow">
+            <button id="ostart" class="primary">Ask the Wrangler to sort</button><button id="oretry" hidden>Retry failed</button>
+            <span id="oacc" class="mrow" hidden>Accept all at or above <input id="othr" type="number" min="0" max="100" step="5" value="70" style="width:76px">%<button id="oall">Accept</button></span>
+          </div>
+          <button id="ojump" class="primary mini" hidden></button>
+        </div>
       </div>
-      <div id="olist"></div>
-      <details id="odone" hidden><summary id="odoneS">Done (0)</summary><div id="odl"></div></details>
-      <div class="asec" id="autoSec">
-        <div class="ah"><strong>Auto-sorted</strong></div>
-        <div id="alist"></div>
+      <div class="oscroll" id="oscroll">
+        <div class="asec" id="propSec">
+          <div class="ah"><strong>Proposed projects</strong><span class="sub" id="propStat"></span></div>
+          <div class="mrow"><button id="propGo">Propose projects</button><span class="sub" id="propNote"></span></div>
+          <div id="proplist"></div>
+          <div class="sub" id="propDone" hidden><span id="propDoneT"></span> <button id="propUndo" class="ghost mini">Undo</button></div>
+        </div>
+        <div id="olist"></div>
+        <details id="odone" hidden><summary id="odoneS">Done (0)</summary><div id="odl"></div></details>
+        <div class="asec" id="autoSec">
+          <div class="ah"><strong>Auto-sorted</strong></div>
+          <div id="alist"></div>
+        </div>
+        <div class="asec" id="orgNeeds" hidden><div class="sub">Organizing needs the Wrangler, which is set up in Settings.</div><div class="mrow"><button id="orgSettings">Open Settings</button></div></div>
       </div>
-      <div class="asec" id="orgNeeds" hidden><div class="sub">Organizing needs the Wrangler, which is set up in Settings.</div><div class="mrow"><button id="orgSettings">Open Settings</button></div></div>
     </div>
     <div class="mbody" id="pMan" role="tabpanel" aria-labelledby="tabMan">
       <form id="pform" class="prow"><input id="pnew" placeholder="New project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name"><button id="padd" class="primary" type="submit">Create</button></form>
@@ -972,11 +985,18 @@ async function loadSettings() {
 function orgState() { drawBadge(); if (!$('pm').hidden && projTab === 'org') { drawPrefs(); drawOrgNeeds(); } } // the management LLM became ready, or stopped being so
 // Preferences (sorting and renaming), edited in the Organize view and saved on their own: the connection settings are not touched.
 let prefTimer = 0, prefNote = '';
+const prefsOpen = () => { const v = store.get('prefsOpen'); return v === '1' ? true : v === '0' ? false : !(mgr.autoOrganize || mgr.autoTitle); }; // collapsed by default once the user has switched something on
+function drawPrefsOpen() {
+  const open = prefsOpen(); $('agBody').hidden = !open; $('agToggle').setAttribute('aria-expanded', String(open));
+  $('agSum').hidden = open; $('agSum').textContent = `Auto-sort ${mgr.autoOrganize ? 'on, ' + (mgr.autoThreshold || 90) + '%' : 'off'} · Auto-rename ${mgr.autoTitle ? 'on' : 'off'}`;
+}
+$('agToggle').onclick = () => { store.set('prefsOpen', prefsOpen() ? '0' : '1'); drawPrefsOpen(); };
 const agLabel = () => {
-  $('agThrV').textContent = $('agThr').value + '%';
+  $('agThrV').textContent = $('agThr').value + '%'; drawPrefsOpen();
   const a = mgr.auto, on = mgr.autoOrganize || mgr.autoTitle, capped = on && mgr.capReached, struggling = on && a?.failed && a.lastError;
-  $('agErr').hidden = !(capped || struggling);
-  $('agErr').textContent = capped ? `Automatic sorting and renaming are paused: today's token cap (${fmtNum(mgr.dailyTokenCap)}) is reached. They resume tomorrow, or when you raise the cap in Settings.` : struggling ? `The Wrangler is struggling: ${a.lastError}. It backs off and tries again later.` : '';
+  $('agErr').hidden = !(capped || struggling); 
+  $('agErr').textContent = capped ? `Automatic sorting and renaming are paused: today's token cap (${fmtNum(mgr.dailyTokenCap)}) is reached. They resume tomorrow, or when you raise the cap in Settings.` : struggling ? `Automatic sorting is struggling: ${a.lastError}. It backs off and tries again later.` : '';
+  $('agErr').title = $('agErr').textContent;
   $('agStat').textContent = prefNote || ((mgr.autoOrganize || mgr.autoTitle) && a ? 'Wrangler ' + [mgr.autoOrganize && `sorted ${a.moved} chat${a.moved === 1 ? '' : 's'}`, mgr.autoTitle && `renamed ${a.renamed}`, a.failed && `failed ${a.failed}`].filter(Boolean).join(' · ') : '');
 };
 function drawPrefs() {
@@ -1199,7 +1219,7 @@ function showProjTab(tab) {
   $('pOrg').hidden = tab !== 'org'; $('pMan').hidden = tab !== 'man'; $('pfootOrg').hidden = tab !== 'org'; $('pfootMan').hidden = tab !== 'man';
   if (tab === 'org') {
     baseline = new Set((job?.results ?? []).map((r) => r.threadId)); seenRows.clear(); newSince = 0; // what is already there does not flash
-    drawPrefs(); drawOrgNeeds(); drawJob(); pollJob(); drawAuto(); $('propSec').hidden = !mgr.ready; (projects.length ? $('ohead') : $('agSec')).before($('propSec')); // with no project yet, proposals come first; if (mgr.ready) fetchProposals().then(drawProposals); $('propNote').textContent = '';
+    drawPrefs(); drawOrgNeeds(); drawJob(); pollJob(); drawAuto(); $('propSec').hidden = !mgr.ready; $('oscroll').prepend($('propSec')); // proposals are the first thing in the scrolling list (the header zone stays the same); if (mgr.ready) fetchProposals().then(drawProposals); $('propNote').textContent = '';
   } else { clearTimeout(jobTimer); drawProjects(); }
 }
 /** One modal for everything about projects. The default tab is Organize when there is something to review, Manage otherwise. */
@@ -1327,13 +1347,15 @@ function drawJob() {
   const rows = job ? [...job.results].reverse() : []; // newest processed first
   const todo = rows.filter(pending), done = rows.filter((r) => !pending(r));
   $('ostat').textContent = !job ? '' : (running ? `Working ${job.done} of ${job.total} · ` : job.status === 'cancelled' ? `Cancelled after ${job.done} of ${job.total} · ` : '')
-    + `To review: ${todo.length} · Done: ${done.length}${job.failed ? ` · Failed: ${job.failed}` : ''}`;
+    + `To review ${todo.length} · Done ${done.length}${job.failed ? ` · Failed ${job.failed}${running && job.lastError ? ` (${job.lastError})` : ''}` : ''}`;
+  $('ostat').title = $('ostat').textContent; $('oretry').hidden = !(job && job.failed > 0 && !running);
   const bad = !!job && job.failed > 0 && !running; // never a silent failure: say what went wrong and what to check
   $('oerr').hidden = !bad;
-  if (bad) $('oerr').textContent = job.failed === job.done ? `No chat could be checked: ${job.lastError ?? 'the Wrangler did not answer'}. Run again once that is fixed.` : `${job.failed} of ${job.done} chats could not be checked: ${job.lastError ?? 'the Wrangler failed'}. Run again to retry them.`;
+  if (bad) $('oerr').textContent = job.failed === job.done ? `No chat could be checked: ${job.lastError ?? 'the Wrangler did not answer'}. Use Run again once that is fixed.` : `${job.failed} of ${job.done} chats could not be checked: ${job.lastError ?? 'the Wrangler failed'}. Use Retry failed.`;
+  $('oerr').title = $('oerr').textContent;
   if (job?.resumed && running) $('ostat').textContent += ' · resumed after a restart';
   $('oacc').hidden = !todo.length;
-  const sc = $('pOrg'), before = sc.scrollTop, h0 = sc.scrollHeight;
+  const sc = $('oscroll'), before = sc.scrollTop, h0 = sc.scrollHeight;
   const fresh = (r) => !baseline.has(r.threadId) && !seenRows.has(r.threadId);
   const arrived = todo.filter(fresh).length;
   $('olist').replaceChildren(...todo.map((r) => orgRow(r, fresh(r))));
@@ -1348,13 +1370,19 @@ function showJump(sc) {
   j.hidden = !(newSince > 0 && sc.scrollTop > 120); j.textContent = `↑ ${newSince} new to review`;
 }
 $('odone').ontoggle = () => { doneOpen = $('odone').open; };
-$('pOrg').onscroll = (e) => showJump(e.currentTarget);
-$('ojump').onclick = () => { newSince = 0; $('pOrg').scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); $('ojump').hidden = true; };
+$('oscroll').onscroll = (e) => showJump(e.currentTarget);
+$('ojump').onclick = () => { newSince = 0; $('oscroll').scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); $('ojump').hidden = true; };
 $('ostart').onclick = async () => {
   $('ostart').disabled = true;
   const r = await api('/api/manage/jobs', { method: 'POST', body: JSON.stringify({ type: 'organize' }) }); const j = await r.json();
   dismissed.clear(); baseline = new Set(); seenRows.clear(); newSince = 0; // every new result is highlighted as it arrives
   if (r.ok || r.status === 409) job = j.job; else $('ostat').textContent = j.error || 'Could not start';
+  drawJob(); pollJob();
+};
+$('oretry').onclick = async () => {
+  if (!job) return; $('oretry').disabled = true;
+  const r = await api(`/api/manage/jobs/${job.id}/retry`, { method: 'POST' }); const j = await r.json().catch(() => ({}));
+  $('oretry').disabled = false; if (r.ok) job = j.job; else toast(j.error || 'Could not retry');
   drawJob(); pollJob();
 };
 $('ocancel').onclick = async () => { if (!job) return; const r = await api(`/api/manage/jobs/${job.id}/cancel`, { method: 'POST' }); if (r.ok) job = (await r.json()).job; drawJob(); };

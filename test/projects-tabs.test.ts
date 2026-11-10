@@ -12,7 +12,7 @@ test('Projects is one modal with an Organize tab and a Manage tab', () => {
   assert.ok(!html.includes('id="om"'), 'the separate Organize modal is gone');
   assert.match(pm, /aria-label="Projects"/);
   assert.match(pm, /<div class="tabs" role="tablist" aria-label="Projects sections">[\s\S]*id="tabOrg"[\s\S]*>Organize<i id="orgCount" class="count" hidden><\/i><\/button>[\s\S]*id="tabMan"[\s\S]*>Manage<\/button>/);
-  assert.match(pm, /<div class="mbody" id="pOrg" role="tabpanel" aria-labelledby="tabOrg" hidden>/);
+  assert.match(pm, /<div class="mbody opanel" id="pOrg" role="tabpanel" aria-labelledby="tabOrg" hidden>/);
   assert.match(pm, /<div class="mbody" id="pMan" role="tabpanel" aria-labelledby="tabMan">/);
   const org = pm.slice(pm.indexOf('id="pOrg"'), pm.indexOf('id="pMan"'));
   for (const id of ['agSec', 'agOn', 'agThr', 'atOn', 'ohead', 'obar', 'olist', 'odone', 'autoSec', 'orgNeeds']) assert.ok(org.includes(`id="${id}"`), `${id} is in the Organize tab`);

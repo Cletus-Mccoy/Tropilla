@@ -462,7 +462,7 @@ export class Store {
   // ---- organize jobs ----
 
   saveJob(job: { id: string; startedAt: number; status: string }, chats: { id: string; title: string }[]): void {
-    this.db.prepare('INSERT INTO jobs (id, started_at, status, json, chats) VALUES (?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET status=excluded.status, json=excluded.json')
+    this.db.prepare('INSERT INTO jobs (id, started_at, status, json, chats) VALUES (?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET status=excluded.status, json=excluded.json, chats=excluded.chats')
       .run(job.id, job.startedAt, job.status, JSON.stringify(job), JSON.stringify(chats));
     this.db.prepare('DELETE FROM jobs WHERE id NOT IN (SELECT id FROM jobs ORDER BY started_at DESC LIMIT 5)').run();
   }

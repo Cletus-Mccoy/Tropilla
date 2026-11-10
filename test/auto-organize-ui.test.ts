@@ -9,8 +9,8 @@ const between = (from: string, to: string) => html.slice(html.indexOf(from), htm
 
 test('the preferences (auto-sort toggle and 50 to 100 percent threshold) live at the top of the Organize view, not in Settings', () => {
   const om = between('<div id="pm"', '<div id="chat">');
-  const sec = between('<div class="asec" id="agSec">', '<div class="ohead"');
-  assert.ok(om.includes('<div class="asec" id="agSec">'), 'inside the Organize modal');
+  const sec = between('<div class="asec prefs" id="agSec">', '<div class="ohead"');
+  assert.ok(om.includes('<div class="asec prefs" id="agSec">'), 'inside the Organize modal');
   assert.ok(om.indexOf('id="agSec"') < om.indexOf('id="ohead"'), 'above the queue');
   assert.match(sec, /<input type="checkbox" id="agOn"> Sort chats automatically/);
   assert.match(sec, /<input id="agThr" type="range" min="50" max="100" step="5" value="90"/, 'range 50 to 100, default 90');
@@ -67,14 +67,16 @@ test('dismissing a suggestion in Organize is remembered by the hub, so automatic
   assert.match(html, /!threadNow\(r\.threadId\)\.autoDismissed/, 'also after a reload');
 });
 
-test('Organize: newest processed first, undecided above decided, a sticky summary, a stable scroll position and a Done group', () => {
+test('Organize: newest processed first, undecided above decided, a fixed header zone over one scrolling list, a stable scroll position and a Done group', () => {
   const om = between('<div id="pm"', '<div id="chat">');
-  assert.match(om, /<div class="ohead" id="ohead">[\s\S]*id="obar"[\s\S]*id="ostat"[\s\S]*id="ostart"[\s\S]*id="ojump"/, 'progress, summary and actions in one sticky header');
+  assert.match(om, /<div class="ohead" id="ohead">[\s\S]*id="ostat"[\s\S]*id="obar"[\s\S]*id="ostart"[\s\S]*id="ojump"/, 'progress, summary and actions in the fixed header zone');
   assert.match(om, /<details id="odone" hidden><summary id="odoneS">Done \(0\)<\/summary><div id="odl"><\/div><\/details>/, 'a collapsed Done group');
-  assert.match(html, /\.ohead \{ position:sticky; top:0;/);
+  assert.match(html, /\.ozone \{ flex:none;[^}]*background:var\(--bg\); border-bottom:1px solid var\(--line\)/, 'opaque header zone with one divider');
+  assert.match(html, /\.oscroll \{ flex:1 1 auto; min-height:0; overflow:auto;/, 'ONE scrolling region');
+  assert.doesNotMatch(html, /\.ohead \{[^}]*position:sticky/, 'no sticky overlay on scrolling rows');
   assert.match(html, /const rows = job \? \[\.\.\.job\.results\]\.reverse\(\) : \[\]; \/\/ newest processed first/);
   assert.match(html, /const todo = rows\.filter\(pending\), done = rows\.filter\(\(r\) => !pending\(r\)\);/);
-  assert.match(html, /`To review: \$\{todo\.length\} · Done: \$\{done\.length\}\$\{job\.failed \? ` · Failed: \$\{job\.failed\}` : ''\}`/);
+  assert.match(html, /`To review \$\{todo\.length\} · Done \$\{done\.length\}\$\{job\.failed \? ` · Failed \$\{job\.failed\}/);
   assert.match(html, /\$\('olist'\)\.replaceChildren\(\.\.\.todo\.map[\s\S]*\$\('odl'\)\.replaceChildren\(\.\.\.done\.map/, 'decided rows leave the pending list');
   assert.match(html, /if \(before > 8\) \{ sc\.scrollTop = before \+ \(sc\.scrollHeight - h0\); newSince \+= arrived; \}/, 'rows added above do not make the list jump');
   assert.match(html, /j\.hidden = !\(newSince > 0 && sc\.scrollTop > 120\)/, 'the jump hint only shows after scrolling down');

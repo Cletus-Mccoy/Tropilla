@@ -97,6 +97,21 @@ export class Jobs {
     void this.run(job, chats, projects, store, manager, gap, ac);
   }
 
+  /**
+   * Run the chats that failed again, inside the same job: the suggestions already collected stay, only the failed rows are replaced.
+   * Returns undefined when the job is running or has nothing failed.
+   */
+  retryFailed(id: string, store: Store, manager: Manager, ratePerMin = 30): Job | undefined {
+    const job = this.get(id);
+    if (!job || job.status === 'running' || !job.failed) return undefined;
+    const failed = job.results.filter((r) => r.error).map((r) => ({ id: r.threadId, title: r.title }));
+    job.results = job.results.filter((r) => !r.error);
+    job.done -= failed.length; job.failed = 0; job.status = 'running'; delete job.finishedAt; delete job.lastError;
+    const projects = store.listProjects().map((p) => ({ id: p.id, name: p.name }));
+    this.launch(job, failed, projects, store, manager, ratePerMin);
+    return job;
+  }
+
   cancel(id: string): Job | undefined {
     const job = this.get(id);
     if (job?.status === 'running') this.aborts.get(job.id)?.abort();
@@ -104,8 +119,10 @@ export class Jobs {
   }
 
   private async run(job: Job, chats: { id: string; title: string }[], projects: { id: string; name: string }[], store: Store, manager: Manager, gap: number, ac: AbortController) {
-    for (let i = job.results.length; i < chats.length; i++) { // after a restart, the chats already answered are skipped
-      const t = chats[i]!;
+    const answered = new Set(job.results.map((r) => r.threadId));
+    const todo = chats.filter((c) => !answered.has(c.id)); // after a restart, the chats already answered are skipped
+    for (let i = 0; i < todo.length; i++) {
+      const t = todo[i]!;
       if (ac.signal.aborted) break;
       try {
         const s = await manager.suggestProject({ title: t.title, turns: store.history(t.id).slice(0, 4), projects }, { signal: ac.signal, threadId: t.id });
@@ -118,7 +135,7 @@ export class Jobs {
       }
       job.done++;
       store.saveJob(job, chats);
-      if (i < chats.length - 1 && gap) await new Promise<void>((r) => { const h = setTimeout(r, gap); ac.signal.addEventListener('abort', () => { clearTimeout(h); r(); }, { once: true }); });
+      if (i < todo.length - 1 && gap) await new Promise<void>((r) => { const h = setTimeout(r, gap); ac.signal.addEventListener('abort', () => { clearTimeout(h); r(); }, { once: true }); });
     }
     job.status = ac.signal.aborted ? 'cancelled' : 'done';
     job.finishedAt = Date.now();

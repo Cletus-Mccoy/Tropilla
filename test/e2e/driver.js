@@ -165,6 +165,34 @@
       if (/project|organi[sz]e|sort/i.test($('gm').textContent)) throw new Error('Settings mentions projects or organizing');
       key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
     });
+    await step('Organize: a fixed header zone over ONE scrolling list, and no row shows above or under the progress zone', async () => {
+      const was = { ready: mgr.ready, projects, threadList: [...threadList], job };
+      mgr.ready = true; if (!projects.length) projects = [{ id: 'p-e2e', name: 'Backups', createdAt: 1 }];
+      const extra = Array.from({ length: 40 }, (_, i) => ({ id: 'e2e' + i, agentId: 'demo', title: 'A chat with a fairly long title number ' + i, projectId: null, createdAt: Date.now() - i, lastSeq: 1 }));
+      threadList.push(...extra);
+      job = { id: 'e2e', type: 'organize', status: 'running', total: 60, done: 40, failed: 6, lastError: 'the Wrangler could not be reached (ECONNREFUSED)', startedAt: Date.now(), results: extra.map((x) => ({ threadId: x.id, title: x.title, project: projects[0], confidence: 0.8, reason: 'looks like a backup chat' })) };
+      $('pm').hidden = false; showProjTab('org'); clearTimeout(jobTimer);
+      await waitFor('the list', () => document.querySelectorAll('#olist .orow').length >= 20);
+      const zone = rect($('ozone')), sc = rect($('oscroll')), foot = rect($('pfootOrg')), panel = $('pOrg');
+      if (panel.scrollHeight > panel.clientHeight + 1) throw new Error(`the Organize panel itself scrolls (${panel.scrollHeight} > ${panel.clientHeight}; zone ${Math.round(zone.bottom - zone.top)}, list ${Math.round(sc.bottom - sc.top)}/${$('oscroll').scrollHeight})`);
+      if ($('oscroll').scrollHeight <= $('oscroll').clientHeight + 20) throw new Error('the list does not scroll on its own');
+      if (zone.bottom > sc.top + 1) throw new Error('the header zone overlaps the list region');
+      if (sc.bottom > foot.top + 1) throw new Error('the list overlaps the footer line');
+      const bg = getComputedStyle($('ozone')).backgroundColor; if (/rgba\(.*, 0\)$/.test(bg) || bg === 'transparent') throw new Error('the header zone is not opaque');
+      if (getComputedStyle($('ohead')).position === 'sticky') throw new Error('the progress block is a sticky overlay');
+      for (const y of [120, 400, 1000]) {
+        $('oscroll').scrollTop = y;
+        const x = (zone.left + zone.right) / 2;
+        for (let yy = zone.top + 3; yy < zone.bottom - 2; yy += 6) if (document.elementsFromPoint(x, yy).some((n) => n.closest('.orow'))) throw new Error(`a list row shows through the progress zone at ${Math.round(yy)} px (scrolled ${y})`);
+        for (let yy = sc.bottom + 2; yy < foot.top - 1; yy += 4) if (document.elementsFromPoint(x, yy).some((n) => n.closest('.orow'))) throw new Error('a list row shows in the gap under the list');
+      }
+      if ($('ocancel').hidden || getComputedStyle($('ocancel')).height === '' ) throw new Error('no Cancel while running');
+      if (rect($('ocancel')).height > 34) throw new Error('Cancel is not a small button');
+      if (!/Failed 6/.test($('ostat').textContent) || !/could not be reached/.test($('ostat').textContent)) throw new Error('a failure shows no short reason while running');
+      job.status = 'done'; job.done = 46; drawJob();
+      if ($('oretry').hidden) throw new Error('no Retry failed button once the job has failures');
+      closeProjects(); mgr.ready = was.ready; projects = was.projects; threadList.length = 0; threadList.push(...was.threadList); job = was.job;
+    });
     await step('the New chat button is level with the composer on the desktop too', async () => {
       checkLayout('desktop');
       type($('input'), 'a\nb\nc\nd\ne'); await waitFor('the textarea to grow', () => $('input').offsetHeight > 90);

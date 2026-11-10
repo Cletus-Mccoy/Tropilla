@@ -428,7 +428,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const r = store.acceptProposal(pp[1]!, body.name, MIN_PROPOSAL_MEMBERS);
         return r ? json(res, 200, { project: r.project, moves: r.moves }) : json(res, 409, { error: 'this proposal is gone or fewer than three of its chats are still unsorted' });
       }
-      const jb = path.match(/^\/api\/manage\/jobs(?:\/([\w-]+)(?:\/(cancel))?)?$/);
+      const jb = path.match(/^\/api\/manage\/jobs(?:\/([\w-]+)(?:\/(cancel|retry))?)?$/);
       if (jb) {
         if (!manager) return json(res, 503, { error: 'the Wrangler is not configured' });
         if (!jb[1] && req.method === 'POST') {
@@ -443,6 +443,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const job = jb[1] ? jobs.get(jb[1]) : undefined;
         if (!job) return json(res, 404, { error: 'unknown job' });
         if (jb[2] === 'cancel' && req.method === 'POST') return json(res, 202, { job: jobs.cancel(job.id) });
+        if (jb[2] === 'retry' && req.method === 'POST') {
+          if (jobs.running() || auto.busy) return json(res, 409, { error: 'the Wrangler is busy, try again in a moment' });
+          const j = jobs.retryFailed(job.id, store, manager, effectiveManager()?.ratePerMin);
+          return j ? json(res, 202, { job: j }) : json(res, 409, { error: 'nothing failed to retry' });
+        }
         if (!jb[2] && req.method === 'GET') return json(res, 200, { job });
       }
       if (req.method === 'POST' && path === '/api/manage/suggest-project') {

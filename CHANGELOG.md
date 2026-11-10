@@ -2,6 +2,13 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.8.1
+
+- **Organize layout fixed:** the tab is now a fixed header zone (intro, Preferences, progress) over ONE scrolling list, with an opaque background and a single divider, instead of a sticky block over scrolling rows (rows no longer showed through above or below it, and its width and shadow did not match the list). The panel has a fixed height, the footer line never overlaps the list.
+- **Preferences collapse:** a header row with a chevron; collapsed by default once something is switched on (open or closed is remembered), with a one-line summary ("Auto-sort on, 90% · Auto-rename off").
+- **Compact progress:** one line ("Working 34 of 36 · To review 0 · Done 34 · Failed 19 (reason)"), a slim bar and a small Cancel.
+- **Retry failed:** a job with failures (for example while the gateway was restarting) shows a short reason and a **Retry failed** button that runs only those chats again inside the same job, keeping the suggestions already collected.
+
 ## 0.8.0
 
 - **Hermes read-through sync** ([docs/SYNC.md](docs/SYNC.md#hermes-080)): with `"session": true` on a Hermes agent the hub thread id is the Hermes session (`X-Hermes-Session-Id`), only the new message is sent, and what was typed elsewhere is read back from `GET /api/sessions/{id}/messages` into the chat: no duplicates, tagged from agent with its times, undoable, append-only. A deleted session shows the "no longer exists" line with Start fresh; a session owned by another surface (409) is reported and nothing is imported. A chat that was hub-sent before gets its history sent once. Built against fixtures and a fake server; the live capture checks the open points listed in SYNC.md.

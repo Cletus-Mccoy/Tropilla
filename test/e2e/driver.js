@@ -74,6 +74,7 @@
   async function main() {
     await step('shows the sign-in screen and signs in with the token', async () => {
       await waitFor('the sign-in screen', () => $('login').style.display === 'flex');
+      await waitFor('the version on the sign-in screen', () => /^Tropilla \d+\.\d+\.\d+/.test($('loginver').textContent));
       type($('tokenin'), 'e2e-token'); $('loginform').requestSubmit();
       await waitFor('the agent list', () => [...$('agent').options].some((o) => o.textContent === 'Demo agent'));
       await waitFor('the sign-in screen to close', () => $('login').style.display === 'none');

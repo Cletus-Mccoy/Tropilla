@@ -20,3 +20,12 @@ test('closed it is inert and hidden from assistive tech, open it is a modal dial
   assert.match(html, /setNav\(false\); document\.body\.classList\.toggle\('inchat', !!threadId\);/, 'choosing a chat or New chat');
   assert.match(html, /async function openSettings\(tab\) \{\n  setNav\(false\);/);
 });
+
+test('the version shows in Settings and on the sign-in screen; a newer release adds one muted line and a dot, with an opt-out checkbox', () => {
+  assert.match(html, /<span id="loginver" class="verfoot"><\/span>/);
+  assert.match(html, /<div class="verline" id="verline"><span id="vertx"><\/span><span id="verupd" hidden><\/span>/);
+  assert.match(html, /Check for updates<\/label>/);
+  assert.match(html, /\$\('setdot'\)\.hidden = !u\.newer/);
+  assert.match(html, /`Version \$\{u\.latest\} is available · `/);
+  assert.match(html, /a\.rel = 'noopener noreferrer'/, 'the release-notes link does not leak the opener');
+});

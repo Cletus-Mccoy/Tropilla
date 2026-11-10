@@ -51,6 +51,16 @@ curl -s -X DELETE -H "Authorization: Bearer $TROPILLA_TOKEN" https://hub.example
 
 Behind a reverse proxy: keep `Host` as the browser sent it (or send `X-Forwarded-Host`), set `X-Forwarded-Proto https` so the cookie is `Secure`, and have the proxy append the client address to `X-Forwarded-For` (the failed-login limiter uses the last entry when the peer is a private address). A rewritten `Host` without `X-Forwarded-Host` makes logins answer 403 "cross-origin request refused"; `allowedOrigins` in the config lists extra public origins. Too many wrong tokens answer 429 with `Retry-After`. `maxBodyBytes` (default 1000000) and `maxStreams` (default 100) are config keys.
 
+## Updates and versions
+
+The running version is shown quietly in Settings (and under the sign-in form) and answered by `GET /api/version` (`{name, version, commit, date}`, public, like the sign-in page). The commit and date come from `build.json`, which the image writes from build arguments: `docker build --build-arg BUILD_COMMIT=$(git rev-parse --short HEAD) --build-arg BUILD_DATE=$(date -u +%F) .`.
+
+**Update check.** By default the hub asks one public URL whether a newer release exists: a single plain `GET` (no query string, no cookies, no token, no user or instance identifier, the same request for everybody), at most once every 24 hours, with an 8 second timeout. The answer is cached in the settings table; a failure is silent and is not retried before the next day. It never downloads or installs anything. When a newer, non-pre-release version exists (pre-releases are only considered when you run one), Settings shows one muted line, "Version X is available", with a link to the release notes, and a dot appears on the Settings button. Only the source, which sees your IP address as any web server would, learns that an instance asked.
+
+- Off for good: `TROPILLA_UPDATE_CHECK=off` in the environment, `TROPILLA_AIRGAPPED=1` (also off), or `"updateCheck": false` in the config. The Settings checkbox then shows as locked.
+- Off by choice: untick **Check for updates** in Settings (saved in the hub; on by default).
+- The source: `updateCheckUrl` in the config. The default is the GitHub Releases "latest" endpoint of the project (`https://api.github.com/repos/cletus-mccoy/tropilla/releases/latest`; until that repository is public the check finds nothing and says nothing). A GitHub Releases answer (`tag_name`, `html_url`, `prerelease`) or a small JSON file you host, `{"version": "1.2.3", "url": "https://.../notes"}`, both work.
+
 ## Wrangler failures
 
 Calls to the Wrangler time out after 30 s (`timeoutMs`) and are retried with an exponential back-off on timeouts, network errors, 429 and 5xx (`retries`, default 2, and `retryBaseMs`, default 500; the server's `Retry-After` is honoured up to 30 s). A wrong key (401/403) or URL (404) is not retried. Every failure is shown in words in the Organize tab (a failed job explains itself and the Preferences block says when automatic sorting is struggling), never as a silent "no suggestion".

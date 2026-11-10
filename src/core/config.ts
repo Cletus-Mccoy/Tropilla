@@ -14,6 +14,9 @@ export type HubConfig = {
   agents: AgentConfig[];
   /** Origins (https://hub.example.com) allowed to make state-changing requests besides the one in the Host header, for proxies that rewrite Host. */
   allowedOrigins?: string[];
+  /** false turns the update check off for good (the UI cannot turn it on); the URL it reads, a GitHub Releases "latest" answer or `{version, url}` JSON. */
+  updateCheck?: boolean;
+  updateCheckUrl?: string;
   /** Largest JSON request body in bytes (default 1000000) and the most event streams open at once (default 100). */
   maxBodyBytes?: number;
   maxStreams?: number;

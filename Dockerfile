@@ -12,6 +12,11 @@ COPY web ./web
 
 # The hub never runs a package manager, so the ones bundled in the base image (and their dependencies, which keep turning up in
 # vulnerability scans) are removed: a smaller image and nothing there to patch.
+# The build id shown next to the version (Settings, /api/version): docker build --build-arg BUILD_COMMIT=$(git rev-parse --short HEAD)
+ARG BUILD_COMMIT=unknown
+ARG BUILD_DATE=unknown
+RUN printf '{"commit":"%s","date":"%s"}' "$BUILD_COMMIT" "$BUILD_DATE" > /app/build.json
+
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg \
  && mkdir -p /data && chown node:node /data
 USER node

@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.9.3
+
+- **Version and update check** ([docs/OPERATIONS.md](docs/OPERATIONS.md#updates-and-versions)): Settings and the sign-in screen show "Tropilla 0.9.3 · <build id>" quietly, `GET /api/version` answers the same (the build id comes from `BUILD_COMMIT` and `BUILD_DATE` build arguments baked into the image). The hub asks one public URL (configurable, GitHub Releases by default) for a newer release at most once a day, as a bare GET with no identifying data, caches the answer, fails silently, and never updates anything. A newer release shows one muted line in Settings with a release-notes link and a dot on the Settings button; pre-releases are ignored unless you run one. Off with `TROPILLA_UPDATE_CHECK=off`, `TROPILLA_AIRGAPPED=1`, `updateCheck: false`, or the Settings checkbox.
+
 ## 0.9.2
 
 - **Phone drawer:** tapping the dimmed page next to the open drawer closes it (a full-screen backdrop; the tap is taken on click, so nothing underneath gets it), as do Escape (focus returns to the menu button), a swipe left, and choosing a chat, New chat, Projects or Settings. The page behind does not scroll while it is open. Closed, the drawer is inert and hidden from screen readers; open, it is a modal dialog and the menu button says it is expanded. No change on a wide screen.

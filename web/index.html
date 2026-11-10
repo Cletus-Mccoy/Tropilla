@@ -73,6 +73,9 @@
   .tabs [role=tab][aria-selected=true] { color:var(--fg); border-bottom-color:var(--acc); }
   .mbody[hidden], .mfoot[hidden] { display:none; }
   #mgSrc:empty { display:none; }
+  .verline { display:flex; align-items:center; gap:10px; padding:8px 18px; border-top:1px solid var(--line); font-size:12px; color:var(--mut); } .verline .sp { flex:1; } .verline a { color:var(--acc); } .verline .chk { font-size:12px; gap:6px; } .verline [hidden] { display:none; }
+  .verfoot { font-size:11.5px; color:var(--mut); opacity:.8; margin-top:6px; }
+  #setbtn { position:relative; } .setdot { position:absolute; top:6px; right:8px; width:8px; height:8px; border-radius:50%; background:var(--acc); } .setdot[hidden] { display:none; }
   /* The project chip lives inside the composer, left of the text, as quiet as the other composer controls; teal only on hover, focus and open. */
   .tgtwrap { position:relative; flex:none; align-self:flex-end; } .tgtwrap[hidden] { display:none; }
   .tgt { display:inline-flex; align-items:center; gap:6px; height:38px; max-width:170px; padding:0 10px; border:1px solid var(--line); border-radius:12px; background:var(--bg); color:var(--mut); font:inherit; font-size:14px; cursor:pointer; }
@@ -337,7 +340,7 @@
   <a class="brand" id="home" href="/" aria-label="Tropilla home"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/mark-on-dark.png"><img class="brandmark" src="/assets/mark-on-light.png" alt="" width="71" height="32"></picture><span class="bn"><span data-product>Tropilla</span><small data-tagline>Lightweight agent management</small></span></a>
   <div class="sidenav">
     <button id="srchbtn" class="navbtn" title="Search chats (Ctrl+K or /)" aria-label="Search chats"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
-    <button id="setbtn" class="navbtn" title="Settings: connectors and the Wrangler" aria-label="Settings"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6"/></svg><span>Settings</span></button>
+    <button id="setbtn" class="navbtn" title="Settings: connectors and the Wrangler" aria-label="Settings"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6"/></svg><span>Settings</span><i id="setdot" class="setdot" hidden></i></button>
   </div>
   <div class="label row"><span>Projects &amp; chats</span></div>
   <div class="orgrow"><button id="projbtn" class="navbtn org" aria-label="Projects" title="Organize chats into projects, and create, rename and delete projects"><span>Projects</span><i id="projBadge" class="reviewbadge" hidden></i></button></div>
@@ -386,6 +389,7 @@
       <div class="usec"><strong>Chat filing</strong><div id="useFile"></div></div>
       <div class="mrow"><span>Keep stats for</span><input id="useDays" type="number" min="1" max="3650" style="width:80px" aria-label="Days to keep stats"><span>days</span><button id="useClear">Clear stats</button><span id="useMsg" class="sub"></span></div>
     </div>
+    <div class="verline" id="verline"><span id="vertx"></span><span id="verupd" hidden></span><span class="sp"></span><label class="chk" id="updlbl" title="Asks a public URL for the latest release at most once a day; sends nothing about you"><input type="checkbox" id="updOn"> Check for updates</label></div>
     <div class="mfoot" id="gfoot" hidden><span class="sp"></span><span id="mgSaved" class="sub"></span><button id="mgSave" class="primary">Save</button></div>
   </div>
 </div>
@@ -474,6 +478,7 @@
   <span style="color:var(--mut)">Enter the access token for this hub.</span>
   <input id="tokenin" type="password" placeholder="Access token" autocomplete="current-password" required>
   <button class="primary">Sign in</button><span id="loginerr" class="err"></span>
+  <span id="loginver" class="verfoot"></span>
 </form></div>
 <script>
 const PRODUCT_NAME = 'Tropilla'; // the one place in the page that spells the product name; src/core/product.ts is the server's
@@ -1061,6 +1066,7 @@ function showTab(tab) {
 }
 async function openSettings(tab) {
   setNav(false); // the phone drawer steps aside for a dialog
+  loadUpdate();
   await loadSettings();
   $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgMax').value = mgr.maxChars || 400; $('mgCap').value = mgr.dailyTokenCap || '';
   $('mgErr').textContent = ''; $('mgTestR').textContent = ''; $('mgSaved').textContent = ''; keyLine();
@@ -1128,6 +1134,19 @@ $('syncundo').onclick = async () => {
   if (r.ok) { const t = threadList.find((x) => x.id === id); if (t) openThread(t); }
 };
 $('syncfresh').onclick = () => { const a = threadAgent, p = threadList.find((x) => x.id === threadId)?.projectId; newChat(p || undefined); if (a) { $('agent').value = a; } };
+
+// ---- version and updates: the running version, and one quiet line when a newer release is known (docs/OPERATIONS.md, Updates) ----
+async function loadVersion() {
+  try { const r = await fetch('/api/version'); if (!r.ok) return; const v = await r.json(); const t = `${v.name} ${v.version}${v.commit ? ' · ' + v.commit : ''}`; $('vertx').textContent = t; $('loginver').textContent = t; } catch { /* the line stays empty */ }
+}
+async function loadUpdate() {
+  const r = await api('/api/update').catch(() => undefined); if (!r?.ok) return; const u = await r.json();
+  $('updOn').checked = u.enabled; $('updOn').disabled = u.locked; $('updlbl').title = u.locked ? 'Switched off by the environment or the config' : $('updlbl').title;
+  $('verupd').hidden = !u.newer; $('setdot').hidden = !u.newer;
+  if (u.newer) { const a = el('a', '', 'release notes'); if (u.url) { a.href = u.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; } $('verupd').replaceChildren(`Version ${u.latest} is available · `, a); }
+}
+$('updOn').onchange = async () => { const r = await api('/api/update', { method: 'PUT', body: JSON.stringify({ enabled: $('updOn').checked }) }); if (r.ok) loadUpdate(); else $('updOn').checked = !$('updOn').checked; };
+loadVersion();
 
 // ---- generation stats and usage (numbers only; docs/STATS.md) ----
 const fmtDur = (ms) => ms < 1000 ? `${Math.round(ms)} ms` : ms < 60000 ? `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
@@ -1472,7 +1491,7 @@ async function boot() {
   agents = await r.json();
   $('agent').replaceChildren(...agents.map((a) => new Option(a.name, a.id)));
   { const la = store.get('lastAgent'); if (la && agents.some((a) => a.id === la)) $('agent').value = la; }
-  signedIn = true; $('login').style.display = 'none';
+  signedIn = true; $('login').style.display = 'none'; loadUpdate();
   await refreshThreads(); loadSettings();
   const h = location.hash;
   const want = h.startsWith('#t=') && threadList.find((t) => t.id === h.slice(3));

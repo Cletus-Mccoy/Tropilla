@@ -16,6 +16,7 @@ import { PRODUCT_NAME } from '../core/product.ts';
 import { AutoOrganizer, type AutoOptions } from './auto-organize.ts';
 import { Jobs } from './jobs.ts';
 import { reconcile, turnHash } from './sync.ts';
+import { UpdateChecker, runningVersion, DEFAULT_UPDATE_URL } from './updates.ts';
 import { Auth, BodyTooLarge, inlineScriptHashes, securityHeaders } from './auth.ts';
 import { Store } from './store.ts';
 
@@ -23,7 +24,7 @@ import { Store } from './store.ts';
 const MIN_PROPOSAL_MEMBERS = 3;
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
 
-export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions } = {}): Promise<{ server: Server; store: Store }> {
+export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions; fetchFn?: typeof fetch; updateDelayMs?: number } = {}): Promise<{ server: Server; store: Store }> {
   const token = opts.token ?? (cfg.tokenEnv ? process.env[cfg.tokenEnv] : undefined);
   if (!token && !isLoopback(cfg.host)) {
     throw new Error(`refusing to bind ${cfg.host} without auth: set tokenEnv in the config (or bind to 127.0.0.1)`);
@@ -141,6 +142,10 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const maxBody = cfg.maxBodyBytes ?? 1_000_000, maxStreams = cfg.maxStreams ?? 100;
   let streams = 0;
   const baseHeaders = securityHeaders();
+  const ver = runningVersion();
+  const upd = new UpdateChecker({ current: ver.version, url: cfg.updateCheckUrl ?? DEFAULT_UPDATE_URL, envOff: /^(off|0|false|no)$/i.test(process.env.TROPILLA_UPDATE_CHECK ?? '') || /^(1|true|yes|on)$/i.test(process.env.TROPILLA_AIRGAPPED ?? ''), configOn: cfg.updateCheck !== false, get: (k) => store.getSetting(k), set: (k, v) => store.setSetting(k, v), ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}) });
+  const updFirst = setTimeout(() => void upd.check(), opts.updateDelayMs ?? 60_000); updFirst.unref?.();
+  const updTimer = setInterval(() => void upd.check(), 6 * 3600_000); updTimer.unref?.(); // asks at most once a day: the check itself skips while the cached answer is fresh
 
   const emit = (e: AnyStoredEvent) => {
     store.append(e);
@@ -225,6 +230,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       for (const [k, v] of Object.entries(baseHeaders)) res.setHeader(k, v);
       if (path.startsWith('/api/')) res.setHeader('cache-control', 'no-store');
 
+      if (path === '/api/version' && req.method === 'GET') return json(res, 200, { name: PRODUCT_NAME, version: ver.version, commit: ver.commit, date: ver.date }); // public: the login screen shows it
       if (path === '/healthz' || path === '/api/health') return json(res, 200, { ok: true }); // both answer without a token (the second is for monitors that expect an /api path)
       if (path === '/' || path === '/index.html') {
         // A bookmark from before 0.9.0 (/?token=...) still logs in: the token is exchanged for the cookie and the address is cleaned. This is the only place a token in a URL is read.
@@ -365,6 +371,14 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           return json(res, 200, { supported: true, status: imported ? 'imported' : r.status === 'missing' ? 'in-sync' : r.status, imported, batch, hubOnly: r.hubOnly, agentTurns: t.turns.length });
         } catch (err) { return json(res, 502, { error: String((err as Error).message ?? err) }); }
         finally { syncing.delete(id); }
+      }
+      if (path === '/api/update' && req.method === 'GET') return json(res, 200, upd.view());
+      if (path === '/api/update' && req.method === 'PUT') {
+        const { enabled } = await readBody(req);
+        if (typeof enabled !== 'boolean') return json(res, 400, { error: 'enabled must be true or false' });
+        if (upd.locked) return json(res, 409, { error: 'the update check is switched off by the environment or the config' });
+        upd.setEnabled(enabled); if (enabled) void upd.check();
+        return json(res, 200, upd.view());
       }
       // Generation stats (numbers only; see docs/STATS.md).
       const ts = path.match(/^\/api\/threads\/([\w-]+)\/stats$/);
@@ -623,7 +637,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       json(res, 500, { error: String((err as Error).message ?? err) });
     }
   });
-  server.on('close', () => { auto.stop(); clearInterval(pruneTimer); for (const c of connectors.values()) c.close?.(); });
+  server.on('close', () => { auto.stop(); clearInterval(pruneTimer); clearInterval(updTimer); clearTimeout(updFirst); for (const c of connectors.values()) c.close?.(); });
   return { server, store };
 }
 

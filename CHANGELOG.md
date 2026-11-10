@@ -2,6 +2,11 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.10.3
+
+- **Fix: the Security tab said API tokens needed `TROPILLA_TOKEN` on a hub that has an access token under its legacy name.** The token is now resolved one way everywhere (login, Bearer, API tokens, the Security tab): the variable named by `tokenEnv` when it is set, otherwise `AGENT_HUB_TOKEN` (wins), `TROPILLA_TOKEN` or `REMUDA_TOKEN`. A config that names an unset variable no longer leaves the hub without a token when a legacy one exists. The notice appears only when the hub really has no access token, and reads "API tokens are only available when the hub has an access token (TROPILLA_TOKEN)."
+- Fix: the "New API token" and "Tokens" cards touched; all cards on the tab now share the same gap as the other tabs.
+
 ## 0.10.2
 
 - **Fix: a chat could get stuck on "Working…" with Send hidden** while the agent was idle (found with Agent Zero after the owner wrote in Agent Zero directly). Causes and fixes:

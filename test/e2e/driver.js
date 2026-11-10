@@ -376,6 +376,10 @@
     });
     await step('Security: create an API token (shown once, with a copy button), see it with a masked hint, revoke it after a confirm and it is rejected at once', async () => {
       $('setbtn').click(); await waitFor('Settings', () => visible($('gm'))); $('tabSec').click(); await waitFor('the Security tab', () => visible($('pSec')) && visible($('secOn')));
+      { // the cards share one vertical gap, the same as the tab's own
+        const cards = [...document.querySelectorAll('#pSec .usec')].filter(visible).map(rect), gaps = cards.slice(1).map((c, i) => c.top - cards[i].bottom);
+        if (cards.length < 2 || gaps.some((g) => g < 8 || Math.abs(g - gaps[0]) > 1.5)) throw new Error('the Security cards do not share one gap: ' + gaps.map((g) => g.toFixed(1)).join(', '));
+      }
       $('tkMake').click(); await waitFor('the name error', () => visible($('tkErr')) && /name/i.test($('tkErr').textContent));
       $('tkName').value = 'e2e reader'; $('tkExp').value = '30'; $('tkRo').checked = true; $('tkMake').click();
       await waitFor('the token box', () => visible($('tkShown')) && /^tpk_/.test($('tkVal').textContent));

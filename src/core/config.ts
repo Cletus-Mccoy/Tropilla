@@ -54,6 +54,15 @@ const DEFAULTS = { host: '127.0.0.1', port: 8787, dataDir: './data', allowedHost
 const envVar = (env: NodeJS.ProcessEnv, name: string): string | undefined =>
   env[`${LEGACY_ENV_PREFIX}_${name}`] ?? env[`${ENV_PREFIX}_${name}`] ?? env[`${DEPRECATED_ENV_PREFIX}_${name}`];
 
+/**
+ * The access token, resolved the one way login, Bearer and the Security tab all use: the variable named by `tokenEnv` when it is set, otherwise
+ * the first set of AGENT_HUB_TOKEN (legacy, wins), TROPILLA_TOKEN and REMUDA_TOKEN (deprecated). A config that names a variable the
+ * environment does not have therefore still finds the token an older deployment provides under its original name.
+ */
+export function resolveToken(tokenEnv: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return (tokenEnv ? env[tokenEnv] : undefined) || envVar(env, 'TOKEN') || undefined;
+}
+
 export function loadConfig(path: string | undefined, env = process.env): HubConfig {
   const file = path ?? envVar(env, 'CONFIG');
   const raw = file ? JSON.parse(readFileSync(file, 'utf8')) : {};
@@ -65,8 +74,8 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
     dataDir: envVar(env, 'DATA_DIR') ?? raw.dataDir ?? DEFAULTS.dataDir,
     // No config at all, or no agents key: the built-in demo agent, so a fresh install works with nothing to set up.
     agents: raw.agents ?? [{ id: 'demo', name: 'Demo agent', type: 'demo', options: {} }],
-    // The token variable is named in the config; without one, TROPILLA_TOKEN (or the deprecated REMUDA_TOKEN, or the legacy name) is used when it is set.
-    tokenEnv: raw.tokenEnv ?? [`${ENV_PREFIX}_TOKEN`, `${DEPRECATED_ENV_PREFIX}_TOKEN`, `${LEGACY_ENV_PREFIX}_TOKEN`].find((n) => env[n]),
+    // The token variable is named in the config; without one, TROPILLA_TOKEN (or the deprecated REMUDA_TOKEN) is used when it is set; the legacy AGENT_HUB_TOKEN wins, as for every other variable.
+    tokenEnv: raw.tokenEnv ?? [`${LEGACY_ENV_PREFIX}_TOKEN`, `${ENV_PREFIX}_TOKEN`, `${DEPRECATED_ENV_PREFIX}_TOKEN`].find((n) => env[n]),
   };
   if (cfg.manager && cfg.manager.enabled !== false && (!cfg.manager.baseUrl || !cfg.manager.model)) throw new Error('manager needs baseUrl and model');
   const ids = new Set<string>();

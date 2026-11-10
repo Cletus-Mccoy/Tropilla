@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtinConnectors } from '../connectors/index.ts';
-import { isLoopback, loadConfig, type HubConfig, type ManagerConfig } from '../core/config.ts';
+import { isLoopback, loadConfig, resolveToken, type HubConfig, type ManagerConfig } from '../core/config.ts';
 import type { Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
 import { makeManager, managerKey, type Manager } from '../core/manager.ts';
@@ -31,7 +31,7 @@ const MIN_PROPOSAL_MEMBERS = 3;
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
 
 export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions; fetchFn?: typeof fetch; updateDelayMs?: number } = {}): Promise<{ server: Server; store: Store }> {
-  const token = opts.token ?? (cfg.tokenEnv ? process.env[cfg.tokenEnv] : undefined);
+  const token = opts.token ?? resolveToken(cfg.tokenEnv);
   if (!token && !isLoopback(cfg.host)) {
     throw new Error(`refusing to bind ${cfg.host} without auth: set tokenEnv in the config (or bind to 127.0.0.1)`);
   }
@@ -371,7 +371,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
       // API tokens for scripts: revocable, shown once, stored hashed. Managing them needs the shared token or a browser session, never another API token.
       if (path === '/api/tokens' || /^\/api\/tokens\/\d+$/.test(path)) {
-        if (!auth.required) return json(res, 400, { error: 'API tokens need an authenticated hub: set the token in the environment first' });
+        if (!auth.required) return json(res, 400, { error: 'API tokens are only available when the hub has an access token (TROPILLA_TOKEN)' });
         if (who.via === 'api-token') return json(res, 403, { error: 'an API token cannot manage API tokens' });
         if (path === '/api/tokens' && req.method === 'GET') return json(res, 200, { tokens: store.listApiTokens() });
         if (path === '/api/tokens' && req.method === 'POST') {

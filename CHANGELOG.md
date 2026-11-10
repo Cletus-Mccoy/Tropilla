@@ -2,6 +2,13 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.9.6
+
+- **Settings restructured:** tabs are now **General**, Connectors, Wrangler, Usage and **Security**. General holds the app settings (show generation stats, auto-scroll, check for updates, how long to keep stats and Clear stats); Usage only shows numbers; the footer keeps just the version.
+- **The Wrangler tab saves by itself** (on change and blur, while typing after a short pause), with a small "Saved" that fades and inline errors; invalid input (a bad URL, an empty model while enabled, a bad number) is shown and not saved; there is no Save button; Test connection saves first and tests what is in the fields.
+- **Security tab, API tokens:** create (name, expiry 30, 90, 365 days or never, optional read-only), shown once with a Copy button, then only a masked hint; the list shows created, last used, expiry and a read-only badge; Revoke with a confirm step, effective at once; expired tokens are refused and marked. Read-only tokens may only read (writes answer 403). The old tokens keep working.
+- One short wording for the Wrangler note on a new chat: "The Wrangler may file this chat".
+
 ## 0.9.5
 
 - **Agent Zero heading/content JSON, every place checked** (live path replayed through the real renderer): streaming and reloaded messages, tool results and the tool-call details panel, search indexing and snippets, and what the Wrangler is shown. Gaps found and fixed: a wrapper **inside** a wrapper (both headings now read as text), `content` that is a **list or an object** (lines, or indented JSON, never an escaped line), a **stray object in a list**, an assistant message that was **cut off with no end event** (a stop, a failed run) was indexed for search as raw JSON, and the Wrangler's prompts carried the raw wrapper. Unfinished shapes wait until they can be read; a 500 KB output unwraps in well under a second. There is no chat export, so nothing to cover there.

@@ -10,7 +10,7 @@ test('the project chip is part of the composer, shows just the project, and keep
   assert.match(foot, /<div class="col"><button id="tobottom"[\s\S]*<div id="tgtwrap" class="tgtwrap" hidden><button id="target" class="tgt" type="button" aria-haspopup="listbox"[\s\S]*<textarea id="input"/, 'inside the composer, before the text');
   assert.doesNotMatch(html, /New chat in '\)|the Wrangler may file it'\)/, 'no sentence in the chip');
   assert.match(html, /\$\('tgttx'\)\.textContent = p \? p\.name : 'No project'/);
-  assert.match(html, /The Wrangler may file chats that have no project\./, 'the hint is in the popover and the tooltip');
+  assert.match(html, /The Wrangler may file this chat/, 'the hint is in the popover and the tooltip');
   assert.match(html, /const tgtHint = \(\) => \(mgr\.ready && mgr\.autoOrganize \?/, 'only when auto-sort is on');
 });
 

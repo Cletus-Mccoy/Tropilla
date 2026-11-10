@@ -295,6 +295,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (who.reason === 'locked') { res.setHeader('retry-after', String(who.retryAfter)); return json(res, 429, { error: 'too many failed attempts', retryAfter: who.retryAfter }); }
         return json(res, 401, { error: url.searchParams.has('token') ? 'a token in the URL is not accepted: log in, or send an Authorization: Bearer header' : 'unauthorized' });
       }
+      if (who.via === 'api-token' && who.readOnly && !['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? 'GET')) return json(res, 403, { error: 'this API token is read-only' });
       if (who.via === 'cookie' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? 'GET') && !auth.originOk(req)) return json(res, 403, { error: 'cross-origin request refused' });
 
       // API tokens for scripts: revocable, shown once, stored hashed. Managing them needs the shared token or a browser session, never another API token.
@@ -303,10 +304,12 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (who.via === 'api-token') return json(res, 403, { error: 'an API token cannot manage API tokens' });
         if (path === '/api/tokens' && req.method === 'GET') return json(res, 200, { tokens: store.listApiTokens() });
         if (path === '/api/tokens' && req.method === 'POST') {
-          const { name } = await readBody(req);
+          const { name, expiresInDays, readOnly } = await readBody(req);
           if (typeof name !== 'string' || !name.trim() || name.length > 60) return json(res, 400, { error: 'name must be 1 to 60 characters' });
-          const t = auth.newApiToken(name.trim());
-          return json(res, 201, { id: t.id, name: name.trim(), token: t.token, note: 'shown once: store it now' });
+          if (expiresInDays !== undefined && expiresInDays !== null && !(Number.isInteger(expiresInDays) && expiresInDays >= 1 && expiresInDays <= 3650)) return json(res, 400, { error: 'expiresInDays must be a whole number of days from 1 to 3650, or null for no expiry' });
+          if (readOnly !== undefined && typeof readOnly !== 'boolean') return json(res, 400, { error: 'readOnly must be true or false' });
+          const t = auth.newApiToken(name.trim(), { expiresInDays: expiresInDays ?? null, readOnly: readOnly === true });
+          return json(res, 201, { id: t.id, name: name.trim(), token: t.token, hint: t.token.slice(-4), expiresAt: t.expiresAt, readOnly: readOnly === true, note: 'shown once: store it now' });
         }
         const d = path.match(/^\/api\/tokens\/(\d+)$/);
         if (d && req.method === 'DELETE') return store.revokeApiToken(Number(d[1]), Date.now()) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'unknown or already revoked token' });

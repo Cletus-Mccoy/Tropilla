@@ -41,10 +41,14 @@ To restore, stop the hub, replace `hub.db` in the data directory with the backup
 
 ## Signing in, proxies and API tokens
 
-The page asks for `TROPILLA_TOKEN` once and then keeps an `HttpOnly` session cookie ([AUTH.md](AUTH.md)). Scripts send `Authorization: Bearer <token>`, or a revocable API token:
+The page asks for `TROPILLA_TOKEN` once and then keeps an `HttpOnly` session cookie ([AUTH.md](AUTH.md)). Scripts send `Authorization: Bearer <token>`, or better, their own **API token**.
+
+**API tokens, in the UI (Settings, Security):** give the token a name, choose when it expires (30, 90 or 365 days, or never) and whether it is **read-only** (it may only read: every write answers 403), and press Create. The token is shown **once**, in a highlighted box with a Copy button; afterwards the list shows only a masked hint (the last four characters), when it was created, when it was last used (recorded at most once a minute), when it expires, and a read-only badge. **Revoke** asks for a confirmation and takes effect at once; an expired token is refused and shown as expired. The list never contains a token or its hash, and token values are never logged. An API token cannot create or revoke tokens; the shared token and a signed-in browser can.
+
+The same from a script (the UI is the first choice, this is the second):
 
 ```sh
-curl -s -H "Authorization: Bearer $TROPILLA_TOKEN" -H 'content-type: application/json' -d '{"name":"backup script"}' https://hub.example.com/api/tokens   # shown once
+curl -s -H "Authorization: Bearer $TROPILLA_TOKEN" -H 'content-type: application/json' -d '{"name":"backup script","expiresInDays":90,"readOnly":true}' https://hub.example.com/api/tokens   # shown once
 curl -s -H "Authorization: Bearer $TROPILLA_TOKEN" https://hub.example.com/api/tokens                                                              # list, no secrets
 curl -s -X DELETE -H "Authorization: Bearer $TROPILLA_TOKEN" https://hub.example.com/api/tokens/3                                                  # revoke
 ```

@@ -19,7 +19,7 @@ export const SESSION_TTL_MS = 30 * DAY;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const safeEqual = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
-export type AuthResult = { ok: true; via: 'none' | 'bearer' | 'api-token' | 'cookie' } | { ok: false; reason: 'missing' | 'invalid' | 'locked'; retryAfter?: number };
+export type AuthResult = { ok: true; via: 'none' | 'bearer' | 'api-token' | 'cookie'; readOnly?: boolean } | { ok: false; reason: 'missing' | 'invalid' | 'locked'; retryAfter?: number };
 
 export class Auth {
   readonly required: boolean;
@@ -72,7 +72,8 @@ export class Auth {
     const bearer = /^Bearer (.+)$/i.exec(String(req.headers.authorization ?? ''))?.[1];
     if (bearer) {
       if (this.isToken(bearer)) { this.recordOk(key); return { ok: true, via: 'bearer' }; }
-      if (this.store.useApiToken(sha(bearer), this.now())) { this.recordOk(key); return { ok: true, via: 'api-token' }; }
+      const api = this.store.useApiToken(sha(bearer), this.now());
+      if (api) { this.recordOk(key); return { ok: true, via: 'api-token', readOnly: api.readOnly }; }
       this.recordFail(key); return { ok: false, reason: 'invalid' };
     }
     const sid = this.cookieSession(req);
@@ -113,9 +114,9 @@ export class Auth {
   }
 
   /** A new API token: shown once, stored hashed. */
-  newApiToken(name: string): { id: number; token: string } {
-    const token = 'tpk_' + randomBytes(24).toString('base64url');
-    return { id: this.store.createApiToken(name.slice(0, 60), sha(token), this.now()), token };
+  newApiToken(name: string, o: { expiresInDays?: number | null; readOnly?: boolean } = {}): { id: number; token: string; expiresAt: number | null } {
+    const token = 'tpk_' + randomBytes(24).toString('base64url'), expiresAt = o.expiresInDays ? this.now() + o.expiresInDays * DAY : null;
+    return { id: this.store.createApiToken(name.slice(0, 60), sha(token), this.now(), { expiresAt, readOnly: o.readOnly, hint: token.slice(-4) }), token, expiresAt };
   }
 }
 

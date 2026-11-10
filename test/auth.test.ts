@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createConnection } from 'node:net';
 import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
@@ -199,4 +203,53 @@ test('API tokens: shown once, stored hashed, usable as a Bearer, revocable, and 
   } finally { h.close(); }
   const open = await hub({}, null);
   try { assert.equal((await open.req('POST', '/api/tokens', { body: { name: 'x' } })).status, 400, 'tokens mean nothing without an authenticated hub'); } finally { open.close(); }
+});
+
+test('API token options: expiry, read-only (GET only, everything else 403), masked hint, listed without secrets; revoking works at once', async () => {
+  const h = await hub();
+  try {
+    const mk = async (body: object) => (await (await h.req('POST', '/api/tokens', { headers: bearer, body })).json()) as any;
+    const ro = await mk({ name: 'reader', readOnly: true, expiresInDays: 30 });
+    assert.equal(ro.hint, ro.token.slice(-4)); assert.equal(ro.readOnly, true); assert.ok(ro.expiresAt > Date.now() + 29 * 86_400_000 && ro.expiresAt < Date.now() + 31 * 86_400_000);
+    const as = (t: string) => ({ authorization: `Bearer ${t}` });
+    assert.equal((await h.req('GET', '/api/agents', { headers: as(ro.token) })).status, 200, 'it can read');
+    const w = await h.req('POST', '/api/projects', { headers: as(ro.token), body: { name: 'nope' } });
+    assert.equal(w.status, 403); assert.match((await w.json() as any).error, /read-only/);
+    assert.equal((await h.req('DELETE', '/api/projects/x', { headers: as(ro.token) })).status, 403);
+    const rw = await mk({ name: 'writer' }); assert.equal(rw.expiresAt, null);
+    assert.equal((await h.req('POST', '/api/projects', { headers: as(rw.token), body: { name: 'ok' } })).status, 201, 'a normal token can write');
+    const list = await (await h.req('GET', '/api/tokens', { headers: bearer })).json() as any;
+    const text = JSON.stringify(list);
+    assert.ok(!text.includes(ro.token) && !text.includes(rw.token) && !/hash|tpk_/.test(text), 'a list never carries a token or its hash');
+    assert.deepEqual(list.tokens.map((x: any) => [x.name, x.hint, x.readOnly, x.expired]), [['writer', rw.hint, false, false], ['reader', ro.hint, true, false]]);
+    assert.equal((await h.req('DELETE', `/api/tokens/${ro.id}`, { headers: bearer })).status, 200);
+    assert.equal((await h.req('GET', '/api/agents', { headers: as(ro.token) })).status, 401, 'revoked: rejected at once');
+    assert.deepEqual(((await (await h.req('GET', '/api/tokens', { headers: bearer })).json()) as any).tokens.map((x: any) => x.name), ['writer'], 'and gone from the list');
+    for (const bad of [{ name: 'x', expiresInDays: 0 }, { name: 'x', expiresInDays: 1.5 }, { name: 'x', expiresInDays: 4000 }, { name: 'x', readOnly: 'yes' }]) assert.equal((await h.req('POST', '/api/tokens', { headers: bearer, body: bad })).status, 400, JSON.stringify(bad));
+    const cookie = h.cookieOf(await h.login());
+    assert.equal((await h.req('GET', '/api/tokens', { headers: { cookie } })).status, 200, 'a browser session manages tokens too');
+    assert.equal((await h.req('DELETE', `/api/tokens/${rw.id}`, { headers: { cookie, origin: h.base } })).status, 200);
+  } finally { h.close(); }
+});
+
+test('an expired token is rejected and shown as expired; last use is recorded at most once a minute', () => {
+  const s = new Store(':memory:'); const now = 1_000_000_000_000;
+  const id = s.createApiToken('old', 'h1', now - 100 * 86_400_000, { expiresAt: now - 1000, hint: 'abcd' });
+  assert.equal(s.useApiToken('h1', now), undefined, 'rejected');
+  assert.deepEqual(s.listApiTokens(now).map((t) => [t.id, t.expired]), [[id, true]], 'still listed, as expired, until revoked');
+  const live = s.createApiToken('live', 'h2', now, { expiresAt: now + 86_400_000 });
+  assert.ok(s.useApiToken('h2', now)); assert.equal(s.listApiTokens(now).find((t) => t.id === live)!.lastUsed, now);
+  s.useApiToken('h2', now + 30_000); assert.equal(s.listApiTokens(now).find((t) => t.id === live)!.lastUsed, now, 'not rewritten within a minute');
+  s.useApiToken('h2', now + 61_000); assert.equal(s.listApiTokens(now).find((t) => t.id === live)!.lastUsed, now + 61_000, 'updated after a minute');
+  assert.equal(s.useApiToken('h2', now + 2 * 86_400_000), undefined, 'expiry applies from its moment');
+});
+
+test('an older database gets the new token columns in place and its token keeps working', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-tok-')); const db = new DatabaseSync(join(dir, 'hub.db'));
+  db.exec("CREATE TABLE api_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_used INTEGER, revoked_at INTEGER); INSERT INTO api_tokens (name, hash, created_at) VALUES ('legacy', 'hh', 1)");
+  db.close();
+  const s = new Store(dir);
+  assert.deepEqual(s.listApiTokens().map((x) => [x.name, x.readOnly, x.expiresAt, x.hint, x.expired]), [['legacy', false, null, null, false]]);
+  assert.deepEqual(s.useApiToken('hh', Date.now()), { id: 1, readOnly: false });
+  new Store(dir); // opening twice must not fail on the existing columns
 });

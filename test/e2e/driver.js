@@ -26,7 +26,7 @@
 
   async function setAutoScroll(on) { // the explicit switch lives in Settings → Usage, not on the chat surface
     if (document.getElementById('autoscroll')) throw new Error('an Auto-scroll button is still on the chat surface');
-    $('setbtn').click(); await waitFor('Settings', () => visible($('gm'))); $('tabUse').click(); await waitFor('the Usage view', () => visible($('pUse')));
+    $('setbtn').click(); await waitFor('Settings', () => visible($('gm'))); $('tabGen').click(); await waitFor('General', () => visible($('pGen')));
     if ($('useScroll').checked !== on) $('useScroll').click();
     key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
   }
@@ -252,6 +252,9 @@
       $('setbtn').click(); await waitFor('Settings', () => visible($('gm'))); $('tabUse').click();
       await waitFor('the Usage view', () => visible($('pUse')) && /replies?/.test($('useAgents').textContent));
       if (/project|organi[sz]e|sort/i.test($('pUse').textContent)) throw new Error('the Usage view mentions projects or organizing');
+      if ($('pUse').querySelector('input, button')) throw new Error('the Usage view holds controls: it should only show numbers');
+      $('tabGen').click(); await waitFor('General', () => visible($('pGen')));
+      if (!['useShow', 'useScroll', 'updOn', 'useDays', 'useClear'].every((id) => $('pGen').contains($(id)))) throw new Error('General is missing a general setting');
       $('useShow').click(); await waitFor('the stats line to hide', () => !visible(document.querySelector('.turn.agent .gstat')) && !visible($('tot')));
       $('useShow').click(); await waitFor('the stats line to return', () => visible(document.querySelector('.turn.agent .gstat')));
       key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
@@ -356,6 +359,36 @@
       for (const want of ['All done.', 'Second line.', 'alpha.txt', 'bravo.txt', 'warnings: none', 'report.py', 'Still wri', 'half a sen', 'drwxr-xr-x', 'one', 'two', 'line of output']) if (!shown.includes(want)) throw new Error('the readable text is missing: ' + want);
       if (ms > 3000) throw new Error('a very long output took ' + ms + ' ms to show');
       newChat();
+    });
+    await step('Security: create an API token (shown once, with a copy button), see it with a masked hint, revoke it after a confirm and it is rejected at once', async () => {
+      $('setbtn').click(); await waitFor('Settings', () => visible($('gm'))); $('tabSec').click(); await waitFor('the Security tab', () => visible($('pSec')) && visible($('secOn')));
+      $('tkMake').click(); await waitFor('the name error', () => visible($('tkErr')) && /name/i.test($('tkErr').textContent));
+      $('tkName').value = 'e2e reader'; $('tkExp').value = '30'; $('tkRo').checked = true; $('tkMake').click();
+      await waitFor('the token box', () => visible($('tkShown')) && /^tpk_/.test($('tkVal').textContent));
+      const tok = $('tkVal').textContent;
+      if (!/will not see it again/i.test($('tkShown').textContent)) throw new Error('the box does not say it is shown once');
+      if (!visible($('tkCopy'))) throw new Error('no copy button');
+      await waitFor('the list row', () => [...document.querySelectorAll('#tkList .tkitem')].some((r) => r.textContent.includes('e2e reader')));
+      const row = [...document.querySelectorAll('#tkList .tkitem')].find((r) => r.textContent.includes('e2e reader'));
+      if (!row.textContent.includes('…' + tok.slice(-4)) || row.textContent.includes(tok)) throw new Error('the row does not show only a masked hint: ' + row.textContent);
+      if (!/read-only/.test(row.textContent) || !/last used never/.test(row.textContent) || !/expires/.test(row.textContent)) throw new Error('the row lacks the read-only badge, last used or expiry: ' + row.textContent);
+      const call = (m) => fetch('/api/agents', { method: m, headers: { authorization: 'Bearer ' + tok } }).then((r) => r.status);
+      if (await call('GET') !== 200) throw new Error('the new token does not work');
+      if ((await fetch('/api/projects', { method: 'POST', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: '{"name":"x"}' })).status !== 403) throw new Error('a read-only token wrote');
+      $('tkDone').click(); if (visible($('tkShown')) || $('tkVal').textContent) throw new Error('the token stays after Done');
+      $('tabGen').click(); $('tabSec').click(); await waitFor('the tab again', () => visible($('pSec')));
+      if ($('pSec').innerText.includes(tok)) throw new Error('the token is visible again after leaving the tab');
+      await new Promise((r) => setTimeout(r, 500)); // the tab redraws its list from the hub: take the row after that
+      const r2 = [...document.querySelectorAll('#tkList .tkitem')].find((r) => r.textContent.includes('e2e reader'));
+      [...r2.querySelectorAll('button')].find((b) => b.textContent === 'Revoke').click();
+      await waitFor('the confirm step', () => [...r2.querySelectorAll('button')].some((b) => /Yes, revoke/.test(b.textContent)));
+      [...r2.querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click(); await waitFor('the confirm to fold', () => [...r2.querySelectorAll('button')].some((b) => b.textContent === 'Revoke'));
+      if (await call('GET') !== 200) throw new Error('Cancel revoked the token');
+      [...r2.querySelectorAll('button')].find((b) => b.textContent === 'Revoke').click();
+      [...r2.querySelectorAll('button')].find((b) => /Yes, revoke/.test(b.textContent)).click();
+      await waitFor('the row to vanish', () => ![...document.querySelectorAll('#tkList .tkitem')].some((r) => r.textContent.includes('e2e reader')));
+      if (await call('GET') !== 401) throw new Error('a revoked token is still accepted');
+      key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
     });
     await step('the logo is a home link: a click opens the start state, closes modals and leaves the chat alone', async () => {
       const home = $('home');

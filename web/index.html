@@ -73,6 +73,11 @@
   .tabs [role=tab][aria-selected=true] { color:var(--fg); border-bottom-color:var(--acc); }
   .mbody[hidden], .mfoot[hidden] { display:none; }
   #mgSrc:empty { display:none; }
+  .tkform { display:flex; flex-wrap:wrap; gap:8px; align-items:center; } .tkform input[type=text], .tkform input:not([type]) { flex:1 1 180px; min-width:0; } .tkform select { width:auto; }
+  .tkshown { padding:12px 14px; border:2px solid var(--acc); border-radius:12px; background:color-mix(in srgb, var(--acc) 9%, var(--bg)); display:flex; flex-direction:column; gap:8px; } .tkshown[hidden] { display:none; }
+  .tkrow { display:flex; gap:8px; align-items:center; } .tkrow code { flex:1; min-width:0; overflow-wrap:anywhere; padding:8px 10px; border-radius:8px; background:var(--card); border:1px solid var(--line); font-size:13px; user-select:all; } .tkshown .ghost { align-self:flex-start; }
+  .tkitem { display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid var(--line); } .tkitem:first-child { border-top:0; } .tkitem .tx { min-width:0; flex:1; } .tkitem .tx b { display:block; color:var(--fg); font-weight:600; font-size:14px; } .tkitem .tx small { display:block; color:var(--mut); font-size:12.5px; } .tkitem .act { display:flex; gap:6px; align-items:center; flex-shrink:0; } .tkitem.expired { opacity:.7; } .autotag.warn { color:var(--bad); border-color:var(--bad); }
+  .mghead { display:flex; align-items:baseline; justify-content:space-between; gap:10px; } .saved { opacity:0; transition:opacity .5s; color:var(--ok); white-space:nowrap; } .saved.on { opacity:1; transition:none; }
   .appear { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding-top:10px; border-top:1px solid var(--line); } .appear > input:not(.hexin) { width:150px; } .appear .hexin { width:84px; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:13px; } .appear .av { width:28px; height:28px; flex:none; }
   .swatches { display:flex; gap:6px; } .swatch { width:22px; height:22px; padding:0; border-radius:50%; border:2px solid transparent; box-shadow:0 0 0 1px var(--line); cursor:pointer; } .swatch[aria-pressed=true] { box-shadow:0 0 0 2px var(--bg), 0 0 0 4px var(--fg); } .swatch:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
   .verline { display:flex; align-items:center; gap:10px; padding:8px 18px; border-top:1px solid var(--line); font-size:12px; color:var(--mut); } .verline .sp { flex:1; } .verline a { color:var(--acc); } .verline .chk { font-size:12px; gap:6px; } .verline [hidden] { display:none; }
@@ -362,16 +367,27 @@
   <div class="sbox mbox wide" role="dialog" aria-modal="true" aria-label="Settings">
     <div class="mh"><strong>Settings</strong><button id="gclose" class="ghost mini" aria-label="Close settings">✕</button></div>
     <div class="tabs" role="tablist" aria-label="Settings sections">
-      <button role="tab" id="tabConn" data-tab="conn" aria-controls="pConn" aria-selected="true">Connectors</button>
+      <button role="tab" id="tabGen" data-tab="gen" aria-controls="pGen" aria-selected="true">General</button>
+      <button role="tab" id="tabConn" data-tab="conn" aria-controls="pConn" aria-selected="false" tabindex="-1">Connectors</button>
       <button role="tab" id="tabMgr" data-tab="mgr" aria-controls="pMgr" aria-selected="false" tabindex="-1">Wrangler</button>
       <button role="tab" id="tabUse" data-tab="use" aria-controls="pUse" aria-selected="false" tabindex="-1">Usage</button>
+      <button role="tab" id="tabSec" data-tab="sec" aria-controls="pSec" aria-selected="false" tabindex="-1">Security</button>
     </div>
-    <div class="mbody" id="pConn" role="tabpanel" aria-labelledby="tabConn">
+    <div class="mbody" id="pGen" role="tabpanel" aria-labelledby="tabGen">
+      <div class="usec"><strong>Chats</strong>
+        <label class="chk"><input type="checkbox" id="useShow"> Show generation stats in chats</label>
+        <label class="chk"><input type="checkbox" id="useScroll"> Auto-scroll to new messages</label></div>
+      <div class="usec"><strong>Updates</strong>
+        <label class="chk" id="updlbl" title="Asks a public URL for the latest release at most once a day; sends nothing about you"><input type="checkbox" id="updOn"> Check for updates</label></div>
+      <div class="usec"><strong>Stats</strong>
+        <div class="mrow"><span>Keep stats for</span><input id="useDays" type="number" min="1" max="3650" style="width:80px" aria-label="Days to keep stats"><span>days</span><button id="useClear">Clear stats</button><span id="useMsg" class="sub"></span></div></div>
+    </div>
+    <div class="mbody" id="pConn" role="tabpanel" aria-labelledby="tabConn" hidden>
       <div class="sub">Credentials are never shown.</div>
       <div id="connlist"></div>
     </div>
     <div class="mbody" id="pMgr" role="tabpanel" aria-labelledby="tabMgr" hidden>
-      <p class="sub">Management LLM: a small model the hub uses for housekeeping.</p>
+      <p class="sub mghead">Management LLM: a small model the hub uses for housekeeping.<span id="mgSaved" class="sub saved"></span></p>
       <label class="chk"><input type="checkbox" id="mgOn"> Enabled</label>
       <label class="fld">Base URL (ends in /v1)<input id="mgUrl" placeholder="https://llm.example.com/v1" autocomplete="off" spellcheck="false"></label>
       <label class="fld">Model<input id="mgModel" placeholder="a small, cheap model" autocomplete="off" spellcheck="false"></label>
@@ -384,15 +400,27 @@
       <div class="sub" id="mgSrc"></div>
     </div>
     <div class="mbody" id="pUse" role="tabpanel" aria-labelledby="tabUse" hidden>
-      <label class="chk"><input type="checkbox" id="useShow"> Show generation stats in chats</label>
-      <label class="chk"><input type="checkbox" id="useScroll"> Auto-scroll to new messages</label>
       <div class="usec"><strong>Wrangler</strong><div id="useMgr"></div><div id="useCap" class="err" hidden></div></div>
       <div class="usec"><strong>Agents</strong><div id="useAgents"></div></div>
       <div class="usec"><strong>Chat filing</strong><div id="useFile"></div></div>
-      <div class="mrow"><span>Keep stats for</span><input id="useDays" type="number" min="1" max="3650" style="width:80px" aria-label="Days to keep stats"><span>days</span><button id="useClear">Clear stats</button><span id="useMsg" class="sub"></span></div>
     </div>
-    <div class="verline" id="verline"><span id="vertx"></span><span id="verupd" hidden></span><span class="sp"></span><label class="chk" id="updlbl" title="Asks a public URL for the latest release at most once a day; sends nothing about you"><input type="checkbox" id="updOn"> Check for updates</label></div>
-    <div class="mfoot" id="gfoot" hidden><span class="sp"></span><span id="mgSaved" class="sub"></span><button id="mgSave" class="primary">Save</button></div>
+    <div class="mbody" id="pSec" role="tabpanel" aria-labelledby="tabSec" hidden>
+      <div class="usec" id="secOff" hidden><strong>API tokens</strong><div>API tokens need an access token: set TROPILLA_TOKEN for this hub first.</div></div>
+      <div id="secOn">
+        <div class="usec"><strong>New API token</strong>
+          <div class="tkform">
+            <input id="tkName" placeholder="Name, for example backup script" maxlength="60" autocomplete="off" aria-label="Token name">
+            <select id="tkExp" aria-label="Expires"><option value="30">Expires in 30 days</option><option value="90" selected>Expires in 90 days</option><option value="365">Expires in 365 days</option><option value="">Never expires</option></select>
+            <label class="chk"><input type="checkbox" id="tkRo"> Read-only</label>
+            <button id="tkMake" class="primary">Create</button>
+          </div>
+          <div id="tkErr" class="err" hidden></div>
+        </div>
+        <div id="tkShown" class="tkshown" hidden role="status"><strong>Copy this token now. You will not see it again.</strong><div class="tkrow"><code id="tkVal"></code><button id="tkCopy">Copy</button></div><button id="tkDone" class="ghost mini">Done</button></div>
+        <div class="usec"><strong>Tokens</strong><div id="tkList"></div></div>
+      </div>
+    </div>
+    <div class="verline" id="verline"><span id="vertx"></span><span id="verupd" hidden></span><span class="sp"></span></div>
   </div>
 </div>
 <div id="pm" class="ov" hidden>
@@ -1086,15 +1114,16 @@ function keyLine() {
     : mgr.apiKeyEnv === n ? (mgr.keySet ? `${n} is set on the hub.` : `${n} is NOT set in the hub environment.`)
     : 'Save to check whether this variable is set on the hub.';
 }
-const TABS = { conn: 'pConn', mgr: 'pMgr', use: 'pUse' };
-let setTab = 'conn';
+const TABS = { gen: 'pGen', conn: 'pConn', mgr: 'pMgr', use: 'pUse', sec: 'pSec' };
+let setTab = 'gen';
 function showTab(tab) {
   setTab = tab;
   for (const b of document.querySelectorAll('#gm [role=tab]')) { const on = b.dataset.tab === tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
   for (const [k, id] of Object.entries(TABS)) $(id).hidden = k !== tab;
-  $('gfoot').hidden = tab !== 'mgr';
+  if (tab === 'gen') drawGeneral();
   if (tab === 'conn') renderConnectors();
   if (tab === 'use') drawUsage();
+  if (tab === 'sec') drawSecurity();
 }
 async function openSettings(tab) {
   setNav(false); // the phone drawer steps aside for a dialog
@@ -1102,7 +1131,7 @@ async function openSettings(tab) {
   await loadSettings();
   $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgMax').value = mgr.maxChars || 400; $('mgCap').value = mgr.dailyTokenCap || '';
   $('mgErr').textContent = ''; $('mgTestR').textContent = ''; $('mgSaved').textContent = ''; keyLine();
-  $('mgSrc').textContent = mgr.source === 'saved' ? '' : mgr.source === 'config' ? 'From the config file; Save stores your own.' : 'Not configured yet.';
+  $('mgSrc').textContent = mgr.source === 'saved' ? '' : mgr.source === 'config' ? 'From the config file; edits are saved as your own.' : 'Not configured yet.';
   $('gm').hidden = false; showTab(typeof tab === 'string' ? tab : setTab);
   (setTab === 'mgr' ? $('mgOn') : document.querySelector('#gm [role=tab][aria-selected=true]')).focus();
 }
@@ -1111,18 +1140,41 @@ $('mgEnv').oninput = keyLine;
 $('mgTest').onclick = async () => {
   const b = $('mgTest'), out = $('mgTestR'); b.disabled = true; out.textContent = 'Testing…'; out.className = 'sub'; $('mgErr').textContent = '';
   try {
+    if (mgTimer) await mgSave(); // what is in the fields is saved first; the test below also carries the values as typed
     const r = await api('/api/manage/test', { method: 'POST', body: JSON.stringify({ manager: mgrForm() }) }); const j = await r.json();
     if (!r.ok) { out.textContent = ''; $('mgErr').textContent = j.error || 'Test failed'; }
     else { out.textContent = j.ok ? `Works: ${j.model} answered in ${j.ms} ms${j.note ? '. ' + j.note : ''}` : `Failed after ${j.ms} ms: ${j.error}`; out.className = 'sub ' + (j.ok ? '' : 'err'); }
   } catch (e) { out.textContent = 'Test failed: ' + e.message; } finally { b.disabled = false; }
 };
-$('mgSave').onclick = async () => {
-  $('mgErr').textContent = ''; $('mgSaved').textContent = '';
-  const r = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ manager: mgrForm() }) }); const j = await r.json();
-  if (!r.ok) return ($('mgErr').textContent = j.error || 'Could not save');
-  mgr = j.manager; orgState(); keyLine(); $('mgSaved').textContent = 'Saved';
-  $('mgSrc').textContent = '';
-};
+// The Wrangler form saves by itself: on change and on blur at once, while typing after a short pause. Invalid input shows inline and is not saved; a save in
+// flight makes the next one wait, so nothing is lost or reordered. The key field is the NAME of the environment variable (the key itself never goes through the
+// page), and it is sent as shown: the saved name when untouched, what was typed when edited.
+let mgTimer = 0, mgSaving = false, mgDirty = false, mgFade = 0;
+function mgValidate() {
+  const f = mgrForm(); if (!f.enabled) return '';
+  if (!f.baseUrl) return 'Base URL is needed while the Wrangler is enabled';
+  try { if (!/^https?:$/.test(new URL(f.baseUrl).protocol)) return 'Base URL must start with http:// or https://'; } catch { return 'Base URL is not a valid URL'; }
+  if (!f.model) return 'Model is needed while the Wrangler is enabled';
+  if (f.maxChars !== undefined && !(Number.isInteger(f.maxChars) && f.maxChars >= 50 && f.maxChars <= 4000)) return 'Characters per message: a whole number from 50 to 4000';
+  if (!(Number.isInteger(f.dailyTokenCap) && f.dailyTokenCap >= 0)) return 'Daily token cap: a whole number, 0 for none';
+  if (f.apiKeyEnv && !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(f.apiKeyEnv)) return 'Key env var: the NAME of a variable (letters, digits, underscore), not a key';
+  return '';
+}
+function mgFlash(text) { const s = $('mgSaved'); s.textContent = text; s.classList.add('on'); clearTimeout(mgFade); mgFade = setTimeout(() => s.classList.remove('on'), 1600); }
+async function mgSave() {
+  clearTimeout(mgTimer); const bad = mgValidate(); $('mgErr').textContent = bad; if (bad) return false;
+  if (mgSaving) { mgDirty = true; return true; }
+  mgSaving = true; let ok = false;
+  try {
+    const r = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ manager: mgrForm() }) }); const j = await r.json().catch(() => ({}));
+    if (!r.ok) $('mgErr').textContent = j.error || 'Could not save'; else { mgr = j.manager; orgState(); keyLine(); $('mgSrc').textContent = ''; mgFlash('Saved'); ok = true; }
+  } catch { $('mgErr').textContent = 'Could not save: the hub did not answer'; }
+  finally { mgSaving = false; if (mgDirty) { mgDirty = false; mgSave(); } }
+  return ok;
+}
+const mgQueue = () => { clearTimeout(mgTimer); mgTimer = setTimeout(mgSave, 700); };
+for (const id of ['mgUrl', 'mgModel', 'mgEnv', 'mgMax', 'mgCap']) { $(id).addEventListener('input', mgQueue); $(id).addEventListener('change', mgSave); $(id).addEventListener('blur', () => { if (mgTimer) mgSave(); }); }
+$('mgOn').addEventListener('change', mgSave);
 $('setbtn').onclick = () => openSettings(); $('gclose').onclick = closeSettings;
 for (const b of document.querySelectorAll('#gm [role=tab]')) b.onclick = () => { showTab(b.dataset.tab); b.focus(); };
 document.querySelector('#gm [role=tablist]').onkeydown = (e) => { // arrows, Home and End move between the tabs
@@ -1222,8 +1274,44 @@ $('tot').onclick = () => {
   pop.replaceChildren(...rows.slice(0, 5).map(([k, x]) => { const row = el('div'); row.append(el('span', '', k), el('b', '', x)); return row; })); pop.hidden = false;
 };
 document.addEventListener('click', (e) => { if (!e.target.closest('#tot, #totpop')) $('totpop').hidden = true; });
+async function drawGeneral() {
+  $('useShow').checked = showStats; drawAutoScroll(); loadUpdate();
+  const r = await api('/api/stats?range=1d'); if (r.ok) $('useDays').value = (await r.json()).retentionDays;
+}
+// ---- API tokens: create (shown once), list with a masked hint, revoke with a confirm step ----
+const when = (ts) => (ts ? ago(ts) : 'never');
+const expiry = (t) => (t.expiresAt == null ? 'never expires' : t.expired ? 'expired' : `expires ${new Date(t.expiresAt).toLocaleDateString([], { dateStyle: 'medium' })}`);
+async function drawSecurity() {
+  const s = await api('/api/session').then((r) => r.json()).catch(() => ({ required: true }));
+  $('secOff').hidden = s.required; $('secOn').hidden = !s.required; if (!s.required) return;
+  const r = await api('/api/tokens'); if (!r.ok) { $('tkList').textContent = 'Could not load the tokens'; return; }
+  const { tokens } = await r.json();
+  $('tkList').replaceChildren(...(tokens.length ? tokens.map(tokenRow) : [el('div', 'sub', 'No API tokens yet.')]));
+}
+function tokenRow(t) {
+  const row = el('div', 'tkitem' + (t.expired ? ' expired' : '')), tx = el('div', 'tx'), act = el('div', 'act');
+  const nm = el('b', '', t.name); if (t.readOnly) nm.append(' ', el('span', 'autotag', 'read-only')); if (t.expired) nm.append(' ', el('span', 'autotag warn', 'expired'));
+  tx.append(nm, el('small', '', `…${t.hint ?? '????'} · created ${ago(t.createdAt)} · last used ${when(t.lastUsed)} · ${expiry(t)}`));
+  const rev = el('button', 'ghost mini', 'Revoke');
+  rev.onclick = () => { // a confirm step in place of the button
+    const yes = el('button', 'primary mini', 'Yes, revoke'), no = el('button', 'ghost mini', 'Cancel'); act.replaceChildren(el('span', 'sub', 'Revoke it?'), yes, no); yes.focus();
+    no.onclick = () => act.replaceChildren(rev);
+    yes.onclick = async () => { yes.disabled = true; const r = await api(`/api/tokens/${t.id}`, { method: 'DELETE' }); if (r.ok) { row.remove(); if (!$('tkList').children.length) drawSecurity(); } else { act.replaceChildren(el('span', 'err', 'Could not revoke'), rev); } };
+  };
+  act.append(rev); row.append(tx, act); return row;
+}
+$('tkMake').onclick = async () => {
+  const name = $('tkName').value.trim(); $('tkErr').hidden = true;
+  if (!name) { $('tkErr').textContent = 'Give the token a name'; $('tkErr').hidden = false; $('tkName').focus(); return; }
+  $('tkMake').disabled = true;
+  const r = await api('/api/tokens', { method: 'POST', body: JSON.stringify({ name, expiresInDays: $('tkExp').value ? Number($('tkExp').value) : null, readOnly: $('tkRo').checked }) }); const j = await r.json().catch(() => ({}));
+  $('tkMake').disabled = false;
+  if (!r.ok) { $('tkErr').textContent = j.error || 'Could not create the token'; $('tkErr').hidden = false; return; }
+  $('tkName').value = ''; $('tkRo').checked = false; $('tkVal').textContent = j.token; $('tkShown').hidden = false; $('tkCopy').textContent = 'Copy'; $('tkCopy').focus(); drawSecurity();
+};
+$('tkCopy').onclick = async () => { try { await navigator.clipboard.writeText($('tkVal').textContent); $('tkCopy').textContent = 'Copied'; } catch { const r = document.createRange(); r.selectNodeContents($('tkVal')); getSelection().removeAllRanges(); getSelection().addRange(r); $('tkCopy').textContent = 'Press Ctrl+C'; } };
+$('tkDone').onclick = () => { $('tkShown').hidden = true; $('tkVal').textContent = ''; };
 async function drawUsage() {
-  $('useShow').checked = showStats; drawAutoScroll();
   const r = await api('/api/stats?range=7d'); if (!r.ok) return ($('useMgr').textContent = 'Could not load usage');
   const s = await r.json(), m = s.manager, est = m.estimated ? '~' : '';
   $('useMgr').textContent = m.calls ? `${est}${fmtNum(m.tokensToday)} tokens today · ${est}${fmtNum(m.tokensRange)} in 7 days · ${m.calls} call${m.calls === 1 ? '' : 's'} · ${m.errorRate}% errors` : 'No calls in the last 7 days.';
@@ -1231,7 +1319,6 @@ async function drawUsage() {
   const name = (id) => agents.find((a) => a.id === id)?.name || id;
   $('useAgents').replaceChildren(...(s.agents.length ? s.agents.map((a) => el('div', '', `${name(a.agentId)}: ${a.runs} repl${a.runs === 1 ? 'y' : 'ies'}${a.tokPerSec ? ` · ${a.estimated ? '~' : ''}${a.tokPerSec} tok/s` : ''}`)) : [el('div', '', 'No replies in the last 7 days.')]));
   const o = s.organize; $('useFile').textContent = `${o.sorted} automatic · ${o.approved} accepted · ${o.rejected} declined · ${o.undone} undone (7 days)`;
-  $('useDays').value = s.retentionDays;
 }
 $('useShow').onchange = () => { showStats = $('useShow').checked; store.set('showStats', showStats ? '1' : '0'); document.body.classList.toggle('nostats', !showStats); if (showStats) loadStats(); else $('tot').hidden = true; };
 $('useDays').onchange = async () => { const r = await api('/api/stats/settings', { method: 'PUT', body: JSON.stringify({ retentionDays: Number($('useDays').value) }) }); $('useMsg').textContent = r.ok ? 'Saved' : (await r.json().catch(() => ({}))).error || 'Could not save'; setTimeout(() => ($('useMsg').textContent = ''), 1800); drawUsage(); };
@@ -1581,7 +1668,7 @@ $('nudge').onclick = async () => {
  * a popover (filter when there are many projects, the current one checked, "No project" first, "New project…" last, arrows, Enter and Esc).
  * After the first message the chip is gone: the chat header shows the project and can move the chat.
  */
-const tgtHint = () => (mgr.ready && mgr.autoOrganize ? 'The Wrangler may file chats that have no project.' : '');
+const tgtHint = () => (mgr.ready && mgr.autoOrganize ? 'The Wrangler may file this chat' : '');
 function drawTarget() {
   $('tgtwrap').hidden = !!threadId; if (threadId) { closeTgt(); return; }
   const p = projects.find((x) => x.id === $('proj').value);

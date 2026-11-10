@@ -120,6 +120,11 @@ export class Store {
       CREATE TABLE IF NOT EXISTS auth_sessions (id_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires_at INTEGER NOT NULL, ua TEXT);
       CREATE TABLE IF NOT EXISTS api_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_used INTEGER, revoked_at INTEGER);
     `);
+    // API tokens grew an expiry, a read-only flag and a masked hint (the last four characters) in 0.9.6.
+    const tcols = (this.db.prepare('PRAGMA table_info(api_tokens)').all() as { name: string }[]).map((c) => c.name);
+    if (!tcols.includes('expires_at')) this.db.exec('ALTER TABLE api_tokens ADD COLUMN expires_at INTEGER');
+    if (!tcols.includes('read_only')) this.db.exec('ALTER TABLE api_tokens ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0');
+    if (!tcols.includes('hint')) this.db.exec('ALTER TABLE api_tokens ADD COLUMN hint TEXT');
     this.stats = new Stats(this.db);
     this.searchEnabled = this.initSearch();
     if (this.searchEnabled) this.backfillSearch();
@@ -483,17 +488,20 @@ export class Store {
   deleteAuthSession(idHash: string): void { this.db.prepare('DELETE FROM auth_sessions WHERE id_hash=?').run(idHash); }
   authSessionCount(): number { return Number((this.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get() as { n: number }).n); }
 
-  createApiToken(name: string, hash: string, now: number): number {
-    return Number(this.db.prepare('INSERT INTO api_tokens (name, hash, created_at) VALUES (?,?,?)').run(name, hash, now).lastInsertRowid);
+  createApiToken(name: string, hash: string, now: number, o: { expiresAt?: number | null; readOnly?: boolean; hint?: string } = {}): number {
+    return Number(this.db.prepare('INSERT INTO api_tokens (name, hash, created_at, expires_at, read_only, hint) VALUES (?,?,?,?,?,?)').run(name, hash, now, o.expiresAt ?? null, o.readOnly ? 1 : 0, o.hint ?? null).lastInsertRowid);
   }
-  /** True for a live (not revoked) token; records when it was last used. */
-  useApiToken(hash: string, now: number): boolean {
-    const r = this.db.prepare('SELECT id FROM api_tokens WHERE hash=? AND revoked_at IS NULL').get(hash) as { id: number } | undefined;
-    if (r) this.db.prepare('UPDATE api_tokens SET last_used=? WHERE id=?').run(now, r.id);
-    return !!r;
+  /** The token if it is live (not revoked, not expired): its id and whether it may only read. Records when it was last used, at most once a minute. */
+  useApiToken(hash: string, now: number): { id: number; readOnly: boolean } | undefined {
+    const r = this.db.prepare('SELECT id, read_only AS ro, last_used AS lu, expires_at AS exp FROM api_tokens WHERE hash=? AND revoked_at IS NULL').get(hash) as { id: number; ro: number; lu: number | null; exp: number | null } | undefined;
+    if (!r || (r.exp !== null && r.exp <= now)) return undefined;
+    if (r.lu === null || now - r.lu >= 60_000) this.db.prepare('UPDATE api_tokens SET last_used=? WHERE id=?').run(now, r.id);
+    return { id: r.id, readOnly: !!r.ro };
   }
-  listApiTokens(): { id: number; name: string; createdAt: number; lastUsed: number | null; revokedAt: number | null }[] {
-    return this.db.prepare('SELECT id, name, created_at AS createdAt, last_used AS lastUsed, revoked_at AS revokedAt FROM api_tokens ORDER BY id DESC').all() as never;
+  /** What the Security tab lists: never the token and never its hash, only a masked hint. Revoked tokens are gone; expired ones stay, marked, until revoked. */
+  listApiTokens(now = Date.now()): { id: number; name: string; hint: string | null; createdAt: number; lastUsed: number | null; expiresAt: number | null; readOnly: boolean; expired: boolean }[] {
+    const rows = this.db.prepare('SELECT id, name, hint, created_at AS createdAt, last_used AS lastUsed, expires_at AS expiresAt, read_only AS ro FROM api_tokens WHERE revoked_at IS NULL ORDER BY id DESC').all() as { id: number; name: string; hint: string | null; createdAt: number; lastUsed: number | null; expiresAt: number | null; ro: number }[];
+    return rows.map((r) => ({ id: r.id, name: r.name, hint: r.hint, createdAt: r.createdAt, lastUsed: r.lastUsed, expiresAt: r.expiresAt, readOnly: !!r.ro, expired: r.expiresAt !== null && r.expiresAt <= now }));
   }
   revokeApiToken(id: number, now: number): boolean {
     return Number(this.db.prepare('UPDATE api_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL').run(now, id).changes) === 1;

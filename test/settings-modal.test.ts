@@ -67,11 +67,12 @@ test('settings is a modal with the management LLM fields, and the key is only a 
   assert.match(html, /<button id="setbtn"[^>]*aria-label="Settings"/);
   const gm = between('<div id="gm"', '<div id="pm"');
   assert.match(gm, /<div class="mbody" id="pMgr"/, 'the management LLM fields live in their own tab');
-  for (const id of ['mgOn', 'mgUrl', 'mgModel', 'mgEnv', 'mgMax', 'mgTest', 'mgSave', 'mgKey']) assert.ok(gm.includes(`id="${id}"`), id);
+  for (const id of ['mgOn', 'mgUrl', 'mgModel', 'mgEnv', 'mgMax', 'mgTest', 'mgSaved', 'mgKey']) assert.ok(gm.includes(`id="${id}"`), id);
   assert.match(gm, /Key env var \(its name only, never the key\)/);
   assert.ok(!/type="password"/.test(gm), 'no field takes a secret');
   assert.match(html, /\$\('mgTest'\)\.onclick[\s\S]*\/api\/manage\/test[\s\S]*manager: mgrForm\(\)/, 'tests the form as typed');
   assert.match(html, /method: 'PUT', body: JSON\.stringify\(\{ manager: mgrForm\(\) \}\)/);
+  assert.doesNotMatch(gm, /id="mgSave"/, 'no Save button: the form saves itself');
   assert.match(html, /function orgState\(\) \{ drawBadge\(\);/, 'the badge and the Organize tab follow the management LLM');
 });
 
@@ -125,7 +126,8 @@ test('connectors live in the Settings modal as a tab, with no standalone button 
 test('the settings tabs work from the keyboard', () => {
   assert.match(html, /querySelector\('#gm \[role=tablist\]'\)\.onkeydown[\s\S]*ArrowRight[\s\S]*ArrowLeft[\s\S]*Home[\s\S]*End/);
   assert.match(html, /aria-selected/);
-  assert.match(html, /\$\('gfoot'\)\.hidden = tab !== 'mgr'/, 'Save only shows on the management tab');
+  assert.doesNotMatch(html, /gfoot/, 'no Save footer on any tab');
+  assert.match(html, /const TABS = \{ gen: 'pGen', conn: 'pConn', mgr: 'pMgr', use: 'pUse', sec: 'pSec' \};/, 'General, Connectors, Wrangler, Usage, Security');
 });
 
 test('the page script still parses', () => {

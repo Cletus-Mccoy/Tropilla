@@ -21,6 +21,7 @@ import { checkColor } from '../core/color.ts';
 import { UpdateChecker, runningVersion, DEFAULT_UPDATE_URL } from './updates.ts';
 import { Auth, BodyTooLarge, inlineScriptHashes, securityHeaders } from './auth.ts';
 import { auditRetentionDays, AUDIT_GROUPS } from './audit.ts';
+import { RateLimiter, limitsFromEnv } from './ratelimit.ts';
 import { Store } from './store.ts';
 import { hintOf, redact, SecretStore } from './secrets.ts';
 
@@ -312,6 +313,15 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const actorOf = (w: { via: string }) => (w.via === 'bearer' ? 'token' : w.via === 'cookie' ? 'session' : w.via === 'api-token' ? 'api-token' : 'open');
   const audit = (kind: Parameters<typeof store.audit.record>[0], req: import('node:http').IncomingMessage, w: { via: string }, detail = '') => store.audit.record(kind, { actor: actorOf(w), ip: auth.clientKey(req), detail });
 
+  // Rate limits (src/server/ratelimit.ts): per client address; the environment wins over the config.
+  const limiter = new RateLimiter({ ...cfg.rateLimits, ...Object.fromEntries(Object.entries(limitsFromEnv()).filter(([, v]) => v !== undefined)) });
+  /** Takes one request from a class; answers 429 with Retry-After and returns true when the client is over its limit. */
+  const overLimit = (cls: 'api' | 'login' | 'write', req: IncomingMessage, res: ServerResponse): boolean => {
+    const ip = auth.clientKey(req), r = limiter.take(cls, ip); if (r.ok) return false;
+    store.audit.record('rate_limited', { ip, detail: `${cls}: ${req.method} ${(req.url ?? '').split('?')[0]!.replace(/\/[0-9a-f-]{8,}/gi, '/:id').slice(0, 60)}` });
+    res.setHeader('retry-after', String(r.retryAfter)); json(res, 429, { error: 'too many requests', retryAfter: r.retryAfter }); return true;
+  };
+
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url!, 'http://x');
@@ -336,6 +346,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       // Session endpoints: public by design (they are how a browser gets or drops its session).
       if (path === '/api/login' && req.method === 'POST') {
         if (req.headers.origin && !auth.originOk(req)) return json(res, 403, { error: 'cross-origin request refused' });
+        if (overLimit('login', req, res)) return;
         const { token: given } = await readBody(req);
         if (!auth.required) return json(res, 200, { ok: true });
         const r = auth.login(req, typeof given === 'string' ? given.trim() : '');
@@ -376,6 +387,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
       if (who.via === 'api-token' && who.readOnly && !['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? 'GET')) return json(res, 403, { error: 'this API token is read-only' });
       if (who.via === 'cookie' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? 'GET') && !auth.originOk(req)) return json(res, 403, { error: 'cross-origin request refused' });
+      if (path.startsWith('/api/') && overLimit('api', req, res)) return;
+      if (req.method === 'POST' && (path === '/api/runs' || path === '/api/tokens' || path.startsWith('/api/manage/')) && overLimit('write', req, res)) return;
 
       // API tokens for scripts: revocable, shown once, stored hashed. Managing them needs the shared token or a browser session, never another API token.
       if (path === '/api/tokens' || /^\/api\/tokens\/\d+$/.test(path)) {

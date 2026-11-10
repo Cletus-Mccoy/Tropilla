@@ -1411,8 +1411,8 @@ async function drawSecurity() {
   $('tkList').replaceChildren(...(tokens.length ? tokens.map(tokenRow) : [el('div', 'sub', 'No API tokens yet.')]));
 }
 // ---- Audit log: who did what, when (short facts, never values); newest first, filtered by group, 50 at a time ----
-const AUDIT_LABEL = { login_ok: 'Signed in', login_failed: 'Sign-in failed', login_locked: 'Locked out after failed attempts', auth_failed: 'Credential refused', logout: 'Signed out', token_created: 'API token created', token_revoked: 'API token revoked', secret_set: 'Secret saved', secret_cleared: 'Secret removed', settings_changed: 'Settings changed', agent_prefs_changed: 'Agent name or color changed', stats_cleared: 'Usage numbers cleared', stats_retention_changed: 'Retention changed', update_check_changed: 'Update check changed', run_reset: 'Stuck run reset' };
-const AUDIT_BAD = new Set(['login_failed', 'login_locked', 'auth_failed']);
+const AUDIT_LABEL = { login_ok: 'Signed in', login_failed: 'Sign-in failed', login_locked: 'Locked out after failed attempts', auth_failed: 'Credential refused', rate_limited: 'Too many requests (rate limit)', logout: 'Signed out', token_created: 'API token created', token_revoked: 'API token revoked', secret_set: 'Secret saved', secret_cleared: 'Secret removed', settings_changed: 'Settings changed', agent_prefs_changed: 'Agent name or color changed', stats_cleared: 'Usage numbers cleared', stats_retention_changed: 'Retention changed', update_check_changed: 'Update check changed', run_reset: 'Stuck run reset' };
+const AUDIT_BAD = new Set(['login_failed', 'login_locked', 'auth_failed', 'rate_limited']);
 let auditLast = 0;
 async function drawAudit(fresh) {
   if (fresh) { auditLast = 0; $('auditList').replaceChildren(); }

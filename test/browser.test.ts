@@ -41,7 +41,7 @@ async function runBrowser(o: { width: number; height: number; hash?: string; min
     store.append({ type: 'USER_MESSAGE', text: 'hi', seq: 1, threadId: 'stuck1', runId: 'r1', ts: 1 } as never); store.append({ type: 'RUN_STARTED', seq: 2, threadId: 'stuck1', runId: 'r1', ts: 2 } as never);
   }
   const { server: hub } = await createHub(
-    { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], updateCheck: false, agents: a0 ? [{ id: 'a0', name: 'Demo agent', type: 'agent-zero', history: 'none', options: { baseUrl: a0.baseUrl, usernameEnv: 'E2E_A0', passwordEnv: 'E2E_A0', pollMs: 20 } }] : [{ id: 'demo', name: 'Demo agent', type: 'demo', options: { delayMs: o.delayMs ?? 3 } }] },
+    { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], updateCheck: false, rateLimits: { api: 0, write: 0 }, /* the robot clicks far faster than a person: the limits have their own tests in limits.test.ts */ agents: a0 ? [{ id: 'a0', name: 'Demo agent', type: 'agent-zero', history: 'none', options: { baseUrl: a0.baseUrl, usernameEnv: 'E2E_A0', passwordEnv: 'E2E_A0', pollMs: 20 } }] : [{ id: 'demo', name: 'Demo agent', type: 'demo', options: { delayMs: o.delayMs ?? 3 } }] },
     { token: 'e2e-token', store },
   );
   await new Promise<void>((r) => hub.listen(0, '127.0.0.1', r));

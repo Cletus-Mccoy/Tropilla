@@ -65,7 +65,7 @@ What shipped, and the one deliberate difference from the plan below:
 - **Failed attempts:** per client address, five free tries, then a lockout that doubles each time it ends (1 s, 2 s, ... capped at 5 minutes) with `Retry-After`; it blocks the right token too while it lasts. The address is the TCP peer; behind a proxy on a private address it is the **last** `X-Forwarded-For` entry (the one the proxy added), never an entry a client could choose. No token is ever logged.
 - **CSRF:** a state-changing request authenticated by the cookie must come from this origin: `Origin` must match `Host` (or `X-Forwarded-Host`, or an entry of `allowedOrigins` in the config), and with no `Origin` the browser's `Sec-Fetch-Site` must be `same-origin` or `none`. A Bearer header is not an ambient credential and is exempt.
 - **Headers:** a Content-Security-Policy that allows the page's one inline script by its SHA-256 hash and nothing else (`script-src 'sha256-...'`, no `unsafe-inline` for scripts), `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, a restrictive `Permissions-Policy`, and `Cache-Control: no-store` on API answers. Styles still allow inline `style` attributes.
-- **Limits:** JSON bodies larger than `maxBodyBytes` (default 1 MB) get 413 whether declared or streamed, broken JSON gets 400, and at most `maxStreams` (default 100) event streams are open at once (503 after that).
+- **Limits:** JSON bodies larger than `maxBodyBytes` (default 1 MB) get 413 whether declared or streamed, broken JSON gets 400, and at most `maxStreams` (default 100) event streams are open at once (503 after that). Since 0.10.10 there are also per-client rate limits (600 API requests, 20 sign-ins and 60 work-starting requests a minute, `429` with `Retry-After`): see [OPERATIONS.md](OPERATIONS.md).
 - **Not in this stage:** accounts, roles and per-user data (stages 2 and 3).
 
 **Migration:** nothing to change. `TROPILLA_TOKEN` (or the config's `tokenEnv`) is the same variable, the same token logs in, and scripts keep sending it as a Bearer header. Behind a reverse proxy, pass `Host` through unchanged (Caddy and nginx's `proxy_set_header Host $host` do); if your proxy rewrites `Host`, send `X-Forwarded-Host` or list the public origin in `allowedOrigins`, otherwise the login and every cookie-authenticated write answer 403 "cross-origin request refused".
@@ -125,17 +125,17 @@ Every URL the hub fetches goes through one guard (`src/core/netguard.ts`): conne
 ## Pre-release security review checklist
 
 - [~] No credential in the repository, the image, the logs or any API response (grep, and a test that walks the API). Stored secrets are encrypted and never returned (0.10.1); the full API walk lands with the pre-release review.
-- [ ] Auth on every route except the health endpoint, the page and its static assets; a test enumerates the routes and checks each answers 401 without credentials.
-- [ ] Token mode: no `?token=`; cookie flags; failed-auth rate limit; constant-time comparison.
-- [ ] CSRF and `Origin` checks on state-changing requests; no wildcard CORS; DNS-rebinding protection (`Host` allow-list).
-- [ ] Security headers and a Content-Security-Policy that the page actually satisfies.
-- [ ] The Markdown renderer cannot inject script (a test corpus of known payloads); agent output is untrusted input.
+- [x] Auth on every route except the health endpoint, the page and its static assets; a test enumerates the routes and checks each answers 401 without credentials, for every method (0.10.10, `test/limits.test.ts`). The list is explicit: add a new route to it.
+- [x] Token mode: no `?token=` (except the one-time bookmark exchange that sets the cookie and redirects); cookie flags; failed-auth back-off; constant-time comparison; sign-in and API rate limits (0.10.10); the audit log records failures (0.10.9). Tests in `test/auth.test.ts`, `test/audit.test.ts`, `test/limits.test.ts`.
+- [~] CSRF and `Origin` checks on state-changing requests (done, tested); no CORS header is ever sent (tested, 0.10.10). **Open: a `Host` allow-list for inbound requests.** The hub does not check the `Host` header, so a DNS-rebinding page can reach a hub that has no access token (loopback mode). With a token set, the cookie is `SameSite=Strict` and the `Origin` check applies, so rebinding cannot ride on a session; the gap is the no-token loopback mode. Planned for 0.10.11: in no-token mode answer 421 for a `Host` that is not `localhost`, `127.0.0.1`, `[::1]` or listed in `allowedOrigins`.
+- [x] Security headers and a Content-Security-Policy that the page actually satisfies (`test/auth.test.ts` checks the header and the hash of the inline script; the browser test loads the page under it).
+- [~] The Markdown renderer cannot inject script; agent output is untrusted input. `test/web-markdown.test.ts` has three tests, not yet a corpus of known payloads. **Open: a payload corpus (script and event-handler injection, `javascript:` and `data:` URLs, SVG, mutation XSS) run through the renderer in the browser test.**
 - [x] SSRF guard on every outbound URL; redirects are checked per hop (0.10.0).
-- [ ] Request, body and stream limits; no unbounded memory per connection.
-- [ ] Container: non-root user, minimal base image, a vulnerability scan (CI runs one), no shell tools that are not needed, a read-only root filesystem where possible.
-- [ ] Dependencies: the licence gate and an advisory check in CI; for the auth module, versions pinned and a documented update routine.
+- [x] Request, body and stream limits; no unbounded memory per connection: body limit with 413, 100 event streams, per-client rate limits (0.10.10), at most 5000 tracked clients, bounded failed-attempt table.
+- [~] Container: non-root user (`USER node`), minimal base (`node:22-alpine`), a vulnerability scan in CI (`scripts/scan.sh`). **Open: a read-only root filesystem** (`read_only: true` with `/data` and a tmpfs for `/tmp`) and `cap_drop: [ALL]` are not in `docker-compose.example.yml` yet, and the image still has the shell tools of Alpine.
+- [~] Dependencies: the licence gate runs in CI (`npm run licenses:check`; three packages). **Open: an advisory check** (`npm audit --omit=dev` fails on `high` and above) and the documented update routine for the auth module (it arrives with Better Auth).
 - [ ] Isolation tests for multi-user (stage 3) pass and run in CI.
-- [ ] A written vulnerability-reporting path (`SECURITY.md`) with a monitored contact, and a first-response promise.
+- [~] A written vulnerability-reporting path (`SECURITY.md`) with a first-response promise (a few days) is in place. **Open (owner): a monitored contact address** and the private advisory feature switched on for the public repository.
 - [ ] A short threat-model review by someone other than the author.
 
 ## Sources (fetched 2026-11-10)

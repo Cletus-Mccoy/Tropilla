@@ -65,6 +65,14 @@ Settings → Security shows the audit log: who did what and when. It records sig
 - **API:** `GET /api/audit?group=access|tokens|secrets|changes&before=<id>&limit=<1-200>`, newest first; an API token cannot call it.
 - **Not recorded yet:** agents are declared in `config.json`, so there is no add or remove event until multi-user mode brings agent management into the UI; per-user attribution arrives with accounts (the `actor` column then holds the user).
 
+## Rate limits and size limits
+
+- **Per client address** (the one the login limiter and the audit log use), in memory, so a restart resets them. Three buckets that refill continuously: `api` (every authenticated `/api/` request) **600 a minute**, `login` **20 a minute**, `write` (starting a run, creating an API token, any Wrangler call under `/api/manage/`) **60 a minute**. The page makes a handful of requests per screen, so only a runaway script or an attack reaches them.
+- **Over the limit:** `429` with `Retry-After` (seconds) and `{"error":"too many requests","retryAfter":n}`. One row in the audit log per minute and client, with a count. Health (`/healthz`), the page and the icons are never limited.
+- **Tuning:** `TROPILLA_RATE_LIMIT`, `TROPILLA_LOGIN_RATE_LIMIT`, `TROPILLA_WRITE_RATE_LIMIT` (whole numbers a minute; `0` switches that class off), or `"rateLimits": {"api": 600, "login": 20, "write": 60}` in `config.json`. The environment wins. Behind a reverse proxy on a private address the client is the last `X-Forwarded-For` entry, so the proxy must append the real address; otherwise every user shares one bucket.
+- **Size limits:** JSON bodies over `maxBodyBytes` (1 MB) get 413, and at most `maxStreams` (100) event streams are open at once (503 after that).
+- **Not a substitute for a firewall:** the failed-attempt back-off and these buckets slow a guessing run, they do not make a short token safe. Use a long random `TROPILLA_TOKEN`.
+
 ## Updates and versions
 
 The running version is shown quietly in Settings (and under the sign-in form) and answered by `GET /api/version` (`{name, version, commit, date}`, public, like the sign-in page). The commit and date come from `build.json`, which the image writes from build arguments: `docker build --build-arg BUILD_COMMIT=$(git rev-parse --short HEAD) --build-arg BUILD_DATE=$(date -u +%F) .`.

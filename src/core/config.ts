@@ -24,6 +24,8 @@ export type HubConfig = {
   /** Largest JSON request body in bytes (default 1000000) and the most event streams open at once (default 100). */
   maxBodyBytes?: number;
   maxStreams?: number;
+  /** Requests a minute per client for the API, sign-ins and work-starting requests (0 = off); the environment variables TROPILLA_RATE_LIMIT, TROPILLA_LOGIN_RATE_LIMIT and TROPILLA_WRITE_RATE_LIMIT win. */
+  rateLimits?: { api?: number; login?: number; write?: number };
   /** Optional LLM the hub itself uses for management tasks (see docs/MANAGEMENT-LLM.md). Absent or enabled:false = off. */
   manager?: ManagerConfig;
 };

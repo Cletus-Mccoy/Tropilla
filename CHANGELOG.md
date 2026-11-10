@@ -2,6 +2,11 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.10.10
+
+- **Rate limits.** Every client address gets a token bucket per class of request, in memory: **600 a minute** for the API (a full minute of burst, far above what the page makes), **20 a minute** for sign-ins on top of the failed-attempt back-off, and **60 a minute** for requests that start work or create credentials (starting a run, creating an API token, a Wrangler call). Over the limit the hub answers `429` with `Retry-After`; health, the page and its icons are never limited. A hit is one folded row in the audit log (`Too many requests`). Set `TROPILLA_RATE_LIMIT`, `TROPILLA_LOGIN_RATE_LIMIT` and `TROPILLA_WRITE_RATE_LIMIT` (a whole number a minute, `0` = off) or `rateLimits` in the config; the environment wins. At most 5000 clients are tracked.
+- **Checklist walk.** The pre-release security checklist in [docs/AUTH.md](docs/AUTH.md) was checked item by item against the code and the tests, and each item now says what is done, what is partly done and what is still open. New tests enumerate the routes (every one but the page, health, version and the session endpoints answers 401 without credentials, for every method), check that no CORS header is ever sent, that a foreign `Origin` cannot change state through the cookie and that an oversized body is refused with 413.
+
 ## 0.10.9
 
 - **Audit log.** The hub now records who did what and when for the security-relevant actions: sign-ins (successful, failed, locked out), refused credentials, API token create and revoke, secrets saved or removed (the agent and field name, never the value), Wrangler and update-check settings, agent name and color changes, Clear usage and its retention, and a stuck-run reset. Each row is a time, what happened, how the request was authenticated (`token`, `session`, `api-token`, or `open` when the hub has no token) and the client address, plus a short fact. Repeated failures from one client inside a minute fold into one row with a count, so a guessing run cannot flood it.

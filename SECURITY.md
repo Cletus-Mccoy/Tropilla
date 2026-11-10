@@ -17,3 +17,4 @@ Only the latest release receives fixes while the project is pre-1.0.
 - Connectors call the URLs you configure. `allowedHosts` restricts which hosts connectors may reach (a guard against server-side request forgery); leave it set when the config is edited by anyone but you.
 - The page renders agent output through a sanitising Markdown renderer; reports of a way around it are welcome.
 - The hub keeps an audit log (Settings → Security, `GET /api/audit`) of sign-ins, failed attempts, token and secret changes and settings changes: who, from where, what, never a value. It is kept 365 days (`TROPILLA_AUDIT_DAYS`) and is not deleted by any API call. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
+- Failed sign-ins back off per client, and every client has request budgets (600 API requests, 20 sign-ins, 60 work-starting requests a minute; `429` with `Retry-After`). They slow a guessing run; use a long random token. See [docs/OPERATIONS.md](docs/OPERATIONS.md).

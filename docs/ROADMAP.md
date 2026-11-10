@@ -61,7 +61,7 @@ Today Organize needs existing projects, so a fresh install hits "create a projec
 - [ ] Every thread, project and agent connection belongs to a user; admin role; no cross-user reads (tests for this first).
 - [ ] API tokens per user for scripts and the CLI, revocable.
 - [ ] Secrets for agent connections encrypted at rest (key from env), never returned by the API.
-- [ ] Rate limits and request size limits (0.10.10). [x] Audit log of logins and security-relevant changes (0.10.9).
+- [x] Rate limits and request size limits (0.10.10). [x] Audit log of logins and security-relevant changes (0.10.9).
 - [ ] Optional single-user mode that keeps today's "one token" setup for self-hosters.
 
 ## 3. Configure everything from the web (0.3.x) — required for a public product
@@ -155,7 +155,7 @@ Also in this phase:
 
 All three before announcing. One or more small PRs per step.
 
-- [ ] **A. Security foundation (0.10.x):** [x] 0.10.0 SSRF guard; [x] 0.10.1 encrypted secret store; [x] 0.10.2 stuck-chat fix; [x] 0.10.3 Security tab token fix; [ ] 0.10.4 Usage tab redesign; [ ] 0.10.5 agent cards overview with an optional board toggle; [ ] 0.10.6 activity timeline (both designed in [OVERVIEW-DESIGN.md](OVERVIEW-DESIGN.md)); [x] 0.10.7 one favicon; [ ] 0.10.8 overview polish (token volume on cards, Board as a tab); [x] 0.10.9 audit log and Security-tab viewer; [ ] 0.10.10 rate limits and the AUTH.md checklist walk.
+- [ ] **A. Security foundation (0.10.x):** [x] 0.10.0 SSRF guard; [x] 0.10.1 encrypted secret store; [x] 0.10.2 stuck-chat fix; [x] 0.10.3 Security tab token fix; [ ] 0.10.4 Usage tab redesign; [ ] 0.10.5 agent cards overview with an optional board toggle; [ ] 0.10.6 activity timeline (both designed in [OVERVIEW-DESIGN.md](OVERVIEW-DESIGN.md)); [x] 0.10.7 one favicon; [ ] 0.10.8 overview polish (token volume on cards, Board as a tab); [x] 0.10.9 audit log and Security-tab viewer; [x] 0.10.10 rate limits and the AUTH.md checklist walk (items left open by the walk, planned as 0.10.11: inbound `Host` allow-list for the no-token loopback mode, a Markdown payload corpus, `read_only` and `cap_drop` in the compose example, an advisory check in CI).
 - [ ] **B. Connector plugin interface (0.11.x):** manifest, loader, capability model; built-ins ported; conformance kit and schema form.
 - [ ] **C. Multi-user core (0.12.x):** isolation tests first; Better Auth and trusted-proxy; per-user data; per-user secrets, roles, user management, shared connectors.
 - [ ] **D. New connectors (0.13.x):** runner and ACP; Claude Code direct; Codex direct.

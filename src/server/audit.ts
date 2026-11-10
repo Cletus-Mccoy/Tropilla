@@ -11,24 +11,24 @@ import type { DatabaseSync } from 'node:sqlite';
  * deleted by "Clear stats" and nothing in the API removes it.
  */
 export type AuditKind =
-  | 'login_ok' | 'login_failed' | 'login_locked' | 'auth_failed' | 'logout'
+  | 'login_ok' | 'login_failed' | 'login_locked' | 'auth_failed' | 'rate_limited' | 'logout'
   | 'token_created' | 'token_revoked'
   | 'secret_set' | 'secret_cleared'
   | 'settings_changed' | 'agent_prefs_changed' | 'stats_cleared' | 'stats_retention_changed' | 'update_check_changed'
   | 'run_reset';
 
 export const AUDIT_KINDS: readonly AuditKind[] = [
-  'login_ok', 'login_failed', 'login_locked', 'auth_failed', 'logout', 'token_created', 'token_revoked', 'secret_set', 'secret_cleared',
+  'login_ok', 'login_failed', 'login_locked', 'auth_failed', 'rate_limited', 'logout', 'token_created', 'token_revoked', 'secret_set', 'secret_cleared',
   'settings_changed', 'agent_prefs_changed', 'stats_cleared', 'stats_retention_changed', 'update_check_changed', 'run_reset',
 ];
 /** The groups the viewer filters by. */
 export const AUDIT_GROUPS: Record<string, readonly AuditKind[]> = {
-  access: ['login_ok', 'login_failed', 'login_locked', 'auth_failed', 'logout'],
+  access: ['login_ok', 'login_failed', 'login_locked', 'auth_failed', 'rate_limited', 'logout'],
   tokens: ['token_created', 'token_revoked'],
   secrets: ['secret_set', 'secret_cleared'],
   changes: ['settings_changed', 'agent_prefs_changed', 'stats_cleared', 'stats_retention_changed', 'update_check_changed', 'run_reset'],
 };
-const FOLD: readonly AuditKind[] = ['login_failed', 'login_locked', 'auth_failed'];
+const FOLD: readonly AuditKind[] = ['login_failed', 'login_locked', 'auth_failed', 'rate_limited'];
 const DAY = 86_400_000, FOLD_MS = 60_000;
 
 export type AuditEntry = { id: number; ts: number; kind: AuditKind; actor: string; ip: string; detail: string; count: number };

@@ -155,11 +155,20 @@ Also in this phase:
 
 All three before announcing. One or more small PRs per step.
 
-- [ ] **A. Security foundation (0.10.x):** [x] 0.10.0 SSRF guard; [x] 0.10.1 encrypted secret store; [x] 0.10.2 stuck-chat fix; [x] 0.10.3 Security tab token fix; [ ] 0.10.4 Usage tab redesign; [ ] 0.10.5 agent cards overview; [ ] 0.10.6 activity timeline; [ ] 0.10.7 audit log and Security-tab viewer; [ ] 0.10.8 rate limits and the AUTH.md checklist walk.
+- [ ] **A. Security foundation (0.10.x):** [x] 0.10.0 SSRF guard; [x] 0.10.1 encrypted secret store; [x] 0.10.2 stuck-chat fix; [x] 0.10.3 Security tab token fix; [ ] 0.10.4 Usage tab redesign; [ ] 0.10.5 agent cards overview with an optional board toggle; [ ] 0.10.6 activity timeline (both designed in [OVERVIEW-DESIGN.md](OVERVIEW-DESIGN.md)); [ ] 0.10.7 audit log and Security-tab viewer; [ ] 0.10.8 rate limits and the AUTH.md checklist walk.
 - [ ] **B. Connector plugin interface (0.11.x):** manifest, loader, capability model; built-ins ported; conformance kit and schema form.
 - [ ] **C. Multi-user core (0.12.x):** isolation tests first; Better Auth and trusted-proxy; per-user data; per-user secrets, roles, user management, shared connectors.
 - [ ] **D. New connectors (0.13.x):** runner and ACP; Claude Code direct; Codex direct.
 - [ ] **E. Release hardening (0.14.x):** reconnect banner; container hardening, SBOM, CVE scan; five-minute CI job, SECURITY.md, templates; SECURITY-REVIEW.md and final checklist.
+
+### Overview roadmap (designed, not scheduled)
+
+From [OVERVIEW-DESIGN.md](OVERVIEW-DESIGN.md), after cards and the timeline ship:
+
+- [ ] **Needs-you inbox**: runs waiting on the user (approval, question, failure) in one list with a badge; depends on human-in-the-loop events.
+- [ ] **Pinned chats**: pinned to the top of the sidebar and the home view.
+- [ ] **Sidebar chat filters**: by agent, model, project and state.
+- [ ] **External task link**: a link chip on a chat (for example a card on a Kanban board); Tropilla does not sync or own tasks.
 
 ## Suggested order
 

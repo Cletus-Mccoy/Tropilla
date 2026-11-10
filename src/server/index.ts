@@ -21,6 +21,10 @@ import { checkColor } from '../core/color.ts';
 import { UpdateChecker, runningVersion, DEFAULT_UPDATE_URL } from './updates.ts';
 import { Auth, BodyTooLarge, inlineScriptHashes, securityHeaders } from './auth.ts';
 import { Store } from './store.ts';
+import { hintOf, redact, SecretStore } from './secrets.ts';
+
+/** Connector options that hold a credential: they can be set from the UI and are then stored encrypted. */
+const AGENT_SECRET_FIELDS = ['apiKey', 'token', 'password', 'username'];
 
 /** A proposed project needs at least this many chats: two is a coincidence. */
 const MIN_PROPOSAL_MEMBERS = 3;
@@ -35,7 +39,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   setNetPolicy({ allowPrivate: cfg.allowPrivateUrls ?? envAllowsPrivate(), allowedHosts: cfg.allowedHosts ?? [] });
   const factories: Record<string, ConnectorFactory> = { ...builtinConnectors };
   for (const a of cfg.agents ?? []) { // say at startup which configured URLs the guard will refuse, instead of leaving it to the first failed run
-    for (const [k, v] of Object.entries(a as Record<string, unknown>)) {
+    for (const [k, v] of Object.entries(a.options ?? {})) { // the URLs live in options
       if (typeof v !== 'string' || !/^(https?|wss?):\/\//i.test(v)) continue;
       await assertUrlAllowed(v, { protocols: ['http:', 'https:', 'ws:', 'wss:'] }).catch((e) => console.warn(`[tropilla] agent ${a.id}: ${k} ${(e as Error).message}`));
     }
@@ -45,14 +49,27 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const mod = await import(spec);
     Object.assign(factories, mod.connectors);
   }
+  const store = opts.store ?? new Store(cfg.dataDir);
+  // Secrets set from the UI live encrypted in the database (AES-256-GCM, master key from TROPILLA_SECRET_KEY, a key file, or a generated file in the data dir).
+  const secrets = new SecretStore(store, cfg.dataDir);
+  const bad = secrets.unreadable();
+  if (bad.length) console.warn(`[tropilla] ${bad.length} stored secret(s) cannot be read with the current key (${secrets.keyId}): ${bad.join(', ')}. Set the key they were written with, or enter them again.`);
+  if (secrets.source === 'generated') console.warn(`[tropilla] secret key generated at ${cfg.dataDir}/secret.key; back it up with the data, or set TROPILLA_SECRET_KEY (docs/OPERATIONS.md, "Secrets").`);
+  // A key typed into the Wrangler form before secrets were encrypted would sit in the settings as plain text: move it.
+  try { const m = JSON.parse(store.getSetting('manager') ?? 'null'); if (m && typeof m.apiKey === 'string') { if (m.apiKey) secrets.set('manager.apiKey', m.apiKey); delete m.apiKey; store.setSetting('manager', JSON.stringify(m)); } } catch { /* not JSON: leave it */ }
+  for (const a of cfg.agents) for (const [k, v] of Object.entries(a.options ?? {})) if (AGENT_SECRET_FIELDS.includes(k) && typeof v === 'string' && v) console.warn(`[tropilla] agent ${a.id}: ${k} is a literal in the config file; use ${k}Env, or set it in the UI so it is stored encrypted.`);
+  /** The agent's options with any UI-set secret laid over the config ones. */
+  const agentOptions = (a: HubConfig['agents'][number]) => {
+    const o: Record<string, unknown> = { ...a.options };
+    for (const f of AGENT_SECRET_FIELDS) { const v = secrets.tryGet(`agent.${a.id}.${f}`); if (v !== undefined) { o[f] = v; delete o[`${f}Env`]; } }
+    return { ...a, options: o };
+  };
   const connectors = new Map<string, Connector>();
   for (const a of cfg.agents) {
     const make = factories[a.type];
     if (!make) throw new Error(`agent ${a.id}: unknown connector type "${a.type}"`);
-    connectors.set(a.id, make(a));
+    connectors.set(a.id, make(agentOptions(a)));
   }
-
-  const store = opts.store ?? new Store(cfg.dataDir);
 
   // The management LLM: the config file gives the defaults, settings saved from the UI override them.
   // The key is only ever an env var name; it is read from the environment and never stored.
@@ -65,7 +82,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const effectiveManager = (): ManagerConfig | undefined => {
     const saved = savedManager();
     if (!cfg.manager && !saved) return undefined;
-    return { baseUrl: '', model: '', ...cfg.manager, ...saved };
+    const stored = secrets.tryGet('manager.apiKey');
+    return { baseUrl: '', model: '', ...cfg.manager, ...saved, ...(stored ? { apiKey: stored } : {}) };
   };
   let manager: Manager | undefined;
   const rebuildManager = () => {
@@ -90,7 +108,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const e = effectiveManager();
     return {
       enabled: !!e && e.enabled !== false, baseUrl: e?.baseUrl ?? '', model: e?.model ?? '', apiKeyEnv: e?.apiKeyEnv ?? '', maxChars: e?.maxChars ?? 400,
-      keySet: !!managerKey(e?.apiKeyEnv), ready: !!manager, source: savedConnection() ? 'saved' : cfg.manager ? 'config' : 'none',
+      keySet: !!e?.apiKey || !!managerKey(e?.apiKeyEnv), keyHint: secrets.hint('manager.apiKey') ?? null, keySource: e?.apiKey ? 'stored' : managerKey(e?.apiKeyEnv) ? 'env' : 'none', ready: !!manager, source: savedConnection() ? 'saved' : cfg.manager ? 'config' : 'none',
       autoOrganize: autoSettings().enabled, autoTitle: autoSettings().titles, autoThreshold: Math.round(autoSettings().threshold * 100),
       dailyTokenCap: dailyCap(), capReached: capReached(), tokensToday: store.stats.managerTokensToday(),
       auto: { busy: auto.busy, moved: auto.stats.moved, renamed: auto.stats.renamed, failed: auto.stats.failed, lastError: auto.lastError, checked: auto.stats.checked, backoffUntil: auto.backoffUntil },
@@ -212,7 +230,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       push({ type: 'RUN_FINISHED' });
     } catch (err) {
       finish(ac.signal.aborted ? 'cancelled' : 'error');
-      push({ type: 'RUN_ERROR', message: ac.signal.aborted ? 'cancelled' : String((err as Error).message ?? err) });
+      push({ type: 'RUN_ERROR', message: ac.signal.aborted ? 'cancelled' : redact(String((err as Error).message ?? err)) });
     } finally {
       active.delete(threadId);
       activeRun.delete(threadId);
@@ -395,6 +413,27 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         } catch (err) { return json(res, 502, { error: String((err as Error).message ?? err) }); }
         finally { syncing.delete(id); }
       }
+      const asec = path.match(/^\/api\/agents\/([\w-]+)\/secrets(?:\/(\w+))?$/);
+      if (asec) {
+        const a = cfg.agents.find((x) => x.id === asec[1]); if (!a) return json(res, 404, { error: 'unknown agent' });
+        const field = asec[2];
+        if (!field && req.method === 'GET') { // names and masked hints only; a value never leaves the hub
+          return json(res, 200, { fields: AGENT_SECRET_FIELDS.map((f) => {
+            const stored = secrets.has(`agent.${a.id}.${f}`), o = a.options ?? {};
+            return { field: f, set: stored || typeof o[f] === 'string' || (typeof o[`${f}Env`] === 'string' && !!process.env[o[`${f}Env`] as string]), source: stored ? 'stored' : typeof o[`${f}Env`] === 'string' ? 'env' : typeof o[f] === 'string' ? 'config' : 'none', hint: secrets.hint(`agent.${a.id}.${f}`) ?? null };
+          }) });
+        }
+        if (field && AGENT_SECRET_FIELDS.includes(field) && (req.method === 'PUT' || req.method === 'DELETE')) {
+          if (req.method === 'PUT') {
+            const { value } = await readBody(req);
+            if (typeof value !== 'string' || !value || value.length > 4096) return json(res, 400, { error: 'value must be a non-empty string of at most 4096 characters' });
+            secrets.set(`agent.${a.id}.${field}`, value);
+          } else secrets.delete(`agent.${a.id}.${field}`);
+          const make = factories[a.type]!; connectors.get(a.id)?.close?.(); connectors.set(a.id, make(agentOptions(a))); // the connector picks the new value up now
+          return json(res, 200, { field, set: secrets.has(`agent.${a.id}.${field}`), hint: secrets.hint(`agent.${a.id}.${field}`) ?? null });
+        }
+        return json(res, 404, { error: 'not found' });
+      }
       const ap = path.match(/^\/api\/agents\/([\w-]+)\/prefs$/);
       if (ap && req.method === 'PUT') {
         const a = cfg.agents.find((x) => x.id === ap[1]); if (!a) return json(res, 404, { error: 'unknown agent' });
@@ -452,7 +491,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         try {
           const r = await manager.suggestTitle({ title: th.title, turns: store.history(th.id).slice(0, 4) }, { threadId: th.id }); // a suggestion only: the user applies it
           return json(res, 200, { title: r.title });
-        } catch (err) { return json(res, 502, { error: String((err as Error).message) }); }
+        } catch (err) { return json(res, 502, { error: redact(String((err as Error).message)) }); }
       }
       const um = path.match(/^\/api\/auto\/moves\/(\d+)\/undo$/);
       if (um && req.method === 'POST') {
@@ -468,11 +507,14 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           const p = body.auto && typeof body.auto === 'object' ? checkAutoPrefs(body.auto as Record<string, unknown>) : 'auto preferences are required';
           if (typeof p === 'string') return json(res, 400, { error: p });
           store.setSetting('manager', JSON.stringify({ ...(prev ?? {}), ...p }));
-        } else if (body.manager === null) store.setSetting('manager', Object.values(kept).some((v) => v !== undefined) ? JSON.stringify(kept) : null); // back to the config file's connection values
+        } else if (body.manager === null) { secrets.delete('manager.apiKey'); store.setSetting('manager', Object.values(kept).some((v) => v !== undefined) ? JSON.stringify(kept) : null); } // back to the config file's connection values
         else {
           const m = checkManagerInput(body.manager);
           if (typeof m === 'string') return json(res, 400, { error: m });
           if (m.baseUrl) { try { await assertUrlAllowed(m.baseUrl, { passUnresolved: true }); } catch (e) { return json(res, 400, { error: (e as Error).message }); } }
+          const k = (body.manager as Record<string, unknown>).apiKey; // a key typed in the form: stored encrypted; absent = unchanged, null = remove
+          if (typeof k === 'string' && k.trim()) { if (k.length > 4096) return json(res, 400, { error: 'the key is too long' }); secrets.set('manager.apiKey', k.trim()); }
+          else if (k === null) secrets.delete('manager.apiKey');
           store.setSetting('manager', JSON.stringify({ ...kept, ...m }));
         }
         rebuildManager();
@@ -485,7 +527,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (body.manager !== undefined) { // test the form as typed, before it is saved
           const c = checkManagerInput({ ...body.manager, enabled: true });
           if (typeof c === 'string') return json(res, 400, { error: c });
-          m = makeManager({ ...c, baseUrl: c.baseUrl!, model: c.model!, enabled: true, timeoutMs: 15_000 });
+          const typed = typeof body.manager.apiKey === 'string' && body.manager.apiKey.trim() ? body.manager.apiKey.trim() : secrets.tryGet('manager.apiKey');
+          m = makeManager({ ...c, baseUrl: c.baseUrl!, model: c.model!, enabled: true, timeoutMs: 15_000, ...(typed ? { apiKey: typed } : {}) });
         }
         if (!m) return json(res, 503, { error: 'the Wrangler is not configured' });
         const t0 = Date.now();
@@ -493,7 +536,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           const r = await m.ping();
           return json(res, 200, { ok: true, ms: Date.now() - t0, model: r.model, ...(r.emptyReply ? { note: 'The model answered with reasoning only, which is fine for a connection test.' } : {}) });
         } catch (err) {
-          return json(res, 200, { ok: false, ms: Date.now() - t0, error: String((err as Error).message ?? err).slice(0, 200) });
+          return json(res, 200, { ok: false, ms: Date.now() - t0, error: redact(String((err as Error).message ?? err)).slice(0, 200) });
         }
       }
       // Project proposals (0.7.3): the manager groups unsorted chats into new projects; nothing is created until the user accepts.
@@ -668,7 +711,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     } catch (err) {
       if (err instanceof BodyTooLarge) { if (!res.headersSent) { res.setHeader('connection', 'close'); json(res, 413, { error: `the request body is larger than ${maxBody} bytes` }); } return; }
       if (err instanceof SyntaxError) return json(res, 400, { error: 'the request body is not valid JSON' });
-      json(res, 500, { error: String((err as Error).message ?? err) });
+      json(res, 500, { error: redact(String((err as Error).message ?? err)) });
     }
   });
   server.on('close', () => { auto.stop(); clearInterval(pruneTimer); clearInterval(updTimer); clearTimeout(updFirst); for (const c of connectors.values()) c.close?.(); });

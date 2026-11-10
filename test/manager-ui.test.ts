@@ -82,7 +82,7 @@ test('settings: PUT validates, saves, takes effect at once, and reports whether 
     const ok = await h.call('PUT', '/api/settings', { manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TEST_UI_KEY', maxChars: 250 } });
     assert.equal(ok.status, 200);
     const { auto: _stats, ...view } = ok.json.manager; // the worker's counters are checked in auto-organize.test.ts
-    assert.deepEqual(view, { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TEST_UI_KEY', maxChars: 250, keySet: true, ready: true, source: 'saved', autoOrganize: false, autoTitle: false, autoThreshold: 90, dailyTokenCap: 0, capReached: false, tokensToday: 0 });
+    assert.deepEqual(view, { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TEST_UI_KEY', maxChars: 250, keySet: true, keyHint: null, keySource: 'env', ready: true, source: 'saved', autoOrganize: false, autoTitle: false, autoThreshold: 90, dailyTokenCap: 0, capReached: false, tokensToday: 0 });
     assert.ok(!JSON.stringify(ok.json).includes('sekret-777'), 'the key never leaves the hub');
     const unset = await h.call('PUT', '/api/settings', { manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TEST_UI_NOT_SET' } });
     assert.equal(unset.json.manager.keySet, false);

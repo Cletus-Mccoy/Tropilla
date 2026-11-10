@@ -33,6 +33,8 @@ export type ManagerConfig = {
   model: string;
   /** Name of the env var holding the key. The key itself is never stored in the config file or the database. */
   apiKeyEnv?: string;
+  /** The key set from the web UI, read from the encrypted secret store by the hub. Never written to the config file. */
+  apiKey?: string;
   /** Characters of each message sent to the model (default 400). */
   maxChars?: number;
   timeoutMs?: number;

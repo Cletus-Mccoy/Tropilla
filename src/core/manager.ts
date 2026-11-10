@@ -125,7 +125,7 @@ const TOKEN_BUDGETS = [1024, 4096];
 export function makeManager(cfg: ManagerConfig, env = process.env, onCall?: (c: ManagerCall) => void): Manager | undefined {
   if (cfg.enabled === false) return undefined;
   const base = cfg.baseUrl.replace(/\/$/, '');
-  const key = managerKey(cfg.apiKeyEnv, env);
+  const key = cfg.apiKey || managerKey(cfg.apiKeyEnv, env);
   const max = cfg.maxChars ?? 400;
   // What the Wrangler reads is the text people see: an Agent Zero heading/content wrapper is unwrapped first, so the model is not shown a wall of JSON escapes.
   const clip = (raw: string) => { const secs = unwrapHeading(raw), s = secs ? sectionsToText(secs) : raw; return s.length > max ? `${s.slice(0, max)}…` : s; };

@@ -117,12 +117,14 @@ Every URL the hub fetches goes through one guard (`src/core/netguard.ts`): conne
 
 ## Secrets at rest
 
+**Built in 0.10.1** (`src/server/secrets.ts`, operator guide in [OPERATIONS.md](OPERATIONS.md#secrets)): the single-user store below, with AES-256-GCM, a versioned envelope that binds the secret's name, a key from the environment, a key file or a generated file, a rotate command, and redaction. Per-user secrets and the key-per-record wrapping described under Accounts and hosted come with stage 3.
+
 - **Single-user:** unchanged. Keys come from environment variables named in the config (`apiKeyEnv`); the database holds no secret; no API response contains one (there are tests for that).
 - **Accounts and hosted:** per-user connector credentials are stored encrypted with AES-256-GCM (`node:crypto`), a key per record wrapped by a master key from the environment or a key service; the master key never in the database or the logs; rotation is re-wrapping. Session ids are stored hashed. API tokens are stored hashed and shown once. Logs never contain a token, a cookie or a request body.
 
 ## Pre-release security review checklist
 
-- [ ] No credential in the repository, the image, the logs or any API response (grep, and a test that walks the API).
+- [~] No credential in the repository, the image, the logs or any API response (grep, and a test that walks the API). Stored secrets are encrypted and never returned (0.10.1); the full API walk lands with the pre-release review.
 - [ ] Auth on every route except the health endpoint, the page and its static assets; a test enumerates the routes and checks each answers 401 without credentials.
 - [ ] Token mode: no `?token=`; cookie flags; failed-auth rate limit; constant-time comparison.
 - [ ] CSRF and `Origin` checks on state-changing requests; no wildcard CORS; DNS-rebinding protection (`Host` allow-list).

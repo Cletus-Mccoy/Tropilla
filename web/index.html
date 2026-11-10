@@ -393,8 +393,9 @@
       <label class="chk"><input type="checkbox" id="mgOn"> Enabled</label>
       <label class="fld">Base URL (ends in /v1)<input id="mgUrl" placeholder="https://llm.example.com/v1" autocomplete="off" spellcheck="false"></label>
       <label class="fld">Model<input id="mgModel" placeholder="a small, cheap model" autocomplete="off" spellcheck="false"></label>
-      <label class="fld">Key env var (its name only, never the key)<input id="mgEnv" placeholder="TROPILLA_MANAGER_KEY" autocomplete="off" spellcheck="false"></label>
-      <div class="sub" id="mgKey"></div>
+      <label class="fld">API key<input id="mgApiKey" type="password" placeholder="Paste a key to store it encrypted" autocomplete="new-password" spellcheck="false"></label>
+      <label class="fld">Or the name of an env var that holds it<input id="mgEnv" placeholder="TROPILLA_MANAGER_KEY" autocomplete="off" spellcheck="false"></label>
+      <div class="sub" id="mgKey"></div><div class="mrow" id="mgKeyRm" hidden><button id="mgKeyDel" type="button">Remove stored key</button></div>
       <label class="fld">Characters sent per message<input id="mgMax" type="number" min="50" max="4000" step="50"></label>
       <label class="fld">Daily token cap (0 for none)<input id="mgCap" type="number" min="0" step="1000"></label>
       <div class="mrow"><button id="mgTest">Test connection</button><span id="mgTestR" class="sub"></span></div>
@@ -1109,10 +1110,12 @@ async function savePrefs() {
 $('agThr').oninput = agLabel;
 for (const id of ['agOn', 'atOn']) $(id).onchange = savePrefs;
 $('agThr').onchange = () => { clearTimeout(prefTimer); prefTimer = setTimeout(savePrefs, 150); };
-const mgrForm = () => ({ enabled: $('mgOn').checked, baseUrl: $('mgUrl').value.trim(), model: $('mgModel').value.trim(), apiKeyEnv: $('mgEnv').value.trim(), maxChars: $('mgMax').value ? Number($('mgMax').value) : undefined, dailyTokenCap: $('mgCap').value ? Number($('mgCap').value) : 0 });
+const mgrForm = () => ({ enabled: $('mgOn').checked, baseUrl: $('mgUrl').value.trim(), model: $('mgModel').value.trim(), apiKeyEnv: $('mgEnv').value.trim(), ...($('mgApiKey').value.trim() ? { apiKey: $('mgApiKey').value.trim() } : {}), maxChars: $('mgMax').value ? Number($('mgMax').value) : undefined, dailyTokenCap: $('mgCap').value ? Number($('mgCap').value) : 0 });
 function keyLine() {
   const n = $('mgEnv').value.trim();
-  $('mgKey').textContent = !n ? 'No key: the endpoint is called without one.'
+  $('mgKeyRm').hidden = mgr.keySource !== 'stored';
+  $('mgKey').textContent = mgr.keySource === 'stored' ? `A key is stored on the hub (${mgr.keyHint || '…'}). Paste a new one to replace it.`
+    : !n ? 'No key: the endpoint is called without one.'
     : mgr.apiKeyEnv === n ? (mgr.keySet ? `${n} is set on the hub.` : `${n} is NOT set in the hub environment.`)
     : 'Save to check whether this variable is set on the hub.';
 }
@@ -1131,7 +1134,7 @@ async function openSettings(tab) {
   setNav(false); // the phone drawer steps aside for a dialog
   loadUpdate();
   await loadSettings();
-  $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgMax').value = mgr.maxChars || 400; $('mgCap').value = mgr.dailyTokenCap || '';
+  $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgApiKey').value = ''; $('mgMax').value = mgr.maxChars || 400; $('mgCap').value = mgr.dailyTokenCap || '';
   $('mgErr').textContent = ''; $('mgTestR').textContent = ''; $('mgSaved').textContent = ''; keyLine();
   $('mgSrc').textContent = mgr.source === 'saved' ? '' : mgr.source === 'config' ? 'From the config file; edits are saved as your own.' : 'Not configured yet.';
   $('gm').hidden = false; showTab(typeof tab === 'string' ? tab : setTab);
@@ -1169,12 +1172,17 @@ async function mgSave() {
   mgSaving = true; let ok = false;
   try {
     const r = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ manager: mgrForm() }) }); const j = await r.json().catch(() => ({}));
-    if (!r.ok) $('mgErr').textContent = j.error || 'Could not save'; else { mgr = j.manager; orgState(); keyLine(); $('mgSrc').textContent = ''; mgFlash('Saved'); ok = true; }
+    if (!r.ok) $('mgErr').textContent = j.error || 'Could not save'; else { mgr = j.manager; $('mgApiKey').value = ''; orgState(); keyLine(); $('mgSrc').textContent = ''; mgFlash('Saved'); ok = true; }
   } catch { $('mgErr').textContent = 'Could not save: the hub did not answer'; }
   finally { mgSaving = false; if (mgDirty) { mgDirty = false; mgSave(); } }
   return ok;
 }
 const mgQueue = () => { clearTimeout(mgTimer); mgTimer = setTimeout(mgSave, 700); };
+$('mgApiKey').addEventListener('change', mgSave); // a key is saved when the field is left, never half-typed
+$('mgKeyDel').onclick = async () => {
+  const r = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ manager: { ...mgrForm(), apiKey: null } }) }); const j = await r.json().catch(() => ({}));
+  if (r.ok) { mgr = j.manager; keyLine(); mgFlash('Removed'); } else $('mgErr').textContent = j.error || 'Could not remove the key';
+};
 for (const id of ['mgUrl', 'mgModel', 'mgEnv', 'mgMax', 'mgCap']) { $(id).addEventListener('input', mgQueue); $(id).addEventListener('change', mgSave); $(id).addEventListener('blur', () => { if (mgTimer) mgSave(); }); }
 $('mgOn').addEventListener('change', mgSave);
 $('setbtn').onclick = () => openSettings(); $('gclose').onclick = closeSettings;

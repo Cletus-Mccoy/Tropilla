@@ -63,13 +63,15 @@ test('the chat header shows the agent as a read-only chip and a labelled project
   assert.match(html, /\$\('movew'\)\.hidden = !threadId/, 'only shown with a chat open');
 });
 
-test('settings is a modal with the management LLM fields, and the key is only a variable name', () => {
+test('settings is a modal with the management LLM fields, and the key goes in a password field, never echoed', () => {
   assert.match(html, /<button id="setbtn"[^>]*aria-label="Settings"/);
   const gm = between('<div id="gm"', '<div id="pm"');
   assert.match(gm, /<div class="mbody" id="pMgr"/, 'the management LLM fields live in their own tab');
   for (const id of ['mgOn', 'mgUrl', 'mgModel', 'mgEnv', 'mgMax', 'mgTest', 'mgSaved', 'mgKey']) assert.ok(gm.includes(`id="${id}"`), id);
-  assert.match(gm, /Key env var \(its name only, never the key\)/);
-  assert.ok(!/type="password"/.test(gm), 'no field takes a secret');
+  assert.match(gm, /Or the name of an env var that holds it/);
+  assert.match(gm, /<input id="mgApiKey" type="password"[^>]*autocomplete="new-password"/, 'the key field is a password field that browsers do not fill');
+  assert.equal((gm.match(/type="password"/g) ?? []).length, 1, 'only the one key field takes a secret');
+  assert.match(html, /mgApiKey'\)\.addEventListener\('change', mgSave\)/, 'a key is saved when the field is left, not on every keystroke');
   assert.match(html, /\$\('mgTest'\)\.onclick[\s\S]*\/api\/manage\/test[\s\S]*manager: mgrForm\(\)/, 'tests the form as typed');
   assert.match(html, /method: 'PUT', body: JSON\.stringify\(\{ manager: mgrForm\(\) \}\)/);
   assert.doesNotMatch(gm, /id="mgSave"/, 'no Save button: the form saves itself');

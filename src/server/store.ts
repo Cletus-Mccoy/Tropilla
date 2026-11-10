@@ -79,6 +79,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, envelope TEXT NOT NULL, hint TEXT NOT NULL, updated_at INTEGER NOT NULL);
     `);
     // Existing databases predate projects: add the column once.
     const cols = this.db.prepare('PRAGMA table_info(threads)').all() as { name: string }[];
@@ -289,6 +290,13 @@ export class Store {
     if (value === null) this.db.prepare('DELETE FROM settings WHERE key=?').run(key);
     else this.db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value').run(key, value);
   }
+
+  getSecretRow(name: string) { return this.db.prepare('SELECT name, envelope, hint, updated_at FROM secrets WHERE name=?').get(name) as { name: string; envelope: string; hint: string; updated_at: number } | undefined; }
+  listSecretRows() { return this.db.prepare('SELECT name, envelope, hint, updated_at FROM secrets ORDER BY name').all() as { name: string; envelope: string; hint: string; updated_at: number }[]; }
+  putSecretRow(name: string, envelope: string, hint: string): void {
+    this.db.prepare('INSERT INTO secrets (name, envelope, hint, updated_at) VALUES (?,?,?,?) ON CONFLICT (name) DO UPDATE SET envelope=excluded.envelope, hint=excluded.hint, updated_at=excluded.updated_at').run(name, envelope, hint, Date.now());
+  }
+  deleteSecretRow(name: string): void { this.db.prepare('DELETE FROM secrets WHERE name=?').run(name); }
 
   createProject(id: string, name: string): ProjectRow {
     const createdAt = Date.now();

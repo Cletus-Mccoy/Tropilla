@@ -2,6 +2,12 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.10.1
+
+- **Secrets are encrypted at rest.** The Wrangler form has an API key field (and `PUT /api/agents/:id/secrets/:field` sets a connector's `apiKey`, `token`, `password` or `username`); the value is stored AES-256-GCM encrypted, the key comes from `TROPILLA_SECRET_KEY`, `TROPILLA_SECRET_KEY_FILE` or a generated `secret.key` in the data directory. The API only ever shows whether a secret is set and a masked hint. Errors and run errors are redacted. **Back up the key** with the data.
+- `node src/server/secrets-cli.ts status|rotate` checks and rotates the key. A plain `apiKey` found in the saved Wrangler settings is moved into the store at startup; literal keys in the config file produce a warning (use `...Env`).
+- Fix: the startup warning for blocked URLs (0.10.0) now looks in each agent's `options`, where the URLs are.
+
 ## 0.10.0
 
 - **SSRF guard on every outbound URL:** connector URLs, the Wrangler base URL, the agent health check, the update check and the OpenClaw WebSocket. Every resolved address must be public; loopback, private, tailnet (100.64.0.0/10), link-local, metadata, unspecified, multicast and reserved ranges are refused; redirects are checked per hop. **Upgrading a homelab:** set `TROPILLA_ALLOW_PRIVATE_URLS=1` or list your hosts in `allowedHosts` (see [OPERATIONS.md](docs/OPERATIONS.md#outbound-urls)), otherwise connectors on private or tailnet addresses stop working. The hub logs each configured URL it would refuse at startup.

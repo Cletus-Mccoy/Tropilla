@@ -65,6 +65,16 @@ The running version is shown quietly in Settings (and under the sign-in form) an
 - Off by choice: untick **Check for updates** in Settings (saved in the hub; on by default).
 - The source: `updateCheckUrl` in the config. The default is the GitHub Releases "latest" endpoint of the project (`https://api.github.com/repos/cletus-mccoy/tropilla/releases/latest`; until that repository is public the check finds nothing and says nothing). A GitHub Releases answer (`tag_name`, `html_url`, `prerelease`) or a small JSON file you host, `{"version": "1.2.3", "url": "https://.../notes"}`, both work.
 
+## Secrets
+
+Keys you enter in the web UI (the Wrangler key, a connector's `apiKey`, `token`, `password` or `username`) are stored in the hub database **encrypted** with AES-256-GCM. The master key is never in the database.
+
+- **Where the key comes from**, first match wins: `TROPILLA_SECRET_KEY` (32 random bytes, base64 or 64 hex characters: `openssl rand -base64 32`), `TROPILLA_SECRET_KEY_FILE` (a file holding that), or a file `secret.key` that the hub generates in the data directory (mode 600) on first start. The generated file protects against a leaked database or backup that leaves the key behind; it does not protect against someone who can read the whole data directory, so set `TROPILLA_SECRET_KEY` from your orchestrator's secret store for a stronger separation. **Back the key up**: without it the stored secrets cannot be read and have to be entered again.
+- **Never returned.** The API answers with whether a secret is set and a masked hint (the last four characters of a long value), never the value. Stored values and bearer-looking strings are removed from error messages and run errors.
+- **Env vars still work** and are the better choice when your orchestrator already manages them (`apiKeyEnv`, `tokenEnv` ... in the config). A value set in the UI wins over the env var for that field. A literal key in the config file still works but the hub warns at startup; prefer `...Env`.
+- **Rotating the key:** stop the hub, then `TROPILLA_SECRET_KEY=<current> node src/server/secrets-cli.ts rotate --data ./data --out new.key` (or give the new key in `TROPILLA_NEW_SECRET_KEY`). It re-seals every secret in one pass and changes nothing if any value cannot be read; the new key goes to the `--out` file, never to the terminal. Then start the hub with the new key. `secrets-cli.ts status` lists whether every stored secret reads with the current key.
+- A wrong key does not stop the hub: it logs which secrets are unreadable, and those connectors run without them until you enter the values again.
+
 ## Outbound URLs
 
 The hub refuses to call loopback, private, tailnet (100.64.0.0/10), link-local and cloud-metadata addresses, so a pasted URL cannot be used to reach things behind your firewall. A homelab usually *wants* those targets. Pick one:

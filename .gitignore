@@ -18,3 +18,4 @@ Thumbs.db
 .vscode/
 .idea/
 __pycache__/
+.capture-openclaw-device.json

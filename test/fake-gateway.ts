@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { Socket } from 'node:net';
+import { verifyDevice } from '../src/connectors/openclaw-device.ts';
 
 /** A tiny RFC 6455 server (text frames, no fragmentation) and an OpenClaw-style gateway on top of it, for tests. */
 function accept(key: string) { return createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64'); }
@@ -21,7 +22,7 @@ function* parse(buf: { b: Buffer }): Generator<{ op: number; text: string }> {
 }
 
 export type Row = { role: string; content: unknown; timestamp?: unknown; __openclaw?: { kind?: string; id?: string } };
-export type GatewayOpts = { clientIds?: string[]; clientModes?: string[]; token?: string; requirePairing?: boolean; scopes?: string[]; pageSize?: number; tools?: boolean };
+export type GatewayOpts = { /** Real device auth: a connect without a device is accepted with NO scopes; a device must be signed correctly and approved (its id in `approved`) to get them. */ pairing?: { approved: Set<string> }; clientIds?: string[]; clientModes?: string[]; token?: string; requirePairing?: boolean; scopes?: string[]; pageSize?: number; tools?: boolean };
 
 export async function fakeGateway(o: GatewayOpts = {}) {
   const sessions = new Map<string, Row[]>(); const seen: { method: string; params: any }[] = []; const connects: any[] = []; const sockets = new Set<Socket>();
@@ -33,7 +34,7 @@ export async function fakeGateway(o: GatewayOpts = {}) {
     const send = (x: object) => socket.write(frame(JSON.stringify(x)));
     const event = (event: string, payload: object) => send({ type: 'event', event, payload });
     send({ type: 'event', event: 'connect.challenge', payload: { nonce: 'n-1', ts: 1_800_000_000_000 } });
-    const buf = { b: Buffer.alloc(0) };
+    const buf = { b: Buffer.alloc(0) }; let granted: string[] = o.scopes ?? ['operator.read', 'operator.write'];
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     async function handle(f: any) {
       const res = (payload: unknown) => send({ type: 'res', id: f.id, ok: true, payload });
@@ -41,13 +42,23 @@ export async function fakeGateway(o: GatewayOpts = {}) {
       if (f.method === 'connect') {
         connects.push(f.params);
         if (o.clientIds && (!o.clientIds.includes(f.params.client?.id) || !o.clientModes?.includes(f.params.client?.mode))) { err('INVALID_REQUEST', 'invalid connect params: at /client/id: must be equal to one of the allowed values; at /client/mode: must be equal to one of the allowed values'); return socket.end(); }
+        if (o.pairing) {
+          const d = f.params.device;
+          if (!d) granted = []; // a shared token alone: accepted, no scopes
+          else {
+            if (!verifyDevice(d, f.params)) return err('INVALID_REQUEST', 'device signature invalid');
+            if (!o.pairing.approved.has(d.id)) return err('PAIRING_REQUIRED', 'pairing required', { requestId: 'req-' + d.id.slice(0, 6), recommendedNextStep: 'approve it on the gateway' });
+            granted = f.params.scopes;
+          }
+          return res({ type: 'hello-ok', protocol: 4, auth: { role: 'operator', scopes: granted }, policy: { maxPayload: 1 << 20 } });
+        }
         if (o.requirePairing) return err('PAIRING_REQUIRED', 'pairing required', { requestId: 'req-42', recommendedNextStep: 'approve it on the gateway' });
         if (o.token && f.params.auth?.token !== o.token) return err('UNAUTHORIZED', 'bad token');
         return res({ type: 'hello-ok', protocol: 4, auth: { role: 'operator', scopes: o.scopes ?? ['operator.read', 'operator.write'] }, policy: { maxPayload: 1 << 20 } });
       }
       seen.push({ method: f.method, params: f.params });
       const key = f.params?.sessionKey ?? f.params?.key;
-      const need = (scope: string) => (o.scopes && !o.scopes.includes(scope) ? (err('MISSING_SCOPE', `missing ${scope}`), false) : true);
+      const need = (scope: string) => (!granted.includes(scope) ? (err('FORBIDDEN', `missing scope: ${scope}`, { requiredScopes: [scope] }), false) : true);
       switch (f.method) {
         case 'sessions.resolve': return res(sessions.has(key) ? { ok: true, key } : { ok: false });
         case 'sessions.create': sessions.set(key, []); return res({ key });

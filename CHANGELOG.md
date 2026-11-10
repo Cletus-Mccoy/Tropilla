@@ -2,6 +2,12 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.8.7
+
+- **OpenClaw device pairing, built from the OpenClaw sources:** the connector sends an Ed25519 device identity (key file mode 600, created on first use; the id is the SHA-256 of the raw public key; the signature covers the documented v3 payload) so the gateway can grant read scopes. A gateway accepts the shared token alone but grants no scopes, so the first connect now ends in `PAIRING_REQUIRED` with the exact command to approve it (`openclaw devices approve <requestId>`, run by the owner; the hub never approves anything). A scope refusal says the same. `options.device: false` and `options.deviceModule` are the overrides.
+- The default client identity is now `cli` / `cli`, the pair a live gateway accepted.
+- `tools/capture-openclaw.ts` prints the scopes the hello-ok grants and, without `operator.read`, asks for pairing with a device identity (key file `OPENCLAW_DEVICE_KEY_FILE`, default `.capture-openclaw-device.json`) and prints the approval command; it never approves.
+
 ## 0.8.6
 
 - **OpenClaw client identity:** the gateway checks `client.id` and `client.mode` against enums; the connector now sends the documented `gateway-client` / `backend` pair by default (`options.clientId` and `options.clientMode` override it) and a rejection says what to set. `tools/capture-openclaw.ts` prints the full validation message and tries candidate pairs (about twelve, never a chat message), reporting which one is accepted.

@@ -3,6 +3,7 @@ import { secret } from '../core/config.ts';
 import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { makeOpenaiCompat } from './openai-compat.ts';
+import { loadOrCreateIdentity, signDevice, type DeviceIdentity } from './openclaw-device.ts';
 import { contentText, rowsToTurns } from './transcript-util.ts';
 
 /**
@@ -11,7 +12,8 @@ import { contentText, rowsToTurns } from './transcript-util.ts';
  * Without `url` the agent falls back to the OpenAI-compatible route (`baseUrl`), which streams only the final text and has no read-back.
  *
  * options: url (ws://host:port), token | tokenEnv or password | passwordEnv (the gateway's shared secret), agentId?, sessionPrefix ("hub-"),
- * maxSeconds (900), deviceModule? (path to a module whose default export signs the device payload; see below)
+ * maxSeconds (900), device (default true: send a device identity so the gateway can pair this hub), deviceKeyFile?, clientId/clientMode ("cli"/"cli"),
+ * deviceModule? (path to a module that signs the device payload instead of the built-in one)
  *
  * Device pairing: new devices are rejected with PAIRING_REQUIRED until an operator approves them (`openclaw devices approve <id>`). The
  * signature scheme is not in the public docs (it points at the OpenClaw source), so it is not guessed here: a module named by
@@ -25,11 +27,11 @@ export class GatewayError extends Error {
 }
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
-type ClientOpts = { url: string; token?: string; password?: string; deviceModule?: string; timeoutMs?: number; clientId?: string; clientMode?: string };
+type ClientOpts = { url: string; token?: string; password?: string; deviceModule?: string; timeoutMs?: number; clientId?: string; clientMode?: string; /** A device identity: signs the challenge so the gateway can pair this hub and grant it scopes. */ device?: DeviceIdentity };
 
-/** The gateway validates client.id and client.mode against enums. The docs pair "gateway-client" with mode "backend" (a trusted backend client); `options.clientId` / `options.clientMode` override them. */
-export const DEFAULT_CLIENT_ID = 'gateway-client';
-export const DEFAULT_CLIENT_MODE = 'backend';
+/** The gateway validates client.id and client.mode against enums; a live capture accepted the pair "cli" / "cli" (the documented "gateway-client" / "backend" was not the first to pass). `options.clientId` / `options.clientMode` override them. */
+export const DEFAULT_CLIENT_ID = 'cli';
+export const DEFAULT_CLIENT_MODE = 'cli';
 
 export class GatewayClient {
   private ws: WebSocket | undefined;
@@ -71,6 +73,7 @@ export class GatewayClient {
               client: { id: this.o.clientId ?? DEFAULT_CLIENT_ID, version: '1', platform: process.platform, mode: this.o.clientMode ?? DEFAULT_CLIENT_MODE },
               auth: { ...(this.o.token ? { token: this.o.token } : {}), ...(this.o.password ? { password: this.o.password } : {}) },
             };
+            if (this.o.device && !this.o.deviceModule) params.device = signDevice(this.o.device, { nonce: p.nonce, ts: p.ts }, params as never);
             if (this.o.deviceModule) {
               const mod = await import(this.o.deviceModule);
               params.device = await mod.default({ nonce: p.nonce, ts: p.ts }, params);
@@ -112,7 +115,7 @@ export class GatewayClient {
 function explain(e: { code?: string; message?: string; details?: { requestId?: string; recommendedNextStep?: string } }): string {
   if (e.code === 'PAIRING_REQUIRED') return `the OpenClaw gateway needs this device approved first${e.details?.requestId ? `: run "openclaw devices approve ${e.details.requestId}" on the gateway` : ''}${e.details?.recommendedNextStep ? ` (${e.details.recommendedNextStep})` : ''}, then try again`;
   if (e.code === 'INVALID_REQUEST' && /client\/(id|mode)/.test(e.message ?? '')) return `the OpenClaw gateway refused the client identity (${e.message}): set options.clientId and options.clientMode to values the gateway allows (tools/capture-openclaw.ts tries the candidates)`;
-  if (e.code === 'MISSING_SCOPE' || e.code === 'FORBIDDEN') return `the OpenClaw gateway refused: ${e.message ?? 'missing scope'} (the connection needs operator.read and operator.write)`;
+  if (e.code === 'MISSING_SCOPE' || e.code === 'FORBIDDEN') return `the OpenClaw gateway refused: ${e.message ?? 'missing scope'}. A shared token alone is accepted but granted no scopes: read access needs a paired device. The hub sends one (options.device is on by default): list it on the gateway with "openclaw devices list" and approve it with "openclaw devices approve <requestId>", then try again`;
   return `the OpenClaw gateway said: ${e.message ?? e.code ?? 'error'}`;
 }
 
@@ -154,7 +157,9 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
     if (typeof o.baseUrl === 'string' && o.baseUrl) return makeOpenaiCompat(agent); // the fallback: /v1/chat/completions, final text only, no read-back
     throw new Error(`agent ${agent.id}: set options.url (the gateway WebSocket) or options.baseUrl (the OpenAI-compatible fallback)`);
   }
-  const client = new GatewayClient({ url, token: secret(o, 'token'), password: secret(o, 'password'), ...(typeof o.clientId === 'string' ? { clientId: o.clientId } : {}), ...(typeof o.clientMode === 'string' ? { clientMode: o.clientMode } : {}), ...(typeof o.deviceModule === 'string' ? { deviceModule: o.deviceModule } : {}) });
+  const keyFile = typeof o.deviceKeyFile === 'string' ? o.deviceKeyFile : `${process.env.TROPILLA_DATA_DIR ?? './data'}/openclaw-device-${agent.id}.json`;
+  const device = o.device === false || typeof o.deviceModule === 'string' ? undefined : loadOrCreateIdentity(keyFile); // the key pair is made once, mode 600
+  const client = new GatewayClient({ ...(device ? { device } : {}), url, token: secret(o, 'token'), password: secret(o, 'password'), ...(typeof o.clientId === 'string' ? { clientId: o.clientId } : {}), ...(typeof o.clientMode === 'string' ? { clientMode: o.clientMode } : {}), ...(typeof o.deviceModule === 'string' ? { deviceModule: o.deviceModule } : {}) });
   const prefix = typeof o.sessionPrefix === 'string' ? o.sessionPrefix : 'hub-';
   const agentId = typeof o.agentId === 'string' ? { agentId: o.agentId } : {};
   const maxMs = Number(o.maxSeconds ?? 900) * 1000;

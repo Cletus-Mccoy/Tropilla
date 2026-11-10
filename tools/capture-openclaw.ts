@@ -69,7 +69,7 @@ function openSocket(): Promise<{ ok: boolean; note?: string }> {
 const connectParams = (id: string, mode: string) => ({ minProtocol: 4, maxProtocol: 4, role: 'operator', scopes: ['operator.read'], caps: ['tool-events'], client: { id, version: '1', platform: process.platform, mode }, auth: { token } });
 
 await step('1. connect the WebSocket and read connect.challenge', async () => { const r = await openSocket(); return r.ok ? { frameShape: shape(challenge) } : r; });
-let connected = false;
+let connected = false; let hello: any; let pair: { id: string; mode: string } | undefined;
 /**
  * The gateway validates client.id and client.mode against enums (a first live run answered INVALID_REQUEST "must be equal to one of the allowed
  * values", then closed the socket with 1008). The docs show only examples (id "cli" with mode "operator"; "gateway-client" with "backend"), so this
@@ -90,7 +90,7 @@ if (challenge) {
       const r = await request('connect', connectParams(id, mode), 20_000);
       tried.push(`${id}/${mode}`);
       if (r.timeout) return { timeout: 'no response to connect within 20 s' };
-      if (r.ok) { accepted = { id, mode }; connected = true; return { ok: true, payloadShape: shape(r.payload) }; }
+      if (r.ok) { accepted = { id, mode }; connected = true; hello = r.payload; return { ok: true, payloadShape: shape(r.payload), grantedScopes: r.payload?.auth?.scopes ?? '(none reported)', role: r.payload?.auth?.role, protocol: r.payload?.protocol }; }
       const e = errorView(r.error); const pairing = /pair/i.test(`${e.code} ${e.message}`);
       clientFieldProblem = /client\/(id|mode)/.test(String(e.message ?? ''));
       // Quoted words in a validation message may be the allowed values themselves.
@@ -101,8 +101,36 @@ if (challenge) {
     // Only a complaint about the client fields justifies another pair: pairing, auth or scope problems do not depend on them.
     if (!accepted && !clientFieldProblem) break;
   }
+  pair = accepted;
   log(accepted ? `   ACCEPTED client pair: id "${accepted.id}", mode "${accepted.mode}"` : `   no pair was accepted (tried: ${tried.join(', ')})`);
 } else log('2. skipped: no challenge, nothing to connect to');
+
+/**
+ * A shared token alone is accepted but may grant no scopes (a live run: FORBIDDEN "missing scope: operator.read"). Read access is for a paired
+ * device: sign the challenge with an Ed25519 identity (the scheme from the OpenClaw sources, see src/connectors/openclaw-device.ts), which makes
+ * the gateway create a PENDING pairing request. Nothing is approved here: the owner approves it on the gateway with the command printed below.
+ */
+const granted: string[] = Array.isArray(hello?.auth?.scopes) ? hello.auth.scopes : [];
+if (connected && pair && !granted.includes('operator.read')) {
+  const keyFile = process.env.OPENCLAW_DEVICE_KEY_FILE ?? '.capture-openclaw-device.json';
+  const { loadOrCreateIdentity, signDevice } = await import('../src/connectors/openclaw-device.ts');
+  const identity = loadOrCreateIdentity(keyFile);
+  try { ws?.close(); } catch { /* closing */ } await sleep(400);
+  const s = await openSocket();
+  if (s.ok) {
+    connected = false;
+    await step(`2b. connect again WITH a device identity (id ${identity.id.slice(0, 12)}…, key file ${keyFile}, mode 600) to ask for pairing`, async () => {
+      const params: any = connectParams(pair!.id, pair!.mode);
+      params.device = signDevice(identity, { nonce: challenge.payload.nonce, ts: challenge.payload.ts }, params);
+      const r = await request('connect', params, 20_000);
+      if (r.timeout) return { timeout: true };
+      if (r.ok) { connected = true; hello = r.payload; return { ok: true, grantedScopes: r.payload?.auth?.scopes ?? '(none reported)', deviceTokenIssued: !!r.payload?.auth?.deviceToken, note: 'this device is already approved: the steps below read with it' }; }
+      const e = errorView(r.error); const pairing = /pair/i.test(`${e.code} ${e.message}`);
+      const reqId = (r.error?.details as any)?.requestId;
+      return { ok: false, pairingRequired: pairing, error: e, approveCommand: pairing && reqId ? `openclaw devices approve ${reqId}` : pairing ? 'openclaw devices list   (then: openclaw devices approve <requestId>)' : undefined, note: pairing ? 'a pending request now exists on the gateway; nothing was approved by this tool' : 'the device was refused for another reason: see the error above (signature or field problems show here)' };
+    });
+  }
+}
 
 if (connected) {
   await step('3. sessions.list (limit 5)', async () => {

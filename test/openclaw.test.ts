@@ -10,6 +10,10 @@ import type { HubConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { fakeGateway } from './fake-gateway.ts';
+import { deviceAuthPayloadV3, loadOrCreateIdentity, signDevice, verifyDevice } from '../src/connectors/openclaw-device.ts';
+import { statSync } from 'node:fs';
+
+process.env.TROPILLA_DATA_DIR = mkdtempSync(join(tmpdir(), 'oc-data-')); // the device key file of the connectors under test lands here
 
 const collect = async (it: AsyncIterable<HubEventBody>) => { const out: HubEventBody[] = []; for await (const e of it) out.push(e); return out; };
 const input = (threadId: string, message: string) => ({ threadId, runId: 'r1', message, history: [], signal: new AbortController().signal });
@@ -30,13 +34,13 @@ test('handshake: the shared token goes in auth, protocol 4, operator scopes and 
   await assert.rejects(new GatewayClient({ url: 'ws://127.0.0.1:1', timeoutMs: 2000 }).ready(), (e: GatewayError) => /could not reach the OpenClaw gateway/.test(e.message));
 });
 
-test('the client id and mode are checked by the gateway: the default pair is the documented one, options override it, a rejection says what to set', async () => {
-  const gw = await fakeGateway({ clientIds: ['cli'], clientModes: ['cli'] });
+test('the client id and mode are checked by the gateway: the default pair is cli/cli (the one a live gateway accepted), options override it, a rejection says what to set', async () => {
+  const gw = await fakeGateway({ clientIds: ['gateway-client'], clientModes: ['backend'] });
   try {
     await assert.rejects(new GatewayClient({ url: gw.url }).ready(), (e: GatewayError) => e.code === 'INVALID_REQUEST' && /options\.clientId and options\.clientMode/.test(e.message));
-    assert.deepEqual([gw.connects[0].client.id, gw.connects[0].client.mode], ['gateway-client', 'backend'], 'the default pair');
-    const c = new GatewayClient({ url: gw.url, clientId: 'cli', clientMode: 'cli' }); await c.ready(); c.close();
-    assert.deepEqual([gw.connects[1].client.id, gw.connects[1].client.mode], ['cli', 'cli']);
+    assert.deepEqual([gw.connects[0].client.id, gw.connects[0].client.mode], ['cli', 'cli'], 'the default pair');
+    const c = new GatewayClient({ url: gw.url, clientId: 'gateway-client', clientMode: 'backend' }); await c.ready(); c.close();
+    assert.deepEqual([gw.connects[1].client.id, gw.connects[1].client.mode], ['gateway-client', 'backend']);
   } finally { gw.close(); }
 });
 
@@ -146,4 +150,49 @@ test('sync: older history pages are followed; a deleted session and a reset are 
     const id = await send(y, 'hello'); const r = (await y.call('POST', `/api/threads/${id}/sync`)).json;
     assert.equal(r.status, 'unavailable'); assert.match(r.reason, /operator\.read/);
   } finally { y.close(); ro.close(); }
+});
+
+test('the v3 device payload is exactly what the OpenClaw source builds: field order, comma-joined scopes, empty token, lower-cased metadata', () => {
+  assert.equal(deviceAuthPayloadV3({ deviceId: 'abc', clientId: 'cli', clientMode: 'cli', role: 'operator', scopes: ['operator.read', 'operator.write'], signedAtMs: 1_800_000_000_000, nonce: 'n-1', platform: ' Linux ', deviceFamily: undefined }),
+    'v3|abc|cli|cli|operator|operator.read,operator.write|1800000000000||n-1|linux|');
+  assert.equal(deviceAuthPayloadV3({ deviceId: 'abc', clientId: 'cli', clientMode: 'cli', role: 'operator', scopes: [], signedAtMs: 5, token: 'tok', nonce: 'n', platform: 'DARWIN', deviceFamily: 'Mac' }), 'v3|abc|cli|cli|operator||5|tok|n|darwin|mac');
+});
+
+test('the device identity: Ed25519, id = sha256 of the raw public key, the file is mode 600 and reused; the signature verifies and tampering breaks it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ocid-')); const file = join(dir, 'sub', 'device.json');
+  const id = loadOrCreateIdentity(file);
+  assert.equal(Buffer.from(id.publicKey, 'base64url').length, 32, 'the raw 32-byte key, base64url');
+  assert.match(id.id, /^[0-9a-f]{64}$/);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(loadOrCreateIdentity(file), id, 'the same identity on the next start');
+  const params = { client: { id: 'cli', mode: 'cli', platform: 'linux' }, role: 'operator', scopes: ['operator.read'], auth: { token: 'tok' } };
+  const dev = signDevice(id, { nonce: 'n-9', ts: 1_800_000_000_123 }, params);
+  assert.equal(dev.signedAt, 1_800_000_000_123); assert.equal(dev.nonce, 'n-9');
+  assert.equal(verifyDevice(dev, params), true);
+  assert.equal(verifyDevice(dev, { ...params, scopes: ['operator.write'] }), false, 'the scopes are part of what is signed');
+  assert.equal(verifyDevice(dev, { ...params, auth: { token: 'other' } }), false, 'and so is the token');
+  assert.equal(verifyDevice({ ...dev, nonce: 'n-10' }, params), false);
+});
+
+test('pairing: without a device the shared token is accepted but gets no scopes (read-back says what to do); with one, the hub asks for pairing, an operator approves, then it reads', async () => {
+  const approved = new Set<string>(); const gw = await fakeGateway({ pairing: { approved } });
+  try {
+    // no device: connected, but sessions and history are forbidden
+    const plain = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, token: 't', device: false } });
+    const tr = await plain.transcript!('thread-x').catch((e: Error) => e);
+    gw.sessions.set('hub-thread-x', []);
+    const t2 = await plain.transcript!('thread-x');
+    assert.match(t2.unavailable ?? '', /paired device|openclaw devices approve/, 'actionable: ' + String(t2.unavailable ?? (tr as Error)?.message));
+    plain.close?.();
+    // with a device: the first connect asks for pairing, with the request id to approve
+    const key = join(mkdtempSync(join(tmpdir(), 'ocp-')), 'device.json'); const id = loadOrCreateIdentity(key);
+    const withDev = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, token: 't', deviceKeyFile: key } });
+    await assert.rejects(withDev.transcript!('thread-x'), (e: Error) => /openclaw devices approve req-/.test(e.message) && /try again/.test(e.message));
+    const last = gw.connects.at(-1); assert.equal(last.device.id, id.id); assert.ok(last.scopes.includes('operator.read'));
+    approved.add(id.id); // the owner runs: openclaw devices approve <requestId>
+    gw.sessions.set('hub-thread-x', [{ role: 'user', content: 'hello' }]);
+    const t3 = await withDev.transcript!('thread-x');
+    assert.deepEqual([t3.exists, t3.turns.length], [true, 1], 'once approved, history can be read');
+    withDev.close?.();
+  } finally { gw.close(); }
 });

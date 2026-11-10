@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- `tools/capture-hermes.ts`: every step reports on its own (a timeout is printed, the next step still runs); the model turn is allowed 180 s; an empty throwaway session is created without a model so the message-list shape is captured even when the model is slow; it lists `/api/sessions` and reads (never writes) up to two sessions from another surface to settle the 409 question; both throwaway sessions are deleted at the end.
+
 ## 0.8.3
 
 - **OpenClaw over its Gateway WebSocket** ([docs/SYNC.md](docs/SYNC.md#openclaw-083)): agent type `openclaw` with `url` and the gateway token. Live tool calls and results, usage when sent, Stop through `chat.abort`, and read-back of what was typed in OpenClaw itself (`chat.history`) with the same no-duplicates, from-agent tag, undo and session-gone behaviour as Agent Zero and Hermes. Without `url` it falls back to the OpenAI-compatible route, so existing setups are unchanged. Device pairing needs a `deviceModule` (the signing scheme is not public). Built against a fake gateway; the live capture checks the open points listed in SYNC.md.

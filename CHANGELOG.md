@@ -2,8 +2,11 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
-## Unreleased
+## 0.8.5
 
+- **A new chat says where it will start:** one compact chip above the composer, "New chat in **Project**" (or "No project", with ", the Wrangler may file it" when automatic sorting is on), with a native picker to change it before sending. It defaults to the last used project, or the project of the chat you start from, shares its choice with the floating New chat card, and disappears once the chat has started.
+
+- **Preferences holds settings only:** the "Wrangler sorted N chats · renamed N" activity line is gone from the Organize tab (the list already shows what was filed, with Undo, and Usage has the numbers); the struggling and paused warnings moved to the top of the header zone.
 - Capture tools: `tools/capture-hermes.ts` now also reads (GET only) one session of each other source (tui, a2a, ...) to settle the 409 question; new `tools/capture-openclaw.ts` is a read-only live check of the Gateway WebSocket (handshake, pairing demand, `sessions.list`, `chat.history` of one session, events with and without a subscribe), shapes only, never a message or a session created.
 
 ## 0.8.4

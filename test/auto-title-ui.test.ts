@@ -13,7 +13,7 @@ test('"Rename chats automatically" is a preference in the Organize view, saved w
   assert.match(sec, /Never overwrites a title you set\./, 'a one-line explanation');
   assert.ok(!/id="atOn"[^>]*checked/.test(sec), 'not checked in the markup');
   assert.match(html, /\$\('atOn'\)\.checked = !!mgr\.autoTitle/);
-  assert.match(html, /renamed \$\{a\.renamed\}/, 'the section shows how many chats were renamed');
+  assert.doesNotMatch(html, /renamed \$\{a\.renamed\}/, 'results are not shown under the settings');
 });
 
 test('the chat header has a Suggest title button, a suggestion bar and an auto-title marker with undo', () => {

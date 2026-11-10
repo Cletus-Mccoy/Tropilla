@@ -50,7 +50,7 @@
     const fab = rect($('fabbtn')), col = rect(document.querySelector('#foot .col')), send = rect($('send'));
     const phone = innerWidth <= 760; // wide: out of the flow, in a side gutter, level with the composer row; phone: floating just above it on the right
     if (!phone && Math.abs(cy(fab) - cy(col)) > 4) throw new Error(`${label}: the New chat button is not centred on the composer (button ${cy(fab).toFixed(1)}, composer ${cy(col).toFixed(1)})`);
-    if (phone && (fab.bottom > col.top + 1 || col.top - fab.bottom > 24)) throw new Error(`${label}: the New chat button is not just above the composer (${(col.top - fab.bottom).toFixed(0)} px)`);
+    if (phone && (fab.bottom > col.top + 1 || col.top - fab.bottom > 64)) throw new Error(`${label}: the New chat button is not just above the composer (${(col.top - fab.bottom).toFixed(0)} px)`);
     const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
     if (overlap(fab, send)) throw new Error(`${label}: the New chat button overlaps Send`);
     if (fab.right > innerWidth + 1 || fab.left < 0) throw new Error(`${label}: the New chat button is off screen`);
@@ -232,6 +232,20 @@
       if (!visible($('bar'))) throw new Error('no chat open');
       if (!$('syncbtn').hidden) throw new Error('the Refresh from agent icon shows for an agent that has nothing to read back');
       if (!$('syncbar').hidden) throw new Error('the continued-in-agent line shows without a sync');
+    });
+    await step('a new chat says where it will start, and changing the chip changes where it is created', async () => {
+      const mk = await api('/api/projects', { method: 'POST', body: JSON.stringify({ name: 'Chip project' }) }); const proj = await mk.json();
+      await refreshThreads(); $('proj').value = ''; newChat();
+      await waitFor('the chip', () => visible($('tgtrow')) && /New chat in/.test($('tgttx').textContent));
+      if (!/No project/.test($('tgttx').textContent)) throw new Error('the chip does not say No project: ' + $('tgttx').textContent);
+      if (rect($('tgtrow')).bottom > rect(document.querySelector('#foot .col')).top + 1) throw new Error('the chip is not above the composer');
+      const sel = $('tgtsel'); if (![...sel.options].some((o) => o.value === proj.id)) throw new Error('the picker does not offer the project');
+      sel.value = proj.id; sel.dispatchEvent(new Event('change', { bubbles: true }));
+      if (!/Chip project/.test($('tgttx').textContent) || $('proj').value !== proj.id) throw new Error('changing the chip did not change the target: ' + $('tgttx').textContent);
+      type($('input'), 'where am I going'); $('send').click();
+      await waitFor('the chat to exist in the project', () => threadList.some((x) => x.title.startsWith('where am I') && x.projectId === proj.id));
+      if (visible($('tgtrow'))) throw new Error('the chip stays once the chat has started');
+      await api(`/api/projects/${proj.id}`, { method: 'DELETE' }); await refreshThreads();
     });
     await step('the logo is a home link: a click opens the start state, closes modals and leaves the chat alone', async () => {
       const home = $('home');

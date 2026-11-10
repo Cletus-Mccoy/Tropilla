@@ -73,6 +73,10 @@
   .tabs [role=tab][aria-selected=true] { color:var(--fg); border-bottom-color:var(--acc); }
   .mbody[hidden], .mfoot[hidden] { display:none; }
   #mgSrc:empty { display:none; }
+  .tgtrow { display:flex; max-width:780px; width:100%; margin:0 auto 6px; padding:0 4px; } .tgtrow[hidden] { display:none; }
+  .tgt { position:relative; display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:3px 10px; border:1px solid var(--line); border-radius:999px; font-size:12.5px; color:var(--mut); background:var(--card); cursor:pointer; } .tgt:hover, .tgt:focus-within { border-color:var(--acc); color:var(--fg); }
+  .tgt > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .tgt b { color:var(--fg); font-weight:600; }
+  .tgt select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; border:0; padding:0; }
   #syncbar { display:flex; align-items:center; gap:10px; padding:7px 20px; border-bottom:1px solid var(--line); font-size:13px; color:var(--mut); background:color-mix(in srgb, var(--acc) 5%, var(--bg)); } #syncbar[hidden], #syncbar [hidden] { display:none; } #syncbar > span { flex:1; min-width:0; }
   #syncbtn { width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; color:var(--mut); } #syncbtn[hidden] { display:none; } #syncbtn.spin svg { animation:spin .8s linear infinite; } @keyframes spin { to { transform:rotate(360deg); } }
   .fromtag { font-size:11px; color:var(--mut); margin-top:3px; } .turn.user .fromtag { text-align:right; }
@@ -382,6 +386,7 @@
       <div class="ozone" id="ozone">
         <p class="sub" id="ointro"></p>
         <div class="err" id="oerr" role="alert" hidden></div>
+        <div class="err" id="agErr" role="status" hidden></div>
         <div class="asec prefs" id="agSec">
           <div class="ah"><button id="agToggle" class="phead" aria-expanded="true" aria-controls="agBody"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><strong>Preferences</strong></button><span class="sub" id="agSum" hidden></span><span class="sub" id="agStat"></span></div>
           <div id="agBody">
@@ -392,7 +397,6 @@
             <div class="sub">Gives chats with a placeholder title a short one. Never overwrites a title you set.</div>
             <div class="sub" id="agNote" hidden>These need the Wrangler.</div>
           </div>
-          <div class="err" id="agErr" role="status" hidden></div>
         </div>
         <div class="ohead" id="ohead">
           <div class="oline"><span class="sub" id="ostat"></span><button id="ocancel" class="ghost mini" hidden>Cancel</button></div>
@@ -435,7 +439,7 @@
   <div id="syncbar" role="status" hidden><span id="synctx"></span><button id="syncundo" class="ghost mini" hidden>Undo</button><button id="syncfresh" class="primary mini" hidden>Start fresh</button><button id="syncx" class="ghost mini" aria-label="Dismiss">✕</button></div>
   <div id="sugbar" hidden><span id="sugtx"></span><button id="sugok" class="primary mini" hidden>Rename</button><button id="sugno" class="ghost mini">Dismiss</button></div>
   <main id="log"><div class="col" id="msgs"></div><div class="col"><div id="live"><i></i><span id="livetx"></span></div></div></main>
-  <footer id="foot"><div class="col"><button id="tobottom" aria-hidden="true" tabindex="-1" aria-label="Go to the latest message" title="Go to the latest message"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><i class="newdot" hidden></i></button>
+  <footer id="foot"><div class="tgtrow" id="tgtrow" hidden><label id="target" class="tgt" title="Where a new chat starts: change it before you send"><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2c0-.9.7-1.6 1.6-1.6h3.3l1.7 2h6.8c.9 0 1.6.7 1.6 1.6v6c0 .9-.7 1.6-1.6 1.6H4.1c-.9 0-1.6-.7-1.6-1.6z"/></svg><span id="tgttx"></span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><select id="tgtsel" aria-label="Project for the new chat"></select></label></div><div class="col"><button id="tobottom" aria-hidden="true" tabindex="-1" aria-label="Go to the latest message" title="Go to the latest message"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><i class="newdot" hidden></i></button>
     <textarea id="input" rows="1" placeholder="Message the agent  (Enter to send, Shift+Enter for a new line)"></textarea>
     <button id="send" class="primary">Send</button><button id="nudge" hidden title="Poke the agent if it looks stuck">Nudge</button><button id="stop" hidden>Stop</button>
   </div>
@@ -765,6 +769,7 @@ async function follow(id, agentId) {
 function setView() { // the chat bar and the move-to-project picker follow whether a chat is open
   $('bar').style.display = threadId ? 'flex' : 'none'; $('movew').hidden = !threadId;
   document.body.classList.remove('nav'); document.body.classList.toggle('inchat', !!threadId);
+  drawTarget();
 }
 function clearLog(agent) { $('msgs').replaceChildren(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
 
@@ -781,9 +786,11 @@ $('home').onclick = (e) => {
   e.preventDefault(); closeProjects(); closeSettings(); closeSearch(); fab(false); newChat(); // newChat also closes the phone drawer
 };
 function newChat(projectId) {
+  const open = threadList.find((x) => x.id === threadId)?.projectId; // the chat we start from, before it is cleared below
   if (location.hash) history.replaceState(null, '', location.pathname);
   follower?.abort(); threadId = null; threadAgent = null; clearLog(); setView('chat'); markActive(); clearInterval(syncTimer); showSync(''); $('syncbtn').hidden = true;
   if (typeof projectId === 'string' && projects.some((p) => p.id === projectId)) $('proj').value = projectId; // a project's + uses that project; otherwise keep the last choice
+  else if (open && projects.some((p) => p.id === open)) $('proj').value = open; // starting from a chat in a project: the new one goes there too
   const hero = el('div', 'hero'); hero.append(logoPic(), el('h1', '', 'What should we work on?'), el('p', '', 'Pick an agent to start a new conversation.'));
   const cards = el('div', 'cards');
   for (const a of agents) { const c = el('div', 'card'); c.append(avatar(a.id), el('b', '', a.name), el('small', '', a.type)); c.onclick = () => { $('agent').value = a.id; syncAgIcon(); $('input').focus(); for (const x of cards.children) x.style.borderColor = ''; c.style.borderColor = 'var(--acc)'; }; cards.append(c); }
@@ -805,6 +812,7 @@ function syncMove(t) { // header picker + new-chat picker follow the current dat
   const keep = $('proj').value || (projRestored ? '' : store.get('lastProj')); projRestored = true;
   $('proj').replaceChildren(new Option('No project', ''), ...projects.map((p) => new Option(p.name, p.id)));
   $('proj').value = projects.some((p) => p.id === keep) ? keep : '';
+  drawTarget();
 }
 function threadBtn(t) {
   const b = el('button', 'th'); b.dataset.id = t.id; b.draggable = true;
@@ -982,7 +990,7 @@ async function loadSettings() {
   try { const r = await api('/api/settings'); if (r.ok) mgr = (await r.json()).manager; } catch {}
   orgState();
 }
-function orgState() { drawBadge(); if (!$('pm').hidden && projTab === 'org') { drawPrefs(); drawOrgNeeds(); } } // the management LLM became ready, or stopped being so
+function orgState() { drawBadge(); drawTarget(); if (!$('pm').hidden && projTab === 'org') { drawPrefs(); drawOrgNeeds(); } } // the management LLM became ready, or stopped being so
 // Preferences (sorting and renaming), edited in the Organize view and saved on their own: the connection settings are not touched.
 let prefTimer = 0, prefNote = '';
 const prefsOpen = () => { const v = store.get('prefsOpen'); return v === '1' ? true : v === '0' ? false : !(mgr.autoOrganize || mgr.autoTitle); }; // collapsed by default once the user has switched something on
@@ -997,7 +1005,7 @@ const agLabel = () => {
   $('agErr').hidden = !(capped || struggling); 
   $('agErr').textContent = capped ? `Automatic sorting and renaming are paused: today's token cap (${fmtNum(mgr.dailyTokenCap)}) is reached. They resume tomorrow, or when you raise the cap in Settings.` : struggling ? `Automatic sorting is struggling: ${a.lastError}. It backs off and tries again later.` : '';
   $('agErr').title = $('agErr').textContent;
-  $('agStat').textContent = prefNote || ((mgr.autoOrganize || mgr.autoTitle) && a ? 'Wrangler ' + [mgr.autoOrganize && `sorted ${a.moved} chat${a.moved === 1 ? '' : 's'}`, mgr.autoTitle && `renamed ${a.renamed}`, a.failed && `failed ${a.failed}`].filter(Boolean).join(' · ') : '');
+  $('agStat').textContent = prefNote; // only the "Saved" flash after a change: results and activity live in the list and the Usage view, not under settings
 };
 function drawPrefs() {
   $('agOn').checked = !!mgr.autoOrganize; $('atOn').checked = !!mgr.autoTitle; $('agThr').value = mgr.autoThreshold || 90;
@@ -1459,6 +1467,17 @@ $('nudge').onclick = async () => {
   finally { setTimeout(() => (b.disabled = false), 1500); }
 };
 // New chat: a floating button that unfolds a small card (agent, project, Start chat); it remembers the last choices
+/** The chip above the composer of a new chat: where it will start, and a native picker to change it before sending. */
+function drawTarget() {
+  $('tgtrow').hidden = !!threadId; if (threadId) return;
+  const sel = $('tgtsel'), opts = [new Option('No project', ''), ...projects.map((p) => new Option(p.name, p.id))];
+  sel.replaceChildren(...opts); sel.value = $('proj').value;
+  const p = projects.find((x) => x.id === $('proj').value), tx = $('tgttx'); tx.replaceChildren('New chat in ');
+  const b = el('b', '', p ? p.name : 'No project'); tx.append(b);
+  if (!p && mgr.ready && mgr.autoOrganize) tx.append(', the Wrangler may file it');
+}
+$('tgtsel').onchange = () => { $('proj').value = $('tgtsel').value; store.set('lastProj', $('proj').value); drawTarget(); };
+$('proj').addEventListener('change', drawTarget);
 const remember = () => { store.set('lastAgent', $('agent').value); store.set('lastProj', $('proj').value); };
 let fabTimer = 0;
 const syncAgIcon = () => { if ($('agent').value) $('agIcon').replaceChildren(avatar($('agent').value)); };

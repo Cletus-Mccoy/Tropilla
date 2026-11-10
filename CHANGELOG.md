@@ -2,6 +2,16 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.10.2
+
+- **Fix: a chat could get stuck on "Working…" with Send hidden** while the agent was idle (found with Agent Zero after the owner wrote in Agent Zero directly). Causes and fixes:
+  - A run the log showed as open, with nothing running (the hub restarted or lost it), kept the page waiting for ever, and Stop did nothing. The hub now closes such a run with an event ("interrupted") at startup, when a chat is opened or synced, on a send and on Stop.
+  - The Agent Zero connector waited for a finish marker that never comes when someone else finished the turn. It now ends the run when Agent Zero reports it is idle (waiting for input) for a few polls, and fails with a clear reason when Agent Zero is idle and never logged the message (`idleSeconds`, `notTakenSeconds` options).
+  - The hub asks the agent (`GET /api/threads/:id/state`) whether it is working, on opening a chat, after a sync and before a send. A hub run that is older than 15 s while the agent is idle is closed automatically, so a send is always possible when the agent is idle.
+  - If the agent is working somewhere else, the chat says "Agent is working elsewhere" with a Stop button instead of blocking silently.
+  - **Reset** (shown when a run has been silent for 20 s; `POST /api/threads/:id/reset`) clears the hub's run state without telling the agent to stop.
+  - `TROPILLA_DEBUG=1` logs why a send, sync or state check closed or refused a run.
+
 ## 0.10.1
 
 - **Secrets are encrypted at rest.** The Wrangler form has an API key field (and `PUT /api/agents/:id/secrets/:field` sets a connector's `apiKey`, `token`, `password` or `username`); the value is stored AES-256-GCM encrypted, the key comes from `TROPILLA_SECRET_KEY`, `TROPILLA_SECRET_KEY_FILE` or a generated `secret.key` in the data directory. The API only ever shows whether a secret is set and a masked hint. Errors and run errors are redacted. **Back up the key** with the data.

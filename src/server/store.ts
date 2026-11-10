@@ -640,6 +640,12 @@ export class Store {
     return this.db.prepare(`SELECT ${THREAD_COLS} FROM threads ORDER BY created_at DESC LIMIT 500`).all().map(toThread);
   }
 
+  /** The newest run-level event of a chat: a RUN_STARTED with nothing after it is a run that never closed. */
+  lastRunEvent(threadId: string): { type: string; runId: string } | undefined {
+    const r = this.db.prepare("SELECT type, run_id FROM events WHERE thread_id=? AND type IN ('RUN_STARTED','RUN_FINISHED','RUN_ERROR') ORDER BY seq DESC LIMIT 1").get(threadId) as { type: string; run_id: string } | undefined;
+    return r ? { type: r.type, runId: r.run_id } : undefined;
+  }
+
   nextSeq(threadId: string): number {
     const r = this.db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM events WHERE thread_id=?').get(threadId) as { n: number };
     return r.n;

@@ -13,6 +13,8 @@ export type HubConfig = {
   allowedHosts: string[];
   /** Allow private, tailnet (100.64/10), loopback and link-local targets. Same as TROPILLA_ALLOW_PRIVATE_URLS=1. Metadata addresses stay blocked. */
   allowPrivateUrls?: boolean;
+  /** A hub run younger than this (ms, default 15000) is never closed because the agent looks idle: the agent may not have started yet. */
+  staleRunMs?: number;
   agents: AgentConfig[];
   /** Origins (https://hub.example.com) allowed to make state-changing requests besides the one in the Host header, for proxies that rewrite Host. */
   allowedOrigins?: string[];

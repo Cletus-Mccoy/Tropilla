@@ -79,6 +79,20 @@
       await waitFor('the agent list', () => [...$('agent').options].some((o) => o.textContent === 'Demo agent'));
       await waitFor('the sign-in screen to close', () => $('login').style.display === 'none');
     });
+    if (scenario === 'stuck') { // a chat whose log ends in an open run (the hub restarted mid-run) against an idle Agent Zero
+      await step('opening the chat closes the dead run, and Send is available', async () => {
+        await waitFor('a saved chat', () => threads().length > 0); threads()[0].click();
+        await waitFor('the chat to open', () => /^#t=/.test(location.hash) && text($('msgs')).includes('interrupted'));
+        await waitFor('Send to be shown and enabled', () => visible($('send')) && !$('send').disabled && $('stop').hidden);
+      });
+      await step('a message can be sent and is answered', async () => {
+        type($('input'), 'hello again'); $('send').click();
+        await waitFor('the answer', () => text($('msgs')).includes('answer to hello again'));
+        await waitFor('the run to finish', finished);
+        if (!visible($('send'))) throw new Error('Send is not back after the run');
+      });
+      return;
+    }
     if (scenario === 'layout') { // a narrow viewport: only the composer-row layout
       await step('the New chat button is level with the composer, also when the textarea grows', async () => {
         checkLayout('empty chat');

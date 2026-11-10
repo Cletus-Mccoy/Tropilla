@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { fakeA0 } from './fake-a0.ts';
 
 /**
  * The main flows in a real browser: sign in, start chats against the demo agent, switch chats, search, projects, Stop, Settings.
@@ -29,12 +30,19 @@ function findChrome(): string | undefined {
 const chrome = findChrome();
 const required = process.env.REQUIRE_BROWSER_TEST === '1';
 
-async function runBrowser(o: { width: number; height: number; hash?: string; minSteps: number; delayMs?: number }) {
+async function runBrowser(o: { width: number; height: number; hash?: string; minSteps: number; delayMs?: number; stuck?: boolean }) {
   assert.ok(chrome, 'REQUIRE_BROWSER_TEST=1 but no Chrome or Chromium was found (set CHROME_BIN)');
   const driver = readFileSync(fileURLToPath(new URL('./e2e/driver.js', import.meta.url)), 'utf8');
+  process.env.E2E_A0 = 'x';
+  const a0 = o.stuck ? await fakeA0('normal') : undefined;
+  const store = new Store(':memory:');
+  if (a0) { // a chat whose log ends in a run that never closed
+    store.createThread('stuck1', 'a0', 'Interrupted chat');
+    store.append({ type: 'USER_MESSAGE', text: 'hi', seq: 1, threadId: 'stuck1', runId: 'r1', ts: 1 } as never); store.append({ type: 'RUN_STARTED', seq: 2, threadId: 'stuck1', runId: 'r1', ts: 2 } as never);
+  }
   const { server: hub } = await createHub(
-    { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], updateCheck: false, agents: [{ id: 'demo', name: 'Demo agent', type: 'demo', options: { delayMs: o.delayMs ?? 3 } }] },
-    { token: 'e2e-token', store: new Store(':memory:') },
+    { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], updateCheck: false, agents: a0 ? [{ id: 'a0', name: 'Demo agent', type: 'agent-zero', history: 'none', options: { baseUrl: a0.baseUrl, usernameEnv: 'E2E_A0', passwordEnv: 'E2E_A0', pollMs: 20 } }] : [{ id: 'demo', name: 'Demo agent', type: 'demo', options: { delayMs: o.delayMs ?? 3 } }] },
+    { token: 'e2e-token', store },
   );
   await new Promise<void>((r) => hub.listen(0, '127.0.0.1', r));
   const hubPort = (hub.address() as { port: number }).port;
@@ -86,10 +94,11 @@ async function runBrowser(o: { width: number; height: number; hash?: string; min
     }
     await new Promise((r) => setTimeout(r, 400));
     try { rmSync(profile, { recursive: true, force: true }); } catch { /* chrome may still hold a file; the OS temp cleaner gets it */ }
-    hub.closeAllConnections(); hub.close(); proxy.closeAllConnections(); proxy.close();
+    hub.closeAllConnections(); hub.close(); proxy.closeAllConnections(); proxy.close(); a0?.close();
   }
 }
 
 const skip = !chrome && !required ? 'no Chrome or Chromium (set CHROME_BIN)' : false;
 test('browser: sign in, chat with the demo agent, switch, search, projects, scroll controls, stop, settings', { skip, timeout: 240_000 }, () => runBrowser({ width: 1280, height: 900, minSteps: 12, delayMs: 8 }));
 test('browser: on a phone-sized window the New chat button is level with the composer and nothing overlaps', { skip, timeout: 150_000 }, () => runBrowser({ width: 500, height: 800, hash: 'scenario=layout', minSteps: 2 }));
+test('browser: a chat whose run was left open by a restart is closed on opening and Send is enabled while the agent is idle', { skip, timeout: 150_000 }, () => runBrowser({ width: 1100, height: 800, hash: 'scenario=stuck', minSteps: 3, stuck: true }));

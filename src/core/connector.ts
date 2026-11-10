@@ -22,7 +22,12 @@ export type RunInput = {
  * turns it into RUN_ERROR). Do not yield RUN_STARTED/RUN_FINISHED; the hub does.
  * Anything you cannot map goes out as RAW so nothing is silently lost.
  */
+/** What the agent itself says about the conversation right now. `working` is undefined when the agent cannot tell. */
+export type AgentState = { working?: boolean; detail?: string };
+
 export interface Connector {
+  /** Is the agent busy with this conversation (from its own API, not from the hub's bookkeeping)? Lets the hub close a run the agent already finished. */
+  state?(threadId: string, signal?: AbortSignal): Promise<AgentState>;
   run(input: RunInput): AsyncIterable<HubEventBody>;
   /**
    * Tell the agent itself to stop. The hub aborts the request first, but an agent that keeps its own

@@ -158,6 +158,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   bus.setMaxListeners(0);
   const active = new Map<string, AbortController>(); // threadId -> running run
   const activeRun = new Map<string, string>(); // threadId -> runId of that run
+  const runStartedAt = new Map<string, number>();
   const auto = new AutoOrganizer(
     store,
     { manager: () => manager, settings: autoSettings, ratePerMin: () => effectiveManager()?.ratePerMin, busy: () => !!jobs.running() || proposing || capReached(), isRunning: (id) => active.has(id) },
@@ -194,9 +195,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const agent = cfg.agents.find((a) => a.id === agentId)!;
     const ac = new AbortController();
     active.set(threadId, ac);
-    activeRun.set(threadId, runId);
-    const push = (body: HubEventBody) =>
+    activeRun.set(threadId, runId); runStartedAt.set(threadId, Date.now());
+    const push = (body: HubEventBody) => {
+      if (active.get(threadId) !== ac) return; // this run was reset: a late event from it must not land in the log after the closing one
       emit({ ...body, seq: store.nextSeq(threadId), threadId, runId, ts: Date.now() } as AnyStoredEvent);
+    };
     const history = agent.history === 'none' ? [] : store.history(threadId).slice(0, -1); // exclude the message just stored
     // Generation stats: time, first output, size and tool calls are measured here; tokens come from the connector's usage event when it
     // sends one, otherwise they are estimated from the text (characters / 4) and flagged as such.
@@ -232,9 +235,50 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       finish(ac.signal.aborted ? 'cancelled' : 'error');
       push({ type: 'RUN_ERROR', message: ac.signal.aborted ? 'cancelled' : redact(String((err as Error).message ?? err)) });
     } finally {
-      active.delete(threadId);
-      activeRun.delete(threadId);
+      if (active.get(threadId) === ac) { active.delete(threadId); activeRun.delete(threadId); }
     }
+  }
+
+  const dbg = (msg: string) => { if (/^(1|true|on)$/i.test(process.env.TROPILLA_DEBUG ?? '')) console.debug(`[tropilla] ${msg}`); };
+
+  /** A run that the log shows as open but that nothing is running (the hub restarted, or the run was lost) is closed with an event, so the page stops waiting for it. */
+  function closeOrphanRun(threadId: string, why = 'interrupted'): boolean {
+    if (active.has(threadId)) return false;
+    const last = store.lastRunEvent(threadId);
+    if (last?.type !== 'RUN_STARTED') return false;
+    dbg(`chat ${threadId}: closing run ${last.runId} that the log shows open with nothing running (${why})`);
+    emit({ type: 'RUN_ERROR', message: why, seq: store.nextSeq(threadId), threadId, runId: last.runId, ts: Date.now() } as AnyStoredEvent);
+    return true;
+  }
+  for (const t of store.listThreads()) closeOrphanRun(t.id);
+
+  /** Clear the hub's own run state for a chat without touching the agent. */
+  async function resetRun(threadId: string, why = 'reset'): Promise<boolean> {
+    const ac = active.get(threadId);
+    if (ac) {
+      const runId = activeRun.get(threadId);
+      ac.abort();
+      for (let i = 0; i < 15 && active.get(threadId) === ac; i++) await new Promise((r) => setTimeout(r, 100));
+      if (active.get(threadId) === ac) { // the connector did not let go: drop its bookkeeping and close the run in the log ourselves
+        active.delete(threadId); activeRun.delete(threadId);
+        if (store.lastRunEvent(threadId)?.type === 'RUN_STARTED') emit({ type: 'RUN_ERROR', message: why, seq: store.nextSeq(threadId), threadId, runId: runId ?? 'reset', ts: Date.now() } as AnyStoredEvent);
+      }
+      return true;
+    }
+    return closeOrphanRun(threadId, why);
+  }
+
+  /** The hub has a run open for this chat, it is old enough to judge, and the agent itself says it is idle. */
+  async function runIsStale(threadId: string): Promise<boolean> {
+    if (!active.has(threadId) || Date.now() - (runStartedAt.get(threadId) ?? 0) < (cfg.staleRunMs ?? 15000)) return false;
+    return (await agentState(threadId)) === 'idle';
+  }
+
+  /** What the agent says about this chat: 'working', 'idle' or 'unknown'. */
+  async function agentState(threadId: string): Promise<'working' | 'idle' | 'unknown'> {
+    const agentId = store.getThread(threadId)?.agentId, c = agentId ? connectors.get(agentId) : undefined;
+    if (!c?.state) return 'unknown';
+    try { const s = await c.state(threadId, AbortSignal.timeout(4000)); return s.working === undefined ? 'unknown' : s.working ? 'working' : 'idle'; } catch { return 'unknown'; }
   }
 
   /** Abort the request, then tell the agent itself to stop (best effort: some keep working after a disconnect). */
@@ -396,6 +440,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         }
         const c = connectors.get(th.agentId);
         if (!c?.transcript) return json(res, 200, { supported: false, status: 'in-sync', imported: 0 });
+        closeOrphanRun(id);
+        if (await runIsStale(id)) { dbg(`chat ${id}: sync found a stale run (the agent is idle): closing it`); await resetRun(id, 'reset'); }
         if (active.has(id) || syncing.has(id)) return json(res, 200, { supported: true, status: 'busy', imported: 0 });
         syncing.add(id);
         try {
@@ -634,7 +680,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (threadId) {
           const t = store.getThread(threadId);
           if (!t || t.agentId !== agentId) return json(res, 404, { error: 'unknown thread' });
-          if (active.has(threadId)) return json(res, 409, { error: 'a run is already active on this thread' });
+          closeOrphanRun(threadId);
+          if (active.has(threadId)) {
+            if (await runIsStale(threadId)) { dbg(`chat ${threadId}: send found a stale run (the agent is idle): closing it`); await resetRun(threadId, 'reset'); }
+            else { dbg(`chat ${threadId}: send blocked: the hub's run is still open and the agent is not idle`); return json(res, 409, { error: 'a run is already active on this thread', code: 'RUN_ACTIVE' }); }
+          }
         } else {
           if (projectId != null && (typeof projectId !== 'string' || !store.getProject(projectId))) {
             return json(res, 400, { error: 'unknown project' });
@@ -648,13 +698,25 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         return json(res, 202, { threadId, runId });
       }
 
-      const m = path.match(/^\/api\/threads\/([\w-]+)\/(events|cancel|nudge)$/);
+      const m = path.match(/^\/api\/threads\/([\w-]+)\/(events|cancel|nudge|reset|state)$/);
       if (m) {
         const threadId = m[1]!;
         if (!store.getThread(threadId)) return json(res, 404, { error: 'unknown thread' });
         if (m[2] === 'cancel' && req.method === 'POST') {
           await stopRun(threadId);
+          closeOrphanRun(threadId, 'cancelled'); // a Stop on a chat the log shows as running, with nothing running, also closes it
           return json(res, 202, { ok: true });
+        }
+        if (m[2] === 'reset' && req.method === 'POST') { // hub side only: the agent is not told to stop
+          const closed = await resetRun(threadId, 'reset');
+          return json(res, 200, { ok: true, closed });
+        }
+        if (m[2] === 'state' && req.method === 'GET') { // re-derived from the agent every time the page asks (opening a chat, after a sync)
+          let staleClosed = false;
+          const orphan = closeOrphanRun(threadId);
+          const agent = await agentState(threadId);
+          if (await runIsStale(threadId)) { dbg(`chat ${threadId}: the hub has a run open but the agent is idle: closing it`); staleClosed = await resetRun(threadId, 'reset'); }
+          return json(res, 200, { hubRun: active.has(threadId), agent, closed: orphan || staleClosed });
         }
         if (m[2] === 'nudge' && req.method === 'POST') {
           if (!active.has(threadId)) return json(res, 409, { error: 'nothing is running on this thread' });
@@ -680,6 +742,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           return json(res, 202, { ok: true, mode: 'resend', runId });
         }
         if (m[2] === 'events' && req.method === 'GET') {
+          closeOrphanRun(threadId); // a log that ends in an open run with nothing behind it is closed before it is replayed
           const after = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0) || 0;
           if (streams >= maxStreams) { res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '5' }); return res.end(JSON.stringify({ error: 'too many open streams' })); }
           streams++;

@@ -11,7 +11,7 @@ test('the chat can refresh from the agent, shows a thin continued-in-agent line 
   assert.match(html, /Continued in the agent: \$\{j\.imported\} message/);
   assert.match(html, /The agent session no longer exists or was reset\. This transcript is kept here\./);
   assert.match(html, /\/api\/threads\/\$\{id\}\/sync\/undo/);
-  assert.match(html, /setInterval\(\(\) => \{ if \(!document\.hidden && !syncGone && !runOpen\) syncChat\(false\); \}, 20000\)/, 'a light poll, only while visible, idle and not gone');
+  assert.match(html, /syncTimer = setInterval\(\(\) => \{ if \(document\.hidden\) return; if \(runOpen\) checkState\(\); else if \(!syncGone\) syncChat\(false\); \}, 20000\)/, "a light poll, only while visible; a run that looks open is checked against the agent");
   assert.match(html, /syncBtn|\$\('syncbtn'\)\.hidden = !\(threadId && canSync\(threadAgent\)\)/, 'only for agents that can');
 });
 

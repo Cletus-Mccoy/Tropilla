@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { secret } from '../core/config.ts';
-import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
+import type { AgentConfig, AgentState, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { sectionsToText, unwrapHeading } from '../core/unwrap.ts';
 import { A0Session } from './agent-zero-session.ts';
@@ -22,6 +22,7 @@ type ItemState = {
   argsSent: boolean;
   toolEnded: boolean;
 };
+const IDLE_POLLS = 3; // consecutive idle polls before a run that never saw A0's finish marker is closed
 const TOOL_TYPES = new Set(['code_exe', 'tool', 'mcp', 'browser', 'subagent']);
 
 /**
@@ -193,7 +194,8 @@ export function itemsAfterNewUserMessage(logs: LogItem[], usersBefore: number): 
  * Agent Zero over its web API (message_async + poll). Uses the hub thread id as the A0 context,
  * so A0 keeps its own memory per thread: set `history: "none"` on the agent.
  *
- * options: baseUrl, username | usernameEnv, password | passwordEnv, pollMs (700), maxSeconds (900)
+ * options: baseUrl, username | usernameEnv, password | passwordEnv, pollMs (700), maxSeconds (900),
+ * idleSeconds (3: A0 idle this long without a finish marker closes the run), notTakenSeconds (8)
  */
 export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
   const o = agent.options;
@@ -203,6 +205,7 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
   if (!baseUrl || !username || !password) throw new Error(`agent ${agent.id}: baseUrl, username and password are required`);
   const pollMs = Number(o.pollMs ?? 700);
   const maxMs = Number(o.maxSeconds ?? 900) * 1000;
+  const idleMs = Number(o.idleSeconds ?? 3) * 1000, notTakenMs = Number(o.notTakenSeconds ?? 8) * 1000;
   const session = new A0Session({ baseUrl, username, password });
 
   return {
@@ -214,6 +217,11 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
     // A0's own "nudge": breaks the agent out of its current step and lets it re-evaluate.
     async nudge(threadId: string) {
       await session.call('nudge', { ctxid: threadId, context: threadId });
+    },
+    // What A0 says right now: `active` is true while the agent loop runs and false at "Waiting for input".
+    async state(threadId: string, signal?: AbortSignal): Promise<AgentState> {
+      const p = await session.call('poll', { context: threadId, log_from: 0 }, signal);
+      return { working: typeof p.active === 'boolean' ? p.active && !p.paused : undefined, detail: typeof p.log_progress === 'string' ? p.log_progress.slice(0, 120) : undefined };
     },
     // Read-through sync: what Agent Zero itself has logged for this context. A context that was deleted or reset has no user items.
     async transcript(threadId: string, signal?: AbortSignal): Promise<AgentTranscript> {
@@ -233,12 +241,22 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
 
       const mapper = new A0LogMapper(input.runId);
       const started = Date.now();
+      // The run normally ends on A0's "finished" marker. When someone else finished or took over the turn (the owner typed into A0 itself),
+      // that marker may never come: A0 then reports `active: false` while we still wait. A few idle polls in a row close the run.
+      let idle = 0, idleSince = 0;
       while (!mapper.finished) {
         if (input.signal.aborted) throw new Error('cancelled'); // the hub then calls stop()
         if (Date.now() - started > maxMs) throw new Error('agent-zero run timed out');
         await new Promise((r) => setTimeout(r, pollMs));
         const p = await session.call('poll', { context, log_from: 0 }, input.signal);
-        yield* mapper.push(itemsAfterNewUserMessage(p.logs ?? [], usersBefore));
+        const logs = Array.isArray(p.logs) ? p.logs : [];
+        yield* mapper.push(itemsAfterNewUserMessage(logs, usersBefore));
+        if (mapper.finished) break;
+        if (p.active === false && !p.paused) { if (!idle++) idleSince = Date.now(); } else idle = 0;
+        if (idle >= IDLE_POLLS && Date.now() - idleSince >= idleMs) {
+          if (countUserItems(logs) > usersBefore) { yield { type: 'ACTIVITY', activity: 'Agent Zero is waiting for input: closing this run' }; return; }
+          if (Date.now() - started > Math.max(notTakenMs, idleMs * 4)) throw new Error('Agent Zero is idle and shows no new message: it did not take the message');
+        }
       }
     },
   };

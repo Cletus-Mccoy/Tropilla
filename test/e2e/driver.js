@@ -30,11 +30,13 @@
     if ($('useScroll').checked !== on) $('useScroll').click();
     key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
   }
-  async function newChat(message) { // the floating button, the card, Start chat, then the first message
-    $('fabbtn').click();
-    await waitFor('the New chat card', () => visible($('fabcard')));
-    $('new').click();
-    await waitFor('the card to fold', () => !visible($('fabcard')));
+  async function newChat(message) { // from a chat: the floating button, the card, Start chat; on the new-chat screen there is no button (you are in one), so just the first message
+    if (visible($('fab'))) {
+      $('fabbtn').click();
+      await waitFor('the New chat card', () => visible($('fabcard')));
+      $('new').click();
+      await waitFor('the card to fold', () => !visible($('fabcard')));
+    }
     type($('input'), message); $('send').click();
   }
   const finished = () => !$('live').classList.contains('on') && !visible($('stop'));
@@ -47,13 +49,13 @@
   // The New chat button sits in the composer row: its vertical centre is the composer's, and it never overlaps Send or Go to bottom.
   const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30)))); // the footer height variable follows a ResizeObserver
   const checkLayout = (label) => {
-    const fab = rect($('fabbtn')), col = rect(document.querySelector('#foot .col')), send = rect($('send'));
+    const showFab = visible($('fab')), fab = showFab ? rect($('fabbtn')) : { left: 0, right: 0, top: 0, bottom: 0 }, col = rect(document.querySelector('#foot .col')), send = rect($('send'));
     const phone = innerWidth <= 760; // wide: out of the flow, in a side gutter, level with the composer row; phone: floating just above it on the right
-    if (!phone && Math.abs(cy(fab) - cy(col)) > 4) throw new Error(`${label}: the New chat button is not centred on the composer (button ${cy(fab).toFixed(1)}, composer ${cy(col).toFixed(1)})`);
-    if (phone && (fab.bottom > col.top + 1 || col.top - fab.bottom > 64)) throw new Error(`${label}: the New chat button is not just above the composer (${(col.top - fab.bottom).toFixed(0)} px)`);
+    if (showFab && !phone && Math.abs(cy(fab) - cy(col)) > 4) throw new Error(`${label}: the New chat button is not centred on the composer (button ${cy(fab).toFixed(1)}, composer ${cy(col).toFixed(1)})`);
+    if (showFab && phone && (fab.bottom > col.top + 1 || col.top - fab.bottom > 64)) throw new Error(`${label}: the New chat button is not just above the composer (${(col.top - fab.bottom).toFixed(0)} px)`);
     const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-    if (overlap(fab, send)) throw new Error(`${label}: the New chat button overlaps Send`);
-    if (fab.right > innerWidth + 1 || fab.left < 0) throw new Error(`${label}: the New chat button is off screen`);
+    if (showFab && overlap(fab, send)) throw new Error(`${label}: the New chat button overlaps Send`);
+    if (showFab && (fab.right > innerWidth + 1 || fab.left < 0)) throw new Error(`${label}: the New chat button is off screen`);
     const axis = rect(document.querySelector('#log .col')), hero = document.querySelector('#msgs .hero');
     const ref = hero ? rect(hero) : axis; // the hero when it is showing, the message column otherwise: both must sit on the composer's centre line
     if (Math.abs(cx(ref) - cx(col)) > 2) throw new Error(`${label}: the ${hero ? 'hero' : 'message column'} (${cx(ref).toFixed(1)}) and the composer (${cx(col).toFixed(1)}) do not share a centre line`);
@@ -233,20 +235,56 @@
       if (!$('syncbtn').hidden) throw new Error('the Refresh from agent icon shows for an agent that has nothing to read back');
       if (!$('syncbar').hidden) throw new Error('the continued-in-agent line shows without a sync');
     });
-    await step('a new chat says where it will start, and changing the chip changes where it is created', async () => {
+    await step('the project chip sits inside the composer, opens a proper popover, and changing it changes where the chat is created', async () => {
       const mk = await api('/api/projects', { method: 'POST', body: JSON.stringify({ name: 'Chip project' }) }); const proj = await mk.json();
       await refreshThreads(); $('proj').value = ''; newChat();
-      await waitFor('the chip', () => visible($('tgtrow')) && /New chat in/.test($('tgttx').textContent));
-      if (!/No project/.test($('tgttx').textContent)) throw new Error('the chip does not say No project: ' + $('tgttx').textContent);
-      if (rect($('tgtrow')).bottom > rect(document.querySelector('#foot .col')).top + 1) throw new Error('the chip is not above the composer');
-      const sel = $('tgtsel'); if (![...sel.options].some((o) => o.value === proj.id)) throw new Error('the picker does not offer the project');
-      sel.value = proj.id; sel.dispatchEvent(new Event('change', { bubbles: true }));
-      if (!/Chip project/.test($('tgttx').textContent) || $('proj').value !== proj.id) throw new Error('changing the chip did not change the target: ' + $('tgttx').textContent);
+      await waitFor('the chip', () => visible($('tgtwrap')) && $('tgttx').textContent === 'No project' || innerWidth <= 760 && visible($('tgtwrap')));
+      const colEl = document.querySelector('#foot .col'), col = rect(colEl), chip = rect($('target')), input = rect($('input'));
+      if (!colEl.contains($('tgtwrap'))) throw new Error('the chip is not part of the composer');
+      if (chip.right > input.left + 1) throw new Error('the chip is not to the left of the text');
+      if (chip.left < col.left || chip.left - col.left > 14) throw new Error(`the chip is not at the composer's left edge (${(chip.left - col.left).toFixed(0)} px in)`);
+      if (Math.abs(chip.height - rect($('send')).height) > 2) throw new Error('the chip is not as tall as the other composer controls');
+      if (/New chat in|Wrangler/.test($('target').textContent)) throw new Error('the chip carries a sentence instead of just the project: ' + $('target').textContent);
+      if (!/New chat in No project/.test($('target').title)) throw new Error('the tooltip does not say where the chat starts');
+      const phone = innerWidth <= 760;
+      $('target').click(); await waitFor('the popover', () => visible($('tgtpop')));
+      const opts = [...$('tgtlist').querySelectorAll('.tgtopt')].map((o) => o.textContent.replace('✓', '').trim());
+      if (opts[0] !== 'No project' || opts.at(-1) !== 'New project…' || !opts.includes('Chip project')) throw new Error('the options are not No project first, New project… last: ' + opts.join(' | '));
+      if (!$('tgtlist').querySelector('.tgtopt[aria-selected=true]')?.textContent.includes('No project')) throw new Error('the current project is not marked');
+      const pop = rect($('tgtpop')); if (pop.left < -1 || pop.right > innerWidth + 1 || pop.top < -1 || pop.bottom > innerHeight + 1) throw new Error('the popover goes off screen');
+      if (phone && getComputedStyle($('tgtpop')).position !== 'fixed') throw new Error('on a phone the popover should be a bottom sheet');
+      // keyboard: arrows move, Escape closes without choosing, Enter chooses
+      key($('tgtpop'), 'ArrowDown'); key($('tgtpop'), 'ArrowDown'); key($('tgtpop'), 'ArrowUp');
+      key($('tgtpop'), 'Escape'); await waitFor('the popover to close', () => !visible($('tgtpop')));
+      if ($('proj').value !== '') throw new Error('Escape chose something');
+      $('target').click(); await waitFor('the popover again', () => visible($('tgtpop')));
+      key($('tgtpop'), 'ArrowDown'); key($('tgtpop'), 'Enter');
+      await waitFor('the choice', () => $('proj').value === proj.id && !visible($('tgtpop')));
+      if (!phone && $('tgttx').textContent !== 'Chip project') throw new Error('the chip does not show the chosen project: ' + $('tgttx').textContent);
+      $('target').click(); await waitFor('the popover', () => visible($('tgtpop')));
+      if (!$('tgtlist').querySelector('.tgtopt[aria-selected=true]')?.textContent.includes('Chip project')) throw new Error('the chosen project is not the checked one');
+      key($('tgtpop'), 'Escape');
       type($('input'), 'where am I going'); $('send').click();
       await waitFor('the chat to exist in the project', () => threadList.some((x) => x.title.startsWith('where am I') && x.projectId === proj.id));
-      if (visible($('tgtrow'))) throw new Error('the chip stays once the chat has started');
+      if (visible($('tgtwrap'))) throw new Error('the chip stays once the chat has started');
+      if ($('move').selectedOptions[0]?.textContent !== 'Chip project') throw new Error('the chat header does not show the project');
       await waitFor('the reply to finish', finished, 30000); // the next step sends a message, which is ignored while a run is open
       await api(`/api/projects/${proj.id}`, { method: 'DELETE' }); await refreshThreads();
+    });
+    await step('the floating New chat button exists only inside a chat: absent on the new-chat screen, there as soon as the first message is sent, and the composer never moves', async () => {
+      $('home').click(); await waitFor('the new-chat screen', () => !!document.querySelector('#msgs .hero') && !location.hash);
+      if (visible($('fab'))) throw new Error('the New chat button shows on the new-chat screen, where you are already in a new chat');
+      if (!visible($('tgtwrap'))) throw new Error('the project chip is missing on the new-chat screen');
+      const col = () => rect(document.querySelector('#foot .col')); const before = col();
+      type($('input'), 'a quick one'); $('send').click();
+      await waitFor('the button once the chat has started', () => visible($('fab')) && !visible($('tgtwrap')));
+      await waitFor('the reply', finished, 30000); await frames();
+      const after = col();
+      if (Math.abs(cx(after) - cx(before)) > 1 || Math.abs(after.width - before.width) > 1) throw new Error(`the composer moved when the button appeared (${cx(before).toFixed(1)}/${before.width.toFixed(0)} to ${cx(after).toFixed(1)}/${after.width.toFixed(0)})`);
+      // a chat opened from the sidebar has the button too, and going home hides it again
+      $('home').click(); await waitFor('home again', () => !visible($('fab')));
+      threads()[0].click(); await waitFor('a saved chat', () => visible($('fab')) && /^#t=/.test(location.hash));
+      $('fabbtn').click(); await waitFor('the card', () => visible($('fabcard'))); $('new').click(); await waitFor('a new chat from the button', () => !visible($('fab')) && !location.hash);
     });
     await step('the logo is a home link: a click opens the start state, closes modals and leaves the chat alone', async () => {
       const home = $('home');

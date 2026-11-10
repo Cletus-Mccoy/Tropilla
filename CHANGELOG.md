@@ -2,6 +2,12 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.9.1
+
+- **The New chat button only shows inside a chat:** it is hidden on the new-chat screen (you are already in a new chat) and appears as soon as the first message is sent; the composer does not move when it appears. The sidebar entries and the logo home link are unchanged.
+- **Project chip, polished:** inside the composer, left of the text, as quiet as the other composer controls (neutral surface, 1px border, same height and radius, teal only on hover, focus and open): just a folder icon and the project name, with the Wrangler note moved to the tooltip and the popover. It opens a proper popover (a filter above six projects, the current project checked, No project first, New project… last, arrows, Enter and Esc, upward unless there is no room, a bottom sheet on a phone). After the first message the chip is gone and the chat header shows the project and can move the chat.
+- The composer placeholder is just "Message the agent" (the keys are in its tooltip).
+
 ## 0.9.0
 
 - **Authentication stage 1** ([docs/AUTH.md](docs/AUTH.md)): the same `TROPILLA_TOKEN`, hardened and with no new dependency. The page signs in once (`POST /api/login`) and holds an `HttpOnly`, `SameSite=Strict` session cookie instead of the token; `?token=` is refused on the API (an old `/?token=` bookmark still logs in once and is cleaned from the address); failed attempts back off per client with `Retry-After`; cookie-authenticated writes must come from this origin (CSRF); security headers including a CSP held to the hash of the page's script; request body (1 MB) and open-stream (100) limits; revocable API tokens (`/api/tokens`).

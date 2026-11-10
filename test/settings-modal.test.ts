@@ -40,7 +40,7 @@ test('the new-chat card folds on a click away and on Esc, starts on Enter, and r
   assert.match(html, /store\.get\('lastAgent'\)/);
   assert.match(html, /store\.get\('lastProj'\)/);
   assert.match(html, /\$\('agent'\)\.onchange = \(\) => \{ remember\(\); syncAgIcon\(\); \}/, 'the agent icon follows the choice');
-  assert.match(html, /body\.nav #fab \{ display:none; \}/, 'hidden while the phone sidebar is open');
+  assert.match(html, /body\.nav #fab, body:not\(\.inchat\) #fab \{ display:none; \}/, 'hidden while the phone sidebar is open');
 });
 
 test('a project\'s + in the sidebar starts a chat in that project, keeping the last agent', () => {
@@ -162,8 +162,8 @@ test('search: a leading icon, a hairline, Recent chats when empty, agent chip an
   assert.match(html, /\$\('sfoot'\)\.hidden = !l\.length/, 'the key hints only show when there is something to move through');
 });
 
-test('small polish: hidden rows stay hidden, tidy checkboxes, a short composer hint on phones', () => {
+test('small polish: hidden rows stay hidden, tidy checkboxes, a short composer placeholder everywhere (the keys are in the tooltip)', () => {
   assert.match(html, /\.mrow\[hidden\] \{ display:none; \}/, 'Accept-all stays hidden until there are suggestions');
   assert.match(html, /\.mbox input\[type=checkbox\] \{ width:16px; height:16px;[^}]*accent-color:var\(--acc\)/);
-  assert.match(html, /matchMedia\('\(max-width:760px\)'\)\.matches\) \$\('input'\)\.placeholder = 'Message the agent…'/);
+  assert.match(html, /<textarea id="input" rows="1" placeholder="Message the agent" title="Enter sends, Shift\+Enter starts a new line">/);
 });

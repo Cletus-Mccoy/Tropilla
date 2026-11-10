@@ -33,9 +33,11 @@ test('Auto-scroll is a preference in Settings: on by default, remembered, and it
   assert.match(html, /Math\.abs\(\$\('log'\)\.scrollTop - pinTop\) < 4/, 'its own scrolls are told apart from the user\'s');
 });
 
-test('the New chat button is level with the composer and is an icon on a phone', () => {
+test('the New chat button is out of the flow, so hero, messages and composer share one centre line; an icon on a phone', () => {
   const foot = between('<footer id="foot">', '</footer>');
   assert.match(foot, /<div id="fab">/, 'inside the composer row');
-  assert.match(html, /footer \{ display:flex; align-items:center; gap:12px; \}/);
+  assert.match(html, /footer \{ position:relative; display:block; --fabw:150px; padding-left:calc\(18px \+ var\(--fabw\)\); padding-right:calc\(18px \+ var\(--fabw\)\); \} footer \.col \{ width:100%; \}/, 'symmetric side gutters, the composer is a plain centred column');
+  assert.match(html, /#fab \{ position:absolute; right:18px; top:50%; transform:translateY\(-50%\);/, 'vertically centred on the composer row, not part of its layout');
+  assert.match(html, /main \{ scrollbar-gutter:stable both-edges; \}/, 'a scrollbar never shifts the messages off the composer\'s axis');
   assert.match(html, /@media \(max-width:760px\)[\s\S]*#fabbtn > span \{ display:none; \}/);
 });

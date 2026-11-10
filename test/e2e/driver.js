@@ -48,10 +48,16 @@
   const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30)))); // the footer height variable follows a ResizeObserver
   const checkLayout = (label) => {
     const fab = rect($('fabbtn')), col = rect(document.querySelector('#foot .col')), send = rect($('send'));
-    if (Math.abs(cy(fab) - cy(col)) > 4) throw new Error(`${label}: the New chat button is not centred on the composer (button ${cy(fab).toFixed(1)}, composer ${cy(col).toFixed(1)})`);
+    const phone = innerWidth <= 760; // wide: out of the flow, in a side gutter, level with the composer row; phone: floating just above it on the right
+    if (!phone && Math.abs(cy(fab) - cy(col)) > 4) throw new Error(`${label}: the New chat button is not centred on the composer (button ${cy(fab).toFixed(1)}, composer ${cy(col).toFixed(1)})`);
+    if (phone && (fab.bottom > col.top + 1 || col.top - fab.bottom > 24)) throw new Error(`${label}: the New chat button is not just above the composer (${(col.top - fab.bottom).toFixed(0)} px)`);
     const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
     if (overlap(fab, send)) throw new Error(`${label}: the New chat button overlaps Send`);
     if (fab.right > innerWidth + 1 || fab.left < 0) throw new Error(`${label}: the New chat button is off screen`);
+    const axis = rect(document.querySelector('#log .col')), hero = document.querySelector('#msgs .hero');
+    const ref = hero ? rect(hero) : axis; // the hero when it is showing, the message column otherwise: both must sit on the composer's centre line
+    if (Math.abs(cx(ref) - cx(col)) > 2) throw new Error(`${label}: the ${hero ? 'hero' : 'message column'} (${cx(ref).toFixed(1)}) and the composer (${cx(col).toFixed(1)}) do not share a centre line`);
+    if (Math.abs(cx(axis) - cx(col)) > 2) throw new Error(`${label}: the message column (${cx(axis).toFixed(1)}) and the composer (${cx(col).toFixed(1)}) do not share a centre line`);
     const tb = $('tobottom');
     if (shown()) { // the one round "latest" button: centred over the composer column, just above it, clear of New chat and Send
       const r = rect(tb);

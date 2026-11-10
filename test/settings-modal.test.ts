@@ -20,8 +20,8 @@ test('New chat is a floating button that unfolds a compact card, and the sidebar
   assert.match(card, /<button id="new" class="primary">Start chat <kbd>↵<\/kbd><\/button>/, 'the primary button shows its keyboard hint');
   const foot = between('<footer id="foot">', '</footer>');
   assert.ok(foot.includes('<div id="fab">') && foot.indexOf('</div>\n  <div id="fab">') > 0, 'the button is in the composer row, after the composer');
-  assert.match(html, /footer \{ display:flex; align-items:center; gap:12px; \} footer \.col \{ flex:1 1 0;/, 'centred on the composer however tall it grows, and it never overlaps Send');
-  assert.match(html, /#fab \{ position:relative; flex-shrink:0;/);
+  assert.match(html, /footer \{ position:relative; display:block; --fabw:150px;/, 'the composer is a plain centred column; the button is out of its layout');
+  assert.match(html, /#fab \{ position:absolute; right:18px; top:50%;/);
   assert.match(html, /#fabcard \{[^}]*position:absolute; right:0; bottom:calc\(100% \+ 14px\);/, 'the card unfolds above the button');
   assert.match(html, /#fabbtn \{ width:44px; padding:0; justify-content:center; \} #fabbtn > span \{ display:none; \}/, 'an icon on a phone, so the composer keeps its width');
   assert.match(html, /ResizeObserver[\s\S]*--foot-h/, 'the Go to bottom button follows the composer height');

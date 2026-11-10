@@ -226,8 +226,11 @@
 
   /* New chat: a floating button and a small card, lifted above the composer so they never cover Send or the end of the list */
   /* the New chat button lives in the composer row, so it is centred on the composer however tall the textarea grows, and never covers Send */
-  footer { display:flex; align-items:center; gap:12px; } footer .col { flex:1 1 0; width:auto; min-width:0; }
-  #fab { position:relative; flex-shrink:0; z-index:40; }
+  /* One centre line: the hero, the messages and the composer are all centred columns. The New chat button is out of the flow (absolute),
+     so it never shifts the composer: on wide screens it sits in a symmetric side gutter, vertically centred on the composer row. */
+  footer { position:relative; display:block; --fabw:150px; padding-left:calc(18px + var(--fabw)); padding-right:calc(18px + var(--fabw)); } footer .col { width:100%; }
+  #fab { position:absolute; right:18px; top:50%; transform:translateY(-50%); z-index:40; }
+  main { scrollbar-gutter:stable both-edges; }
   #fabbtn { display:inline-flex; align-items:center; gap:8px; height:44px; padding:0 18px 0 14px; border-radius:999px; font-weight:650; box-shadow:0 8px 22px color-mix(in srgb, var(--acc) 34%, transparent), 0 2px 6px rgba(0,0,0,.18); transition:transform .16s var(--ease), box-shadow .16s var(--ease), filter .12s; }
   #fabbtn:hover { transform:translateY(-2px); box-shadow:0 12px 28px color-mix(in srgb, var(--acc) 40%, transparent), 0 3px 8px rgba(0,0,0,.2); }
   #fabbtn:active { transform:translateY(0) scale(.98); } #fabbtn svg { transition:transform .2s var(--ease); } #fabbtn[aria-expanded=true] svg { transform:rotate(45deg); }
@@ -299,7 +302,7 @@
   .toast { display:flex; align-items:center; gap:10px; padding:10px 12px 10px 14px; background:var(--bg); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--pop); font-size:13.5px; animation:pop .16s var(--ease); } .toast > span { flex:1; }
   @media (max-width:760px) { #toasts { left:14px; right:14px; bottom:calc(var(--foot-h, 78px) + 76px); max-width:none; } }
   @media (max-width:760px) {
-    #sm, .ov { padding:5vh 10px 10px; } .sbox { max-height:88vh; } footer { gap:8px; padding:8px 12px 12px; } #fabbtn { width:44px; padding:0; justify-content:center; } #fabbtn > span { display:none; } header { padding:10px 14px; } main { padding-left:14px; padding-right:14px; }
+    #sm, .ov { padding:5vh 10px 10px; } .sbox { max-height:88vh; } footer { padding:8px 12px 12px; } #fab { top:auto; bottom:calc(100% + 10px); right:12px; transform:none; } #fabbtn { width:44px; padding:0; justify-content:center; } #fabbtn > span { display:none; } header { padding:10px 14px; } main { padding-left:14px; padding-right:14px; }
   }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; scroll-behavior:auto !important; } }
 </style>

@@ -4,6 +4,8 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 
 ## Unreleased
 
+- **One centre line:** the hero, the messages and the composer now share the same centre axis. The New chat button no longer takes space in the composer row (it was shifting the composer left by half its width): on wide screens it sits out of the flow in a symmetric side gutter, centred on the composer row; on a phone it floats just above the composer on the right. A scrollbar no longer moves the messages off the axis (`scrollbar-gutter`). The browser test asserts the centres are within 2 px.
+
 - Roadmap: agent-side sync for Hermes and OpenClaw (0.8) is now a **blocker for the public announcement**; the research note and plan are in [docs/SYNC.md](docs/SYNC.md#hermes-and-openclaw-plan). Docs only.
 
 ## 0.7.6

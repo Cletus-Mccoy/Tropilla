@@ -24,7 +24,7 @@ Limits, on purpose: only turns **after** the last turn the hub already has are i
 | `agent-zero` | Agent-held (`history: "none"`, the context is the hub thread id) | **Implemented** as above. |
 | `openai-compat` (also LiteLLM, vLLM, OpenAI) | **Hub-sent every turn**: the hub resends its own transcript | Nothing to read back. Continuing the same conversation in another client is invisible to the hub and harmless: the hub's next turn is built from its own transcript. |
 | `hermes` | Hub-sent by default. With **`session: true`** it is agent-held: the hub thread id is the Hermes session id | **Implemented (0.8.0)** with `session: true`; see "Hermes" below. |
-| OpenClaw | Today through `openai-compat` (hub-sent) | Not implemented. OpenClaw exposes `chat.history` over its WebSocket gateway ([docs](https://docs.openclaw.ai/gateway/clients)), and the hub has no WebSocket connector yet; the read-back comes with that connector. |
+| `openclaw` (WebSocket) | Agent-held: the session key is `hub-<thread id>` | **Implemented (0.8.3)**; see "OpenClaw" below. The older `openai-compat` route to OpenClaw stays hub-sent, final text only, with no read-back. |
 | `demo` | Built in | Nothing to read back. |
 
 `GET /api/agents` reports `canSync` per agent; `POST /api/threads/:id/sync` runs one sync (`status`: `in-sync`, `imported`, `gone`, `busy`; `imported`: the number of turns added) and `POST /api/threads/:id/sync/undo {batch}` undoes an import. A connector opts in by implementing `transcript(threadId)` (see `src/core/connector.ts`).
@@ -41,6 +41,19 @@ Set `"session": true` in the Hermes agent's options. Then:
 - Not verified against a live server yet (fixtures and a fake server only): the exact body shape, whether a session created through the API shows messages typed in the CLI, whether the list is paged. These are the first things to check at the live capture.
 
 What is exact: the text, the order, and the message times when Hermes reports them. Tokens stay as for `openai-compat` (exact with `streamUsage: true`, else estimated).
+
+## OpenClaw (0.8.3)
+
+Set the agent's `type` to `openclaw` and give it `options.url` (the Gateway WebSocket, `ws://host:port`) and the gateway's shared secret as `token` or `tokenEnv` (or `password`, `passwordEnv`); `agentId` and `sessionPrefix` (default `hub-`) are optional. Without `url` but with `baseUrl` the agent behaves exactly as the `openai-compat` route did (final text only, no read-back, no tool events), so existing setups keep working; with neither it fails at start with a message that says what to set.
+
+- **Handshake:** wait for `connect.challenge`, then `connect` with protocol 4, role `operator`, scopes `operator.read` and `operator.write`, the capabilities `tool-events` and `chat-only-assistant-text`, and the shared secret in `auth`. A device that is not paired gets `PAIRING_REQUIRED`; the error shown says to run `openclaw devices approve <id>` on the gateway and try again.
+- **Device pairing:** the signature payload and key type are not in the public docs (they point at the OpenClaw source: `buildDeviceAuthPayloadV3`), so they are **not guessed**. `options.deviceModule` names a module whose default export receives `{nonce, ts}` and the connect params and returns `{id, publicKey, signature, signedAt, nonce}`; the signing code from the OpenClaw client or Paperclip goes there. A gateway that accepts the shared secret without a device (loopback) needs no module.
+- **Chat:** each hub thread is the session `hub-<thread id>` (`sessions.resolve` with `allowMissing`, then `sessions.create`, then `sessions.messages.subscribe`, all best effort), `chat.send` with the run id as idempotency key. Text comes from `chat` events (`delta`: the first frame's `message` snapshot, then `deltaText`, `replace` swaps the text; `final`, `aborted`, `error`). Tool calls, results and usage come from `agent` events, mapped defensively (their payload fields are only partly documented); anything unrecognised is kept as RAW. Stop sends `chat.abort`.
+- **Read-back:** `chat.history` through the same `reconcile` as the other agents, following `olderCursor` for up to five pages. A `reset` row drops what came before it; a missing session (or a `reset` answer) is the "session no longer exists" state; a connection without `operator.read` is reported as unavailable and nothing is imported.
+- A hub chat that existed before the switch does **not** have its history sent to OpenClaw (there is no safe place to put it): its next message starts a fresh OpenClaw session and the hub transcript stays as it is.
+- **Not verified against a live gateway yet** (fixtures and a fake gateway only): the `chat.history` row shape (assumed `role`, `content` parts, optional `timestamp`), the exact tool-event fields, whether `chat` events reach a connection without `sessions.messages.subscribe`, and the device signing scheme. These are the points for the live capture.
+
+What is exact: text and order, tool calls when the gateway reports them, times when the rows carry them.
 
 ## Hermes and OpenClaw plan
 

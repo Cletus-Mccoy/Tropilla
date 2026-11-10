@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+import { createHash } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import type { Socket } from 'node:net';
+
+/** A tiny RFC 6455 server (text frames, no fragmentation) and an OpenClaw-style gateway on top of it, for tests. */
+function accept(key: string) { return createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64'); }
+function frame(text: string): Buffer {
+  const p = Buffer.from(text); const h = p.length < 126 ? Buffer.from([0x81, p.length]) : p.length < 65536 ? Buffer.from([0x81, 126, p.length >> 8, p.length & 255]) : (() => { const b = Buffer.alloc(10); b[0] = 0x81; b[1] = 127; b.writeBigUInt64BE(BigInt(p.length), 2); return b; })();
+  return Buffer.concat([h, p]);
+}
+function* parse(buf: { b: Buffer }): Generator<{ op: number; text: string }> {
+  for (;;) {
+    const b = buf.b; if (b.length < 2) return;
+    let len = b[1]! & 127, off = 2; if (len === 126) { if (b.length < 4) return; len = b.readUInt16BE(2); off = 4; } else if (len === 127) { if (b.length < 10) return; len = Number(b.readBigUInt64BE(2)); off = 10; }
+    const masked = (b[1]! & 128) !== 0; if (b.length < off + (masked ? 4 : 0) + len) return;
+    const mask = masked ? b.subarray(off, off + 4) : undefined; off += masked ? 4 : 0;
+    const data = Buffer.from(b.subarray(off, off + len)); if (mask) for (let i = 0; i < data.length; i++) data[i]! ^= mask[i % 4]!;
+    buf.b = b.subarray(off + len); yield { op: b[0]! & 15, text: data.toString() };
+  }
+}
+
+export type Row = { role: string; content: unknown; timestamp?: unknown; __openclaw?: { kind?: string; id?: string } };
+export type GatewayOpts = { token?: string; requirePairing?: boolean; scopes?: string[]; pageSize?: number; tools?: boolean };
+
+export async function fakeGateway(o: GatewayOpts = {}) {
+  const sessions = new Map<string, Row[]>(); const seen: { method: string; params: any }[] = []; const connects: any[] = []; const sockets = new Set<Socket>();
+  let aborted: string[] = []; let hold = false; let release: (() => void) | undefined;
+  const server: Server = createServer();
+  server.on('upgrade', (req, socket: Socket) => {
+    sockets.add(socket); socket.on('close', () => sockets.delete(socket));
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept(String(req.headers['sec-websocket-key']))}\r\n\r\n`);
+    const send = (x: object) => socket.write(frame(JSON.stringify(x)));
+    const event = (event: string, payload: object) => send({ type: 'event', event, payload });
+    send({ type: 'event', event: 'connect.challenge', payload: { nonce: 'n-1', ts: 1_800_000_000_000 } });
+    const buf = { b: Buffer.alloc(0) };
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    async function handle(f: any) {
+      const res = (payload: unknown) => send({ type: 'res', id: f.id, ok: true, payload });
+      const err = (code: string, message: string, details?: object) => send({ type: 'res', id: f.id, ok: false, error: { code, message, ...(details ? { details } : {}) } });
+      if (f.method === 'connect') {
+        connects.push(f.params);
+        if (o.requirePairing) return err('PAIRING_REQUIRED', 'pairing required', { requestId: 'req-42', recommendedNextStep: 'approve it on the gateway' });
+        if (o.token && f.params.auth?.token !== o.token) return err('UNAUTHORIZED', 'bad token');
+        return res({ type: 'hello-ok', protocol: 4, auth: { role: 'operator', scopes: o.scopes ?? ['operator.read', 'operator.write'] }, policy: { maxPayload: 1 << 20 } });
+      }
+      seen.push({ method: f.method, params: f.params });
+      const key = f.params?.sessionKey ?? f.params?.key;
+      const need = (scope: string) => (o.scopes && !o.scopes.includes(scope) ? (err('MISSING_SCOPE', `missing ${scope}`), false) : true);
+      switch (f.method) {
+        case 'sessions.resolve': return res(sessions.has(key) ? { ok: true, key } : { ok: false });
+        case 'sessions.create': sessions.set(key, []); return res({ key });
+        case 'sessions.messages.subscribe': return res({ subscribed: true, key });
+        case 'chat.history': {
+          if (!need('operator.read')) return;
+          const rows = sessions.get(key) ?? []; const size = o.pageSize ?? 1000;
+          const end = f.params.cursor ? Number(f.params.cursor) : rows.length, start = Math.max(0, end - size);
+          return res({ kind: 'page', messages: rows.slice(start, end), ...(start > 0 ? { olderCursor: String(start) } : {}), sessionInfo: {} });
+        }
+        case 'chat.abort': aborted.push(key); release?.(); return res({ runIds: [] });
+        case 'chat.send': {
+          if (!need('operator.write')) return;
+          const rows = sessions.get(key) ?? []; sessions.set(key, rows);
+          const runId = `run-${seen.length}`; res({ runId, status: 'started' });
+          rows.push({ role: 'user', content: f.params.message, timestamp: 1_800_000_010 });
+          const answer = `Gateway says: ${f.params.message}`;
+          if (hold) { await new Promise<void>((r) => { release = r; }); if (aborted.includes(key)) return event('chat', { sessionKey: key, runId, state: 'aborted' }); }
+          if (o.tools !== false) {
+            event('agent', { sessionKey: key, runId, seq: 1, stream: 'tool', data: { phase: 'start', toolCallId: 't1', name: 'exec', args: { cmd: 'date' } } });
+            event('agent', { sessionKey: key, runId, seq: 2, stream: 'tool', data: { phase: 'result', toolCallId: 't1', name: 'exec', result: 'Tue Nov 10' } });
+            event('agent', { sessionKey: key, runId, seq: 3, stream: 'usage', data: { usage: { inputTokens: 12, outputTokens: 9 } } });
+          }
+          await sleep(10);
+          event('chat', { sessionKey: key, runId, state: 'delta', message: { role: 'assistant', content: [{ type: 'text', text: answer.slice(0, 8) }] } });
+          event('chat', { sessionKey: key, runId, state: 'delta', deltaText: answer.slice(8) });
+          rows.push({ role: 'assistant', content: [{ type: 'text', text: answer }], timestamp: 1_800_000_012 });
+          return event('chat', { sessionKey: key, runId, state: 'final', message: { role: 'assistant', content: [{ type: 'text', text: answer }] } });
+        }
+        default: return err('METHOD_NOT_FOUND', f.method);
+      }
+    }
+    socket.on('data', (d) => { buf.b = Buffer.concat([buf.b, d]); for (const m of parse(buf)) { if (m.op === 8) { socket.end(); return; } if (m.op === 1) void handle(JSON.parse(m.text)); } });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return {
+    sessions, seen, connects, url: `ws://127.0.0.1:${(server.address() as { port: number }).port}`,
+    holdNextRun: () => { hold = true; }, aborted: () => aborted,
+    close: () => { for (const s of sockets) s.destroy(); server.close(); },
+  };
+}

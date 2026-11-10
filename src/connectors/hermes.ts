@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { secret } from '../core/config.ts';
-import type { AgentConfig, AgentTranscript, ChatTurn, Connector, ConnectorFactory } from '../core/connector.ts';
+import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { makeOpenaiCompat, type NamedEventHandler } from './openai-compat.ts';
+import { rowsToTurns, type TimedTurn } from './transcript-util.ts';
 
 /**
  * Hermes Agent API server (:8642). Same OpenAI-compatible stream, plus a named SSE event
@@ -36,41 +37,13 @@ export const hermesProgress: NamedEventHandler = (msg) => {
   return out;
 };
 
-/** Text of one message `content`: a string, or an array of parts (`{type:'text', text}` / `{type:'output_text', text}` / plain strings). */
-function contentText(c: unknown): string {
-  if (typeof c === 'string') return c;
-  if (Array.isArray(c)) return c.map((p) => (typeof p === 'string' ? p : p && typeof p === 'object' && typeof (p as { text?: unknown }).text === 'string' && /text$/.test(String((p as { type?: unknown }).type ?? 'text')) ? (p as { text: string }).text : '')).join('');
-  return '';
-}
-
-/** A timestamp in seconds, milliseconds or ISO form, as milliseconds. */
-function toMs(v: unknown): number | undefined {
-  if (typeof v === 'number' && Number.isFinite(v)) return v > 1e12 ? Math.round(v) : Math.round(v * 1000);
-  if (typeof v === 'string' && v) { const n = Date.parse(v); if (Number.isFinite(n)) return n; const f = Number(v); if (Number.isFinite(f)) return toMs(f); }
-  return undefined;
-}
-
 /**
  * Turns the transcript body of GET /api/sessions/{id}/messages into turns. The docs do not give the exact body, so this accepts a bare
- * array or an object holding it (`messages`, `data`, `items`), role `user` and `assistant` only, text content only; tool results, system
- * prompts and assistant messages that are only tool calls are skipped, and consecutive assistant messages (text around tool calls)
- * join into one turn, which is how the hub stores a run's text.
+ * array or an object holding it (`messages`, `data`, `items`); the row rules are in `rowsToTurns`.
  */
-export function hermesTurns(body: unknown): (ChatTurn & { ts?: number })[] {
-  const list = Array.isArray(body) ? body : body && typeof body === 'object' ? ((body as Record<string, unknown>).messages ?? (body as Record<string, unknown>).data ?? (body as Record<string, unknown>).items) : undefined;
-  const turns: (ChatTurn & { ts?: number })[] = [];
-  for (const m of Array.isArray(list) ? list : []) {
-    if (!m || typeof m !== 'object') continue;
-    const r = m as Record<string, unknown>, role = r.role;
-    if (role !== 'user' && role !== 'assistant') continue;
-    const text = contentText(r.content);
-    if (!text.trim()) continue;
-    const ts = toMs(r.timestamp ?? r.created_at ?? r.createdAt ?? r.ts);
-    const prev = turns.at(-1);
-    if (role === 'assistant' && prev?.role === 'assistant') prev.text += text;
-    else turns.push({ role, text, ...(ts ? { ts } : {}) });
-  }
-  return turns;
+export function hermesTurns(body: unknown): TimedTurn[] {
+  const o = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
+  return rowsToTurns(Array.isArray(body) ? body : o ? (o.messages ?? o.data ?? o.items) : undefined);
 }
 
 export const hermes: ConnectorFactory = (agent: AgentConfig): Connector => {

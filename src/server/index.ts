@@ -567,7 +567,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       json(res, 500, { error: String((err as Error).message ?? err) });
     }
   });
-  server.on('close', () => { auto.stop(); clearInterval(pruneTimer); });
+  server.on('close', () => { auto.stop(); clearInterval(pruneTimer); for (const c of connectors.values()) c.close?.(); });
   return { server, store };
 }
 

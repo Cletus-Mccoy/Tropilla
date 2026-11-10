@@ -39,6 +39,8 @@ export interface Connector {
    * in the agent can be shown in the hub. Optional: connectors where the hub resends the history have nothing to read back.
    */
   transcript?(threadId: string, signal?: AbortSignal): Promise<AgentTranscript>;
+  /** Release long-lived resources (a WebSocket) when the hub shuts down. */
+  close?(): void;
 }
 
 export type AgentConfig = {

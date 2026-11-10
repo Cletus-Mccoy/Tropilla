@@ -12,6 +12,11 @@ export const CONNECTOR_INFO: Record<string, { label: string; streams: string[]; 
     streams: ['text', 'reasoning', 'tool progress', 'usage'],
     note: 'With session: true Hermes keeps its own memory per chat and the hub reads back what was typed elsewhere.',
   },
+  openclaw: {
+    label: 'OpenClaw gateway (WebSocket)',
+    streams: ['text', 'tool calls and results', 'usage if the gateway sends it'],
+    note: 'Without a WebSocket url it falls back to the OpenAI-compatible route (final text only). With one, what was typed in OpenClaw itself is read back into the chat.',
+  },
   demo: {
     label: 'Built-in demo agent',
     streams: ['text', 'reasoning', 'tool calls', 'tables and code'],

@@ -2,6 +2,11 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.8.3
+
+- **OpenClaw over its Gateway WebSocket** ([docs/SYNC.md](docs/SYNC.md#openclaw-083)): agent type `openclaw` with `url` and the gateway token. Live tool calls and results, usage when sent, Stop through `chat.abort`, and read-back of what was typed in OpenClaw itself (`chat.history`) with the same no-duplicates, from-agent tag, undo and session-gone behaviour as Agent Zero and Hermes. Without `url` it falls back to the OpenAI-compatible route, so existing setups are unchanged. Device pairing needs a `deviceModule` (the signing scheme is not public). Built against a fake gateway; the live capture checks the open points listed in SYNC.md.
+- Connectors can release resources on shutdown (`close`), and `tools/capture-hermes.ts` is a read-only live check of the Hermes sessions API (throwaway session, shapes only).
+
 ## 0.8.2
 
 - **Test connection with a reasoning model:** the Wrangler test used to fail with "answered without a message" when the model spent its 8 tokens thinking. It now allows 256 tokens, and a reply that is only reasoning (or cut off by the limit) counts as a working connection ("the model answered with reasoning only, which is fine for a connection test"): the test is about the key and the URL.

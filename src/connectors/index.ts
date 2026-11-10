@@ -4,6 +4,7 @@ import { agentZero } from './agent-zero.ts';
 import { demo } from './demo.ts';
 import { hermes } from './hermes.ts';
 import { openaiCompat } from './openai-compat.ts';
+import { openclaw } from './openclaw-ws.ts';
 
 /**
  * Built-in connector registry. Out-of-tree connectors are loaded by the server from
@@ -13,5 +14,6 @@ export const builtinConnectors: Record<string, ConnectorFactory> = {
   'openai-compat': openaiCompat,
   hermes,
   'agent-zero': agentZero,
+  openclaw,
   demo,
 };

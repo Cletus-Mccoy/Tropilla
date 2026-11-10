@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.8.0
+
+- **Hermes read-through sync** ([docs/SYNC.md](docs/SYNC.md#hermes-080)): with `"session": true` on a Hermes agent the hub thread id is the Hermes session (`X-Hermes-Session-Id`), only the new message is sent, and what was typed elsewhere is read back from `GET /api/sessions/{id}/messages` into the chat: no duplicates, tagged from agent with its times, undoable, append-only. A deleted session shows the "no longer exists" line with Start fresh; a session owned by another surface (409) is reported and nothing is imported. A chat that was hub-sent before gets its history sent once. Built against fixtures and a fake server; the live capture checks the open points listed in SYNC.md.
+
 ## 0.7.7
 
 - **One centre line:** the hero, the messages and the composer now share the same centre axis. The New chat button no longer takes space in the composer row (it was shifting the composer left by half its width): on wide screens it sits out of the flow in a symmetric side gutter, centred on the composer row; on a phone it floats just above the composer on the right. A scrollbar no longer moves the messages off the axis (`scrollbar-gutter`). The browser test asserts the centres are within 2 px.

@@ -10,6 +10,7 @@ export const CONNECTOR_INFO: Record<string, { label: string; streams: string[]; 
   hermes: {
     label: 'Hermes API server',
     streams: ['text', 'reasoning', 'tool progress', 'usage'],
+    note: 'With session: true Hermes keeps its own memory per chat and the hub reads back what was typed elsewhere.',
   },
   demo: {
     label: 'Built-in demo agent',

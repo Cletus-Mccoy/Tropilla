@@ -4,7 +4,7 @@ import type { HubEventBody } from './events.ts';
 export type ChatTurn = { role: 'user' | 'assistant'; text: string };
 
 /** The agent's own record of a conversation, for read-through sync: `exists` is false when the agent has no such session any more. */
-export type AgentTranscript = { exists: boolean; turns: { role: 'user' | 'assistant'; text: string; /** ms since the epoch, when the agent says */ ts?: number }[] };
+export type AgentTranscript = { exists: boolean; /** Set when the session exists but cannot be read from here (for example owned by another surface); nothing is imported and the reason is shown. */ unavailable?: string; turns: { role: 'user' | 'assistant'; text: string; /** ms since the epoch, when the agent says */ ts?: number }[] };
 
 export type RunInput = {
   threadId: string;

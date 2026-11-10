@@ -1055,9 +1055,10 @@ async function syncChat(manual) {
     const r = await api(`/api/threads/${id}/sync`, { method: 'POST' }); if (id !== threadId) return;
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { if (manual) showSync(`Could not read from the agent: ${j.error || r.status}`); return; }
-    syncGone = j.status === 'gone';
+    syncGone = j.status === 'gone' || j.status === 'unavailable'; // nothing more to learn by polling
     if (j.status === 'imported') { syncBatch = j.batch; showSync(`Continued in the agent: ${j.imported} message${j.imported === 1 ? '' : 's'} added from it.`, { undo: true }); refreshThreads(); }
-    else if (syncGone) showSync('The agent session no longer exists or was reset. This transcript is kept here.', { fresh: true });
+    else if (j.status === 'unavailable') { if (manual) showSync(`Cannot read this session: ${j.reason}.`); }
+    else if (j.status === 'gone') showSync('The agent session no longer exists or was reset. This transcript is kept here.', { fresh: true });
     else if (manual) showSync('Already up to date with the agent.');
   } finally { $('syncbtn').classList.remove('spin'); }
 }

@@ -302,6 +302,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         syncing.add(id);
         try {
           const t = await c.transcript(id);
+          if (t.unavailable) return json(res, 200, { supported: true, status: 'unavailable', imported: 0, reason: t.unavailable });
           const r = reconcile(store.history(id), t, store.syncIgnored(id));
           let imported = 0, batch: number | undefined;
           if (r.status === 'missing' && r.missing.length) {

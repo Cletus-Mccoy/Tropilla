@@ -23,11 +23,24 @@ Limits, on purpose: only turns **after** the last turn the hub already has are i
 | --- | --- | --- |
 | `agent-zero` | Agent-held (`history: "none"`, the context is the hub thread id) | **Implemented** as above. |
 | `openai-compat` (also LiteLLM, vLLM, OpenAI) | **Hub-sent every turn**: the hub resends its own transcript | Nothing to read back. Continuing the same conversation in another client is invisible to the hub and harmless: the hub's next turn is built from its own transcript. |
-| `hermes` | The hub resends its transcript (default `history: "full"`) | Not implemented. Hermes' API server documents a sessions API (`GET /api/sessions/{session_id}/messages`, behind the server key) that would allow it once the hub tracks a Hermes session id ([docs](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server)); that needs a per-thread session mapping first, so it is left for when a Hermes chat is switched to an agent-held session. |
+| `hermes` | Hub-sent by default. With **`session: true`** it is agent-held: the hub thread id is the Hermes session id | **Implemented (0.8.0)** with `session: true`; see "Hermes" below. |
 | OpenClaw | Today through `openai-compat` (hub-sent) | Not implemented. OpenClaw exposes `chat.history` over its WebSocket gateway ([docs](https://docs.openclaw.ai/gateway/clients)), and the hub has no WebSocket connector yet; the read-back comes with that connector. |
 | `demo` | Built in | Nothing to read back. |
 
 `GET /api/agents` reports `canSync` per agent; `POST /api/threads/:id/sync` runs one sync (`status`: `in-sync`, `imported`, `gone`, `busy`; `imported`: the number of turns added) and `POST /api/threads/:id/sync/undo {batch}` undoes an import. A connector opts in by implementing `transcript(threadId)` (see `src/core/connector.ts`).
+
+## Hermes (0.8.0)
+
+Set `"session": true` in the Hermes agent's options. Then:
+
+- Every request carries `X-Hermes-Session-Id: <hub thread id>` (the API server never remaps an explicit id) and only the **new message** is sent; Hermes holds the history. There is no mapping table: the thread id is the session id, as the context is for Agent Zero.
+- A chat that already has hub history but no Hermes session yet (it was hub-sent before) sends its history **once**, on its next turn, so nothing is lost when session mode is switched on. The check is one `GET` per chat, once.
+- Read-back is `GET /api/sessions/{id}/messages` with the agent's key, through the same `reconcile`, UI and tests as Agent Zero: content-matched, no duplicates, tagged from agent with the message times when the body has them, undoable, append-only.
+- **Defensive about what the docs leave open:** the body may be a bare array or wrapped (`messages`, `data`, `items`); only `user` and `assistant` messages with text are read (a part array of `text` or `output_text` parts is joined), tool results, system prompts and tool-call-only messages are skipped, consecutive assistant messages join into one turn, timestamps may be seconds, milliseconds or ISO strings.
+- **404 or 410** means the session is gone (Hermes retires a deleted id): the "session no longer exists" line with Start fresh. **409** (a session owned by another surface: CLI, TUI, messaging) is reported as "Cannot read this session: ...", nothing is imported, nothing is lost, and polling stops for that chat.
+- Not verified against a live server yet (fixtures and a fake server only): the exact body shape, whether a session created through the API shows messages typed in the CLI, whether the list is paged. These are the first things to check at the live capture.
+
+What is exact: the text, the order, and the message times when Hermes reports them. Tokens stay as for `openai-compat` (exact with `streamUsage: true`, else estimated).
 
 ## Hermes and OpenClaw plan
 

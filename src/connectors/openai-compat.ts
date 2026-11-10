@@ -18,7 +18,13 @@ export type NamedEventHandler = (msg: SseMessage) => HubEventBody[] | undefined;
 
 export const openaiCompat: ConnectorFactory = (agent: AgentConfig): Connector => makeOpenaiCompat(agent);
 
-export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHandler): Connector {
+/**
+ * Agent-held session over chat completions: the hub sends only the new message plus a header that names the session (the hub thread id),
+ * and sends its own history once, on the first turn, when `needsSeed` says the agent has no such session yet.
+ */
+export type SessionMode = { header: string; needsSeed: (threadId: string, signal: AbortSignal) => Promise<boolean> };
+
+export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHandler, session?: SessionMode): Connector {
   const o = agent.options;
   const baseUrl = String(o.baseUrl ?? '').replace(/\/$/, '');
   const model = String(o.model ?? agent.id);
@@ -27,8 +33,9 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
 
   return {
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
+      const seed = !session || (input.history.length > 0 && (await session.needsSeed(input.threadId, input.signal)));
       const messages = [
-        ...input.history.map((t) => ({ role: t.role, content: t.text })),
+        ...(seed ? input.history.map((t) => ({ role: t.role, content: t.text })) : []),
         { role: 'user', content: input.message },
       ];
       const res = await fetch(`${baseUrl}/chat/completions`, {
@@ -38,6 +45,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
           'content-type': 'application/json',
           ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
           ...((o.headers as Record<string, string> | undefined) ?? {}),
+          ...(session ? { [session.header]: input.threadId } : {}),
         },
         body: JSON.stringify({ model, messages, stream: true, ...(o.streamUsage === true ? { stream_options: { include_usage: true } } : {}) }),
       });

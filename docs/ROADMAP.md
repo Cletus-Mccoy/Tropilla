@@ -135,7 +135,7 @@ Also in this phase:
 - [ ] CI on a public forge: tests, typecheck, container scan, release workflow.
 - [ ] Browser tests for the UI (login, switch chats, stream a run against a fake agent).
 - [ ] **Agent-side sync for Hermes and OpenClaw (0.8)**: **blocks the public announcement**, because they are the agents most people will connect. Plan and unknowns in [SYNC.md](SYNC.md#hermes-and-openclaw-plan).
-  - Hermes: a session mapping (hub thread to Hermes session id) and read-back of messages typed elsewhere.
+  - Hermes: **built in 0.8.0** (the hub thread id is the Hermes session id, read-back of messages typed elsewhere); live capture pending.
   - OpenClaw: a WebSocket connector for the Gateway (handshake, roles and scopes, device pairing as Paperclip does) with tool visibility and read-back.
   - Parity with the Agent Zero sync: no duplicates, the from-agent marker, an explicit session-deleted state, undo.
   - A connector page per agent saying what is exact (history, tokens, tools, timestamps) and what is not.

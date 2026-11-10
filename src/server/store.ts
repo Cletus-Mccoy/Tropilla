@@ -174,7 +174,10 @@ export class Store {
   }
 
   private putDoc(threadId: string, ref: string, p: Pending): void {
-    const text = (p.name ? `${p.name} ` : '') + p.text;
+    // What is searchable is what is read: an assistant text that is an Agent Zero heading/content wrapper is indexed unwrapped, whichever way the message was closed (it
+    // may have been cut off by a stop or a failed run, with no TEXT_MESSAGE_END).
+    const secs = p.kind === 'assistant' ? unwrapHeading(p.text) : null;
+    const text = (p.name ? `${p.name} ` : '') + (secs ? sectionsToText(secs) : p.text);
     if (!text.trim()) return;
     this.db
       .prepare(

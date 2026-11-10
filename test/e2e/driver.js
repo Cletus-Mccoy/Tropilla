@@ -332,6 +332,31 @@
       await waitFor('the default again', () => !agents[0].custom.color && agents[0].name === 'Demo agent');
       key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
     });
+    await step('Agent Zero heading/content JSON never shows raw: replayed through the real renderer (messages, tool results, nested, list content, truncated, very long)', async () => {
+      newChat(); await waitFor('a clean page', () => !!document.querySelector('#msgs .hero'));
+      $('msgs').replaceChildren();
+      let seq = 1; const ev = (e) => render({ ...e, seq: seq++, runId: 'w', ts: Date.now() });
+      const wrap = (heading, content) => JSON.stringify({ heading, content });
+      const nested = wrap('Running the report', wrap('report.py', 'rows: 42\nwarnings: none'));
+      const long = wrap('Big output', 'line of output\n'.repeat(20000));
+      ev({ type: 'USER_MESSAGE', text: 'go' }); ev({ type: 'RUN_STARTED' });
+      const msg = (id, text) => { ev({ type: 'TEXT_MESSAGE_START', messageId: id, role: 'assistant' }); ev({ type: 'TEXT_MESSAGE_SNAPSHOT', messageId: id, text }); ev({ type: 'TEXT_MESSAGE_END', messageId: id }); };
+      msg('a', wrap('Summary', 'All done.\nSecond line.'));
+      msg('b', nested);
+      msg('c', wrap('Files', ['alpha.txt', 'bravo.txt']));
+      ev({ type: 'TEXT_MESSAGE_START', messageId: 'd', role: 'assistant' }); ev({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'd', delta: '{"heading":"Still wri","content":"half a sen' }); // cut off, as a stop leaves it
+      const tool = (id, name, result) => { ev({ type: 'TOOL_CALL_START', toolCallId: id, name }); ev({ type: 'TOOL_CALL_RESULT', toolCallId: id, content: result }); ev({ type: 'TOOL_CALL_END', toolCallId: id }); };
+      tool('t1', 'terminal', wrap('terminal', 'total 8\ndrwxr-xr-x 2 root root'));            // a result stored before the connector unwrapped it
+      tool('t2', 'code', nested); tool('t3', 'list', JSON.stringify([{ heading: 'A', content: 'one' }, { heading: 'B', content: 'two' }]));
+      const t0 = Date.now(); msg('e', long); const ms = Date.now() - t0;
+      ev({ type: 'RUN_FINISHED' });
+      for (const d of document.querySelectorAll('#msgs details.tool')) d.open = true; // the tool-call details panel
+      const shown = $('msgs').innerText;
+      if (/"heading"\s*:|"content"\s*:|\\n|\\"/.test(shown)) throw new Error('raw wrapper JSON or escapes are visible: ' + shown.match(/.{0,40}("heading"|"content"|\\n|\\").{0,40}/)?.[0]);
+      for (const want of ['All done.', 'Second line.', 'alpha.txt', 'bravo.txt', 'warnings: none', 'report.py', 'Still wri', 'half a sen', 'drwxr-xr-x', 'one', 'two', 'line of output']) if (!shown.includes(want)) throw new Error('the readable text is missing: ' + want);
+      if (ms > 3000) throw new Error('a very long output took ' + ms + ' ms to show');
+      newChat();
+    });
     await step('the logo is a home link: a click opens the start state, closes modals and leaves the chat alone', async () => {
       const home = $('home');
       if (home.tagName !== 'A' || home.getAttribute('href') !== '/' || home.getAttribute('aria-label') !== 'Tropilla home') throw new Error('the logo is not an anchor to / labelled Tropilla home');

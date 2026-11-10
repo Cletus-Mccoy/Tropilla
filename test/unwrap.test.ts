@@ -10,6 +10,14 @@ import { sectionsToText, unwrapHeading } from '../src/core/unwrap.ts';
 const SAMPLE =
   '{"heading":"Writing /tmp/ncm_work/w10-3/gen.py","content":"/tmp/ncm_work/w10-3/gen.py written 22 lines\\n>>>\\n 1 S = 909368\\n 2 def rnd(n):\\n 3 global S\\n 4 S = (S * 1103515245 + 12345) % 2147483648\\n 5 return (S >> 8) % n\\n 6 import os\\n 7 D = \\"/tmp/ncm_work/w10-3/logs\\"\\n 8 os.makedirs';
 
+// Shapes the real path can produce that the first version did not cover (0.9.5): a wrapper inside a wrapper, content that is a list or an object, a stray
+// object in a list. Each used to show raw JSON somewhere.
+const NESTED = JSON.stringify({ heading: 'outer', content: JSON.stringify({ heading: 'inner', content: 'deep\nlines' }) });
+const LISTED = JSON.stringify({ heading: 'Files', content: ['a.txt', 'b.txt'] });
+const OBJ = JSON.stringify({ heading: 'Result', content: { ok: true, n: 2 } });
+const STRAY = JSON.stringify([{ heading: 'A', content: 'a' }, { status: 'done', code: 0 }]);
+const EDGES = [NESTED, LISTED, OBJ, STRAY, '{"heading":"Files","content":["a.txt","b', '{"heading":"R","content":{"ok":tr', '[{"heading":"A","content":"a"},{"status":"do', JSON.stringify({ heading: 'H', content: JSON.stringify([{ a: 1 }]) })];
+
 test('the streamed A0 sample is unwrapped into a heading and real text', () => {
   const secs = unwrapHeading(SAMPLE);
   assert.ok(secs && secs.length === 1);
@@ -84,6 +92,7 @@ test('the web copy gives the same answers as the server module', () => {
     JSON.stringify(JSON.stringify({ heading: 'H', content: 'x' })), '{"heading":"H","content":"caf\\u00', '{"heading":"Writing x"', '{"heading":"Writ',
     'prose {"heading":"a","content":"b"}', '{"heading":"a","content":"b"} tail', '{"title":"a"}', '', 'plain', '["a"]', '[{"heading":"a","content":"b"},',
   ];
+  corpus.push(...EDGES);
   for (const c of corpus) {
     assert.deepEqual(JSON.parse(JSON.stringify(web.unwrapHeading(c))), unwrapHeading(c), `mismatch for ${c.slice(0, 40)}`);
   }
@@ -97,4 +106,22 @@ test('web: raw heading/content text becomes a bold heading plus a code block, ot
   assert.ok(md.endsWith('\n```'));
   assert.equal(web.unwrapMd('Just *text*'), 'Just *text*');
   assert.equal(web.unwrapMd('{"heading":"Done","content":"All good."}'), '**Done**\n\nAll good.');
+});
+
+test('no layer shows as raw JSON: nested wrappers, list or object content, and a stray list item read as text; unfinished ones wait', () => {
+  assert.equal(sectionsToText(unwrapHeading(NESTED)!), 'outer\ninner\ndeep\nlines', 'the inner wrapper is unwrapped too, both headings kept');
+  assert.deepEqual(unwrapHeading(LISTED), [{ heading: 'Files', content: 'a.txt\nb.txt' }], 'a list of strings becomes lines');
+  assert.deepEqual(unwrapHeading(OBJ), [{ heading: 'Result', content: '{\n  "ok": true,\n  "n": 2\n}' }], 'an object becomes indented JSON, not an escaped line');
+  assert.deepEqual(unwrapHeading(STRAY), [{ heading: 'A', content: 'a' }, { heading: '', content: '{\n  "status": "done",\n  "code": 0\n}' }]);
+  assert.deepEqual(unwrapHeading('{"heading":"Files","content":["a.txt","b'), [{ heading: 'Files', content: '' }], 'an unfinished list shows only the heading until it completes');
+  assert.deepEqual(unwrapHeading('[{"heading":"A","content":"a"},{"status":"do'), null, 'an unfinished stray item: wait (the text shows as it is until it can be read)');
+  assert.equal(unwrapHeading('{"heading":"a","content":5}'), null, 'a bare number is still not our shape');
+  assert.equal(sectionsToText(unwrapHeading(JSON.stringify({ heading: 'H', content: JSON.stringify([{ a: 1 }]) }))!), 'H\n[{"a":1}]', 'content that is JSON text of something else stays as text');
+});
+
+test('a very long output unwraps quickly and completely (500 KB)', () => {
+  const big = 'x\n'.repeat(250_000), t0 = Date.now();
+  const s = unwrapHeading(JSON.stringify({ heading: 'H', content: big }))!;
+  assert.equal(s[0]!.content.length, big.length); assert.ok(Date.now() - t0 < 1000, 'under a second');
+  assert.equal(web.unwrapMd(JSON.stringify({ heading: 'H', content: big })).length > big.length, true);
 });

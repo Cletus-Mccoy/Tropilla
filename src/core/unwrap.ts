@@ -9,7 +9,7 @@
 
 export type Section = { heading: string; content: string };
 
-type Val = { kind: 'string'; value: string } | { kind: 'other' };
+type Val = { kind: 'string'; value: string } | { kind: 'other'; raw: string };
 
 /** Decode a JSON string body starting at s[i] (just after the opening quote). An unfinished tail is dropped. */
 function readString(s: string, i: number): { value: string; end: number; closed: boolean } {
@@ -68,6 +68,7 @@ function readObject(s: string, i: number): { obj: Record<string, Val>; end: numb
       // number, boolean, null, or a nested value: skip to the next top-level comma or closing brace
       let depth = 0;
       let inStr = false;
+      const from = i;
       for (; i < s.length; i++) {
         const c = s[i]!;
         if (inStr) {
@@ -78,7 +79,7 @@ function readObject(s: string, i: number): { obj: Record<string, Val>; end: numb
         else if ((c === '}' || c === ']') && depth > 0) depth--;
         else if ((c === ',' || c === '}') && depth === 0) break;
       }
-      obj[key.value] = { kind: 'other' };
+      obj[key.value] = { kind: 'other', raw: s.slice(from, i).trim() };
     }
   }
 }
@@ -89,7 +90,27 @@ const sectionOf = (obj: Record<string, Val>, closed: boolean): Section | null =>
   const c = obj.content;
   if (!h || h.kind !== 'string') return null;
   if (!c) return closed ? null : { heading: h.value, content: '' };
-  return c.kind === 'string' ? { heading: h.value, content: c.value } : null;
+  if (c.kind === 'string') return { heading: h.value, content: c.value };
+  // content that is a list or an object (not a string): readable text, never raw JSON. A list of strings becomes lines; anything else, indented JSON.
+  // Still being streamed (unparseable yet) it shows as empty until it completes. A bare number or boolean is not our shape.
+  try {
+    const v: unknown = JSON.parse(c.raw);
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return { heading: h.value, content: v.join('\n') };
+    if (v && typeof v === 'object') return { heading: h.value, content: JSON.stringify(v, null, 2) };
+    return null;
+  } catch { return closed ? null : { heading: h.value, content: '' }; }
+};
+
+/** A closed list item that is not a heading/content pair (a stray object): its indented JSON as a section without a heading, so the list still reads. */
+const strayItem = (s: string, from: number, o: { end: number; closed: boolean }): Section | null => {
+  if (!o.closed) return null;
+  try { return { heading: '', content: JSON.stringify(JSON.parse(s.slice(from, o.end)), null, 2) }; } catch { return null; }
+};
+
+/** Content that is itself a wrapper (a tool whose output is the tool's own heading/content JSON): unwrapped once more, so no layer shows as raw JSON. */
+const deepen = (x: Section, depth: number): Section => {
+  const inner = unwrapHeading(x.content, depth + 1);
+  return inner ? { heading: x.heading, content: sectionsToText(inner, x.heading) } : x;
 };
 
 /**
@@ -107,6 +128,7 @@ export function unwrapHeading(text: string, depth = 0): Section[] | null {
   const list = s[0] === '[';
   if (!list && s[0] !== '{') return null;
   const sections: Section[] = [];
+  let real = 0; // list items that are genuine heading/content pairs: stray objects only read as part of a list that has some
   let i = list ? 1 : 0;
   for (;;) {
     while (i < s.length && /[\s,]/.test(s[i]!)) i++;
@@ -116,15 +138,17 @@ export function unwrapHeading(text: string, depth = 0): Section[] | null {
       break;
     }
     if (s[i] !== '{') return null;
-    const o = readObject(s, i);
-    const sec = sectionOf(o.obj, o.closed);
+    const from = i, o = readObject(s, i);
+    const own = sectionOf(o.obj, o.closed);
+    if (own) real++;
+    const sec = own ?? (list ? strayItem(s, from, o) : null);
     if (!sec) return null;
-    sections.push(sec);
+    sections.push(deepen(sec, depth));
     i = o.end;
     if (!list) break;
   }
   if (i < s.length && s.slice(i).trim()) return null; // trailing prose: not a pure wrapper
-  return sections.length ? sections : null;
+  return sections.length && (!list || real) ? sections : null;
 }
 
 /** Plain readable text for sections. The heading is left out when it is already shown as the tool name. */

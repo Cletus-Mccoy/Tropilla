@@ -31,7 +31,7 @@
   },
 
   "_managerExamples": {
-    "note": "The management LLM can also be set up from Settings, Management LLM (saved in the hub, no restart); that overrides this block. The key always comes from the environment variable named in apiKeyEnv.",
+    "note": "The Wrangler can also be set up from Settings, Wrangler (saved in the hub, no restart); that overrides this block. The key always comes from the environment variable named in apiKeyEnv.",
     "LiteLLM gateway (give the hub its own virtual key)": { "enabled": true, "baseUrl": "https://litellm.example.com/v1", "model": "small-model", "apiKeyEnv": "TROPILLA_MANAGER_KEY" },
     "OpenAI-compatible cloud": { "enabled": true, "baseUrl": "https://api.openai.com/v1", "model": "gpt-4o-mini", "apiKeyEnv": "TROPILLA_MANAGER_KEY" },
     "Local Ollama (no key)": { "enabled": true, "baseUrl": "http://host.docker.internal:11434/v1", "model": "llama3.2" }

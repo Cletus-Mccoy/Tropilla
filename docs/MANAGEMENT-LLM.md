@@ -1,10 +1,12 @@
-# Management LLM
+# The Wrangler (management LLM)
+
+In the Tropilla UI and docs the management LLM is called the **Wrangler**, after the madrina, the lead mare that keeps the tropilla together. Config keys, API paths and environment names are unchanged (`manager`, `TROPILLA_MANAGER_KEY`, `/api/manage/...`).
 
 An LLM connection the hub uses for its own housekeeping, separate from the agents you chat with. First use: grouping chats into projects. Later uses are listed below.
 
 ## Recommendation
 
-- **Not a connector.** Connectors run chats and stream events. The management LLM never runs a chat, has no tools and returns a suggestion. It has its own config block (`manager`) and its own interface in `src/core/manager.ts`, so nothing in the connector contract changes.
+- **Not a connector.** Connectors run chats and stream events. The Wrangler never runs a chat, has no tools and returns a suggestion. It has its own config block (`manager`) and its own interface in `src/core/manager.ts`, so nothing in the connector contract changes.
 - **OpenAI-compatible endpoint only.** `baseUrl` (with `/v1`), `model`, `apiKeyEnv`. With an LLM gateway such as LiteLLM, give the hub a **dedicated virtual key**, so its usage is visible and revocable on its own, and pick a small, cheap model rather than the big agent model.
 - **Key by reference.** The config holds the *name* of an env var (`apiKeyEnv`), never the key, and nothing key-like goes into the SQLite database. Your deployment supplies that env var, the same way it supplies the agent connectors' keys.
 - **Off by default.** No `manager` block, or `enabled: false`, means the routes answer 503 and the UI shows no management buttons. Nothing is sent anywhere until the owner turns it on.
@@ -39,12 +41,12 @@ API (all need the manager on, else 503): `GET/PUT /api/settings`, `POST /api/man
 
 ## Auto-organize (0.6.7)
 
-Optional, **off by default**, and only while the management LLM itself is enabled and ready. These are **preferences, not backend configuration**: a toggle and a confidence threshold (50 to 100 percent, default 90) at the top of the **Organize** view, saved on their own (`PUT /api/settings {auto: {autoOrganize, autoTitle, autoThreshold}}`; a Settings save never touches them, and Settings does not mention them). They stay disabled until the management LLM works.
+Optional, **off by default**, and only while the Wrangler itself is enabled and ready. These are **preferences, not backend configuration**: a toggle and a confidence threshold (50 to 100 percent, default 90) at the top of the **Organize** view, saved on their own (`PUT /api/settings {auto: {autoOrganize, autoTitle, autoThreshold}}`; a Settings save never touches them, and Settings does not mention them). They stay disabled until the Wrangler works.
 
 - **What it looks at:** chats with no project that nobody has decided for, that were not dismissed, that have at least one assistant reply and have been quiet for a few minutes (a chat with a run in progress is skipped). It asks the same `suggestProject` call as Organize, with the same data minimisation (title and the first turns, cut to the configured length).
 - **What it does:** if the answer is an **existing** project with a confidence at or above the threshold, it files the chat there. Everything below the threshold stays for the Organize modal. It **never creates a project**, never touches a chat that already has a project, and never re-sorts a chat the user moved or ungrouped by hand, dismissed in Organize, or undid.
 - **Bookkeeping per chat** (SQLite, migrated in place on start): `project_source` (`user`, `auto` or null), `auto_dismissed` and `auto_checked_seq` (the state of the chat when it was last asked about, so an unchanged chat is not asked again, also across restarts). Existing chats start as undecided; chats that already have a project are never candidates. Deleting a project makes the chats the worker filed eligible again; chats the user filed stay decided.
-- **Pace and safety:** one background call at a time, spaced by the manager's rate limit capped at 10 a minute, and it waits while an Organize job runs (an Organize job in turn asks for a moment while a background call is in flight). A failing endpoint is counted and backed off exponentially (30 seconds doubling to 15 minutes), not retried hot; a chat that fails three times is skipped until it changes. Switching the toggle off (or disabling the management LLM) stops the worker and drops the call in flight. On start, the backlog is worked through at the same gentle pace.
+- **Pace and safety:** one background call at a time, spaced by the manager's rate limit capped at 10 a minute, and it waits while an Organize job runs (an Organize job in turn asks for a moment while a background call is in flight). A failing endpoint is counted and backed off exponentially (30 seconds doubling to 15 minutes), not retried hot; a chat that fails three times is skipped until it changes. Switching the toggle off (or disabling the Wrangler) stops the worker and drops the call in flight. On start, the backlog is worked through at the same gentle pace.
 - **Visibility and undo:** an auto-sorted chat shows an **auto** marker on its sidebar row and in the chat header. The Organize modal has an **Auto-sorted** list (newest first) with reason, confidence and **Undo**; a short toast with Undo appears when something moves. Undo puts the chat back to No project and marks it dismissed so it is not sorted again; it refuses (409) when the user has moved the chat since. Every automatic move is kept in the `auto_moves` audit table (`GET /api/auto/moves`, `POST /api/auto/moves/:id/undo`).
 - **Organize modal ordering:** what still needs a decision is on top, newest processed first, so a new arrival is visible without scrolling; decided, failed and no-suggestion rows sit in a collapsed **Done (n)** group. A sticky header shows the progress bar and `To review: n · Done: m · Failed: k`; rows that arrive while you have scrolled down do not make the list jump, and a "jump to newest" hint appears instead. Dismiss in Organize is remembered by the hub (`PATCH /api/threads/:id {autoDismissed: true}`).
 
@@ -60,7 +62,7 @@ Optional, **off by default**: "Rename chats automatically" under Preferences at 
 
 ## Project proposals (0.7.3)
 
-Organize only moves chats into projects that exist, so on a fresh install it has nothing to offer. **Propose projects** (Organize tab) asks the management LLM to group the unsorted chats into new projects.
+Organize only moves chats into projects that exist, so on a fresh install it has nothing to offer. **Propose projects** (Organize tab) asks the Wrangler to group the unsorted chats into new projects.
 
 - **Input:** up to 40 unsorted chats (no project, nobody decided for them, at least one assistant reply), each as its title and first user turns cut to the configured length, plus the existing project names and the names of dismissed proposals. Nothing else is sent.
 - **Output:** proposals with a name (2 to 4 words), a one-line description and member chats with a confidence. Unknown ids, a chat in two proposals and members below the confidence threshold (Preferences) are dropped; a proposal with fewer than **three** members is not offered.

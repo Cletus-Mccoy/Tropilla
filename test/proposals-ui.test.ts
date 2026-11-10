@@ -25,5 +25,5 @@ test('Organize says what went wrong: a failed job and struggling automatic sorti
   assert.match(html, /chats could not be checked: \$\{job\.lastError/);
   assert.match(html, /resumed after a restart/);
   assert.match(html, /<div class="err" id="agErr" role="status" hidden><\/div>/);
-  assert.match(html, /Automatic sorting is struggling: \$\{a\.lastError\}/);
+  assert.match(html, /The Wrangler is struggling: \$\{a\.lastError\}/);
 });

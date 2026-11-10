@@ -49,3 +49,10 @@ test('the logo in the sidebar is a real link home that closes modals and starts 
   assert.match(html, /\.brand:focus-visible \{ outline:2px solid var\(--acc\)/);
   assert.match(html, /\$\('home'\)\.onclick = \(e\) => \{\n  if \(e\.button !== 0 \|\| e\.metaKey \|\| e\.ctrlKey \|\| e\.shiftKey \|\| e\.altKey\) return;\n  e\.preventDefault\(\); closeProjects\(\); closeSettings\(\); closeSearch\(\); fab\(false\); newChat\(\);/, 'modified clicks follow the href; a plain click goes home in place');
 });
+
+test('helper text that only states the obvious is gone from Settings, Projects and Organize', () => {
+  for (const gone of ['Saved in this hub; overrides the config file.', 'Agents this hub talks to.', 'Nothing is created until you accept.', 'Recent automatic moves', 'Pick an agent and a project', 'A project groups chats in the sidebar']) {
+    assert.ok(!html.includes(gone), `still there: ${gone}`);
+  }
+  assert.match(html, /'Not configured yet\.'/, 'state is kept');
+});

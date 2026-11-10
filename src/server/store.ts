@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { Stats } from './stats.ts';
 import type { ChatTurn } from '../core/connector.ts';
 import type { AnyStoredEvent } from '../core/events.ts';
 import { sectionsToText, unwrapHeading } from '../core/unwrap.ts';
@@ -61,6 +62,8 @@ export class Store {
   private db: DatabaseSync;
   /** False when this SQLite build has no FTS5: chats keep working, search answers 501. */
   readonly searchEnabled: boolean;
+  /** Generation stats and management LLM usage (numbers only). */
+  readonly stats: Stats;
   private pending = new Map<string, Map<string, Pending>>(); // threadId -> (message or tool call ref -> text so far)
 
   constructor(dataDir: string) {
@@ -107,6 +110,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, status TEXT NOT NULL, json TEXT NOT NULL, chats TEXT NOT NULL);
     `);
+    this.stats = new Stats(this.db);
     this.searchEnabled = this.initSearch();
     if (this.searchEnabled) this.backfillSearch();
   }

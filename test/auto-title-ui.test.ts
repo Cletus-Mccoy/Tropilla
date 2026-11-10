@@ -13,14 +13,14 @@ test('"Rename chats automatically" is a preference in the Organize view, saved w
   assert.match(sec, /Never overwrites a title you set\./, 'a one-line explanation');
   assert.ok(!/id="atOn"[^>]*checked/.test(sec), 'not checked in the markup');
   assert.match(html, /\$\('atOn'\)\.checked = !!mgr\.autoTitle/);
-  assert.match(html, /Renamed \$\{a\.renamed\}/, 'the section shows how many chats were renamed');
+  assert.match(html, /renamed \$\{a\.renamed\}/, 'the section shows how many chats were renamed');
 });
 
 test('the chat header has a Suggest title button, a suggestion bar and an auto-title marker with undo', () => {
-  assert.match(html, /<strong id="title"><\/strong><button id="sugbtn" class="ghost mini iconbtn" hidden aria-label="Suggest a title" title="Suggest a title \(asks the management LLM\)"><svg/, 'an icon right after the chat title, with a tooltip');
+  assert.match(html, /<strong id="title"><\/strong><button id="sugbtn" class="ghost mini iconbtn" hidden aria-label="Suggest a title" title="Suggest a title \(asks the Wrangler\)"><svg/, 'an icon right after the chat title, with a tooltip');
   assert.doesNotMatch(html, />Suggest title<\/button>/);
   assert.match(html, /<div id="sugbar" hidden><span id="sugtx"><\/span><button id="sugok" class="primary mini" hidden>Rename<\/button><button id="sugno" class="ghost mini">Dismiss<\/button><\/div>/);
-  assert.match(html, /<button id="autottl" class="autotag" hidden title="Named automatically\. Click to restore the previous title\.">auto title · undo<\/button>/);
+  assert.match(html, /<button id="autottl" class="autotag" hidden title="The Wrangler named this chat\. Click to restore the previous title\.">auto title · undo<\/button>/);
   assert.match(html, /\$\('autottl'\)\.hidden = !\(t && t\.titleSource === 'auto'\); \$\('sugbtn'\)\.hidden = !\(t && mgr\.ready\)/, 'only for an open chat; the button needs a working manager');
   assert.match(html, /async function suggestTitle\(\)[\s\S]*\/api\/manage\/suggest-title/);
   assert.match(html, /\$\('sugok'\)\.onclick = async \(\) =>[\s\S]*method: 'PATCH', body: JSON\.stringify\(\{ title: sugTitle \}\)/, 'applying a suggestion is a rename by the user');

@@ -10,7 +10,8 @@ import { readSse, type SseMessage } from '../core/sse.ts';
  * Agents that report progress inline in the text stream will show it as text
  * until a dedicated connector parses their markers.
  *
- * options: baseUrl (…/v1), model, apiKey | apiKeyEnv, headers?
+ * options: baseUrl (…/v1), model, apiKey | apiKeyEnv, headers?, streamUsage? (true asks the server for token usage in the stream, which
+ * makes the generation stats exact; off by default because a strict server may reject the extra field)
  */
 /** Maps a named SSE event (event: <name>) to hub events; return undefined to fall back to RAW. */
 export type NamedEventHandler = (msg: SseMessage) => HubEventBody[] | undefined;
@@ -38,7 +39,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
           ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
           ...((o.headers as Record<string, string> | undefined) ?? {}),
         },
-        body: JSON.stringify({ model, messages, stream: true }),
+        body: JSON.stringify({ model, messages, stream: true, ...(o.streamUsage === true ? { stream_options: { include_usage: true } } : {}) }),
       });
       if (!res.ok || !res.body) {
         throw new Error(`upstream ${res.status}: ${(await res.text()).slice(0, 300)}`);
@@ -69,10 +70,10 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
           const e = chunk.error;
           throw new Error(typeof e === 'string' ? e : `${e.type ?? 'error'}: ${e.message ?? JSON.stringify(e)}`);
         }
+        if (chunk.usage && typeof chunk.usage === 'object') yield { type: 'CUSTOM', name: 'usage', value: chunk.usage }; // with or without a delta in the same chunk
         const delta = chunk.choices?.[0]?.delta;
         if (!delta) {
-          if (chunk.usage) yield { type: 'CUSTOM', name: 'usage', value: chunk.usage };
-          else yield { type: 'RAW', source: 'openai-compat', data: chunk };
+          if (!chunk.usage) yield { type: 'RAW', source: 'openai-compat', data: chunk };
           continue;
         }
         const reasoning = delta.reasoning_content ?? delta.reasoning;

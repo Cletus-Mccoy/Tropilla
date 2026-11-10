@@ -47,9 +47,9 @@ docker compose up -d --build
 
 Edit `config.json`: delete the demo agent from `"agents"` (or keep it) and copy one object from `"_agentExamples"` into the list. There is one example for each connector type: `openai-compat` (any OpenAI-style endpoint, including a LiteLLM gateway, vLLM, Ollama or a cloud API), `hermes`, `agent-zero` and OpenClaw (through `openai-compat`). Put its key in `.env`; the config file never holds one: an option ending in `Env` (such as `"apiKeyEnv": "OPENAI_COMPAT_API_KEY"`) names the variable. Then `docker compose up -d` again. Settings, Connectors shows what each agent streams and whether it is reachable.
 
-### Turn on the management LLM (optional)
+### Turn on the Wrangler (optional)
 
-The hub can use a small LLM for housekeeping: suggest which project a chat belongs in, sort chats automatically, and give chats a short title. Set `TROPILLA_MANAGER_KEY` in `.env`, then open **Settings, Management LLM**, fill in the endpoint (`config.example.json` has three examples: a LiteLLM gateway, an OpenAI-compatible cloud and a local Ollama), the model and the variable name, press **Test connection** and **Save**. No restart is needed. You can also put it in the `"manager"` block of `config.json`. Everything it does is off until you switch it on, and it only ever suggests (automatic sorting and renaming have their own switches, with undo).
+The hub can use a small LLM, the Wrangler (also called the management LLM), for housekeeping: suggest which project a chat belongs in, sort chats automatically, and give chats a short title. Set `TROPILLA_MANAGER_KEY` in `.env`, then open **Settings, Wrangler**, fill in the endpoint (`config.example.json` has three examples: a LiteLLM gateway, an OpenAI-compatible cloud and a local Ollama), the model and the variable name, press **Test connection** and **Save**. No restart is needed. You can also put it in the `"manager"` block of `config.json`. Everything it does is off until you switch it on, and it only ever suggests (automatic sorting and renaming have their own switches, with undo).
 
 ## Built-in connectors
 
@@ -84,6 +84,6 @@ The hub holds credentials for your agents. It refuses to bind a non-loopback add
 
 ## Contributing
 
-Running a hub you care about: [docs/OPERATIONS.md](docs/OPERATIONS.md) (backup, restore, restarts, health).
+Running a hub you care about: [docs/OPERATIONS.md](docs/OPERATIONS.md) (backup, restore, restarts, health). What the stats under each reply mean: [docs/STATS.md](docs/STATS.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) (DCO sign-off), [SECURITY.md](SECURITY.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Third-party licences: [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md). Licensed under Apache-2.0.

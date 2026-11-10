@@ -83,7 +83,7 @@ test('organize is a modal that shows progress, lists suggestions and only applie
   assert.match(html, /\/api\/manage\/jobs\/\$\{job\.id\}\/cancel/);
   const close = between('const closeOrganize', 'function pollJob');
   assert.ok(!/cancel/.test(close), 'closing the window does not cancel');
-  const apply = html.match(/patchThread\(r\.threadId, r\.project\.id\)/g) ?? [];
+  const apply = html.match(/patchThread\(r\.threadId, r\.project\.id, 'organize'\)/g) ?? [];
   assert.equal(apply.length, 2, 'only the Accept button and Accept all move chats');
   assert.match(html, /x\.confidence >= thr/, 'accept all respects the threshold');
 });

@@ -45,7 +45,7 @@ test('every connector type has an example in config.example.json, and each one b
 
 test('config.example.json has three management LLM examples (gateway, cloud, local Ollama) and says Settings can do it too', () => {
   const m = example._managerExamples as Record<string, any>;
-  assert.match(String(m.note), /Settings, Management LLM/);
+  assert.match(String(m.note), /Settings, Wrangler/);
   const named = Object.entries(m).filter(([k]) => k !== 'note');
   assert.equal(named.length, 3);
   assert.ok(named.some(([k]) => /LiteLLM/.test(k)) && named.some(([k]) => /cloud/i.test(k)) && named.some(([k, v]) => /Ollama/.test(k) && !v.apiKeyEnv));
@@ -73,5 +73,5 @@ test('the README walks through the whole set-up', () => {
   assert.match(readme, /cp docker-compose\.example\.yml docker-compose\.yml\ncp config\.example\.json config\.json\ncp \.env\.example \.env/);
   assert.match(readme, /sed -i "s\/\^TROPILLA_TOKEN=\.\*\/TROPILLA_TOKEN=\$\(openssl rand -hex 24\)\/" \.env/);
   assert.match(readme, /docker compose up -d --build/);
-  for (const h of ['### Switch the demo agent for a real one', '### Turn on the management LLM (optional)']) assert.ok(readme.includes(h), h);
+  for (const h of ['### Switch the demo agent for a real one', '### Turn on the Wrangler (optional)']) assert.ok(readme.includes(h), h);
 });

@@ -27,20 +27,20 @@ test('the preferences save on their own (PUT /api/settings {auto}), never throug
   assert.match(html, /drawPrefs\(\); drawOrgNeeds\(\); drawJob\(\); pollJob\(\); drawAuto\(\);/, 'filled in when the Organize tab opens');
   assert.ok(!/const mgrForm = \(\) => \(\{[^}]*auto(Organize|Title|Threshold)/.test(html), 'the Settings form does not carry them');
   assert.match(html, /for \(const id of \['agOn', 'atOn', 'agThr'\]\) \$\(id\)\.disabled = !mgr\.ready;/, 'disabled until the management LLM works');
-  assert.match(html, /These need the management LLM\./);
-  assert.match(html, /Organizing needs the management LLM, which is set up in Settings\./, 'Organize may point to Settings when there is no manager');
+  assert.match(html, /These need the Wrangler\./);
+  assert.match(html, /Organizing needs the Wrangler, which is set up in Settings\./, 'Organize may point to Settings when there is no manager');
 });
 
 test('Settings is backend configuration only: it does not link to or mention projects or organizing', () => {
   const gm = between('<div id="gm"', '<div id="pm"');
   assert.ok(!/project|organi[sz]e|sort/i.test(gm), 'no mention of projects, organize or sorting in the Settings modal');
-  assert.match(html, /id="setbtn" class="navbtn" title="Settings: connectors and management LLM"/);
-  assert.match(gm, /A small LLM the hub uses for housekeeping\./);
+  assert.match(html, /id="setbtn" class="navbtn" title="Settings: connectors and the Wrangler"/);
+  assert.match(gm, /Management LLM: a small model the hub uses for housekeeping\./);
 });
 
 test('auto-sorted chats carry a small "auto" marker in the sidebar and in the chat header', () => {
   assert.match(html, /if \(t\.projectSource === 'auto'\) \{ const a = el\('span', 'autotag', 'auto'\);/);
-  assert.match(html, /<button id="autohdr" class="autotag" hidden title="Sorted into this project automatically/);
+  assert.match(html, /<button id="autohdr" class="autotag" hidden title="The Wrangler sorted this chat into this project/);
   assert.match(html, /\$\('autohdr'\)\.hidden = !\(t && t\.projectSource === 'auto'\)/);
   assert.match(html, /\.th \.t small span\.autotag \{ display:inline-block;/, 'the marker is inline, not a stretched row');
 });
@@ -57,13 +57,13 @@ test('the Organize modal lists recent automatic moves with reason, confidence an
 
 test('a short toast with Undo appears when the background sorter files a chat', () => {
   assert.match(html, /<div id="toasts" aria-live="polite">/);
-  assert.match(html, /async function pollAutoMoves\(\)[\s\S]*if \(autoSeen === null\) \{ autoSeen = moves\[0\]\?\.id \?\? 0; return; \}[\s\S]*toast\(`Sorted “\$\{m\.title\}” into \$\{m\.projectName\}`, 'Undo'/);
+  assert.match(html, /async function pollAutoMoves\(\)[\s\S]*if \(autoSeen === null\) \{ autoSeen = moves\[0\]\?\.id \?\? 0; return; \}[\s\S]*toast\(`Wrangler sorted “\$\{m\.title\}” into \$\{m\.projectName\}`, 'Undo'/);
   assert.match(html, /drawThreads\(\); pollAutoMoves\(\);/, 'checked on every refresh, and the first look only sets the baseline');
   assert.match(html, /#toasts \{ position:fixed; left:336px; bottom:calc\(var\(--foot-h, 78px\) \+ 26px\)/, 'above the composer, clear of the New chat button');
 });
 
 test('dismissing a suggestion in Organize is remembered by the hub, so automatic sorting leaves that chat alone', () => {
-  assert.match(html, /dismissed\.add\(r\.threadId\); api\(`\/api\/threads\/\$\{r\.threadId\}`, \{ method: 'PATCH', body: JSON\.stringify\(\{ autoDismissed: true \}\) \}\)/);
+  assert.match(html, /dismissed\.add\(r\.threadId\); api\(`\/api\/threads\/\$\{r\.threadId\}`, \{ method: 'PATCH', body: JSON\.stringify\(\{ autoDismissed: true, via: 'organize' \}\) \}\)/);
   assert.match(html, /!threadNow\(r\.threadId\)\.autoDismissed/, 'also after a reload');
 });
 

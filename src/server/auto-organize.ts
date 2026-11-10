@@ -145,7 +145,7 @@ export class AutoOrganizer {
         const projects = this.store.listProjects().map((p) => ({ id: p.id, name: p.name }));
         if (!projects.length) return true; // it never creates projects: nothing to do until there are some
         try {
-          const s = await manager.suggestProject({ title: t.title, turns: this.store.history(t.id).slice(0, 4), projects }, { signal: ac.signal });
+          const s = await manager.suggestProject({ title: t.title, turns: this.store.history(t.id).slice(0, 4), projects }, { signal: ac.signal, threadId: t.id });
           if (ac.signal.aborted || !this.on()) return false; // switched off while the call was in flight: drop the answer
           this.fails = 0;
           this.stats.checked++;
@@ -174,7 +174,7 @@ export class AutoOrganizer {
         if (!isPlaceholderTitle(t.title, turns.find((x) => x.role === 'user')?.text ?? '')) { this.store.markTitleChecked(t.id, t.lastSeq); continue; } // fine as it is: no model call
         const manager = this.deps.manager()!;
         try {
-          const s = await manager.suggestTitle({ title: t.title, turns }, { signal: ac.signal });
+          const s = await manager.suggestTitle({ title: t.title, turns }, { signal: ac.signal, threadId: t.id });
           if (ac.signal.aborted || !this.on() || !this.deps.settings().titles) return;
           this.fails = 0;
           this.stats.checked++;

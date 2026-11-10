@@ -79,7 +79,7 @@ export class Jobs {
   resumeInterrupted(store: Store, manager: Manager | undefined, ratePerMin = 30): void {
     const todo = this.interrupted; this.interrupted = [];
     for (const { job, chats } of todo) {
-      if (!manager) { job.status = 'cancelled'; job.finishedAt = Date.now(); job.lastError = 'the hub restarted and the management LLM is not set up, so the job was stopped'; store.saveJob(job, chats); continue; }
+      if (!manager) { job.status = 'cancelled'; job.finishedAt = Date.now(); job.lastError = 'the hub restarted and the Wrangler is not set up, so the job was stopped'; store.saveJob(job, chats); continue; }
       job.resumed = true;
       const projects = store.listProjects().map((p) => ({ id: p.id, name: p.name }));
       this.launch(job, chats, projects, store, manager, ratePerMin);
@@ -108,7 +108,7 @@ export class Jobs {
       const t = chats[i]!;
       if (ac.signal.aborted) break;
       try {
-        const s = await manager.suggestProject({ title: t.title, turns: store.history(t.id).slice(0, 4), projects }, { signal: ac.signal });
+        const s = await manager.suggestProject({ title: t.title, turns: store.history(t.id).slice(0, 4), projects }, { signal: ac.signal, threadId: t.id });
         job.results.push({ threadId: t.id, title: t.title, project: projects.find((p) => p.id === s.projectId) ?? null, confidence: s.confidence, reason: s.reason });
       } catch (err) {
         if (ac.signal.aborted) break;

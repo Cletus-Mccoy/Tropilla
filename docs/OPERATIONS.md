@@ -4,7 +4,7 @@ Short notes for running a hub you care about: where the data is, how to back it 
 
 ## Where the data is
 
-Everything the hub stores is one SQLite file, `hub.db`, in the data directory (`TROPILLA_DATA_DIR`, `/data` in the container, the `hub-data` volume in `docker-compose.example.yml`): chats and their event log, projects, settings, the search index, the audit logs of automatic moves and renames, proposals and Organize jobs. Configuration lives in `config.json` and `.env`, which are yours and not in the database. The management LLM key and the agent keys are never stored in the database; they come from environment variables.
+Everything the hub stores is one SQLite file, `hub.db`, in the data directory (`TROPILLA_DATA_DIR`, `/data` in the container, the `hub-data` volume in `docker-compose.example.yml`): chats and their event log, projects, settings, the search index, the audit logs of automatic moves and renames, proposals and Organize jobs. Configuration lives in `config.json` and `.env`, which are yours and not in the database. The Wrangler key and the agent keys are never stored in the database; they come from environment variables.
 
 **Chats contain whatever was pasted into them** (keys, documents). Treat the database file and its backups like the secrets they may hold.
 
@@ -32,13 +32,13 @@ To restore, stop the hub, replace `hub.db` in the data directory with the backup
 ## What a restart does
 
 - Detached agent runs stop with the process; the chat keeps what had been stored so far.
-- A **running Organize job** is stored after every chat. After a restart it carries on from the next chat (the list shows "resumed after a restart"); if the management LLM is no longer set up it is marked cancelled with the reason.
+- A **running Organize job** is stored after every chat. After a restart it carries on from the next chat (the list shows "resumed after a restart"); if the Wrangler is no longer set up it is marked cancelled with the reason.
 - Automatic sorting and renaming pick up their backlog on start when they were left on.
 
 ## Health
 
-`GET /healthz` (alias `/api/health`) answers without a token as soon as the server is up, so monitors and the container health check can use it. The Compose example declares a health check against it; `docker compose ps` shows `healthy`, and CI's quick start fails if it does not. It says the process is serving, not that agents or the management LLM are reachable: **Settings → Test connection** and the per-connector check cover those.
+`GET /healthz` (alias `/api/health`) answers without a token as soon as the server is up, so monitors and the container health check can use it. The Compose example declares a health check against it; `docker compose ps` shows `healthy`, and CI's quick start fails if it does not. It says the process is serving, not that agents or the Wrangler are reachable: **Settings → Test connection** and the per-connector check cover those.
 
-## Management LLM failures
+## Wrangler failures
 
-Calls to the management LLM time out after 30 s (`timeoutMs`) and are retried with an exponential back-off on timeouts, network errors, 429 and 5xx (`retries`, default 2, and `retryBaseMs`, default 500; the server's `Retry-After` is honoured up to 30 s). A wrong key (401/403) or URL (404) is not retried. Every failure is shown in words in the Organize tab (a failed job explains itself and the Preferences block says when automatic sorting is struggling), never as a silent "no suggestion".
+Calls to the Wrangler time out after 30 s (`timeoutMs`) and are retried with an exponential back-off on timeouts, network errors, 429 and 5xx (`retries`, default 2, and `retryBaseMs`, default 500; the server's `Retry-After` is honoured up to 30 s). A wrong key (401/403) or URL (404) is not retried. Every failure is shown in words in the Organize tab (a failed job explains itself and the Preferences block says when automatic sorting is struggling), never as a silent "no suggestion".

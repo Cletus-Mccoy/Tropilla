@@ -5,6 +5,7 @@
   const results = [];
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const shown = () => $('tobottom').classList.contains('show');
   const visible = (n) => !!n && !n.hidden && getComputedStyle(n).display !== 'none';
   async function waitFor(what, fn, ms = 20000) {
     const t0 = Date.now();
@@ -23,6 +24,12 @@
     try { await fn(); results.push({ name, ok: true }); } catch (e) { results.push({ name, ok: false, error: String(e && e.message || e) }); throw e; }
   };
 
+  async function setAutoScroll(on) { // the explicit switch lives in Settings → Usage, not on the chat surface
+    if (document.getElementById('autoscroll')) throw new Error('an Auto-scroll button is still on the chat surface');
+    $('setbtn').click(); await waitFor('Settings', () => visible($('gm'))); $('tabUse').click(); await waitFor('the Usage view', () => visible($('pUse')));
+    if ($('useScroll').checked !== on) $('useScroll').click();
+    key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
+  }
   async function newChat(message) { // the floating button, the card, Start chat, then the first message
     $('fabbtn').click();
     await waitFor('the New chat card', () => visible($('fabcard')));
@@ -36,6 +43,7 @@
   const distBottom = () => $('log').scrollHeight - $('log').scrollTop - $('log').clientHeight;
   const rect = (n) => n.getBoundingClientRect();
   const cy = (r) => (r.top + r.bottom) / 2;
+  const cx = (r) => (r.left + r.right) / 2;
   // The New chat button sits in the composer row: its vertical centre is the composer's, and it never overlaps Send or Go to bottom.
   const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30)))); // the footer height variable follows a ResizeObserver
   const checkLayout = (label) => {
@@ -45,14 +53,13 @@
     if (overlap(fab, send)) throw new Error(`${label}: the New chat button overlaps Send`);
     if (fab.right > innerWidth + 1 || fab.left < 0) throw new Error(`${label}: the New chat button is off screen`);
     const tb = $('tobottom');
-    for (const [name, n] of [['Go to bottom', tb], ['the follow toggle', $('autoscroll')]]) {
-      if (!visible(n)) continue; const r = rect(n);
-      if (overlap(fab, r)) throw new Error(`${label}: ${name} overlaps the New chat button`);
-      if (r.bottom > col.top + 1) throw new Error(`${label}: ${name} is not above the composer`);
-      if (r.right > innerWidth + 1 || r.left < 0) throw new Error(`${label}: ${name} is off screen`);
+    if (shown()) { // the one round "latest" button: centred over the composer column, just above it, clear of New chat and Send
+      const r = rect(tb);
+      if (Math.abs(cx(r) - cx(col)) > 6) throw new Error(`${label}: Go to bottom is not centred over the composer (${cx(r).toFixed(0)} vs ${cx(col).toFixed(0)})`);
+      if (r.bottom > col.top - 6 || r.bottom < col.top - 44) throw new Error(`${label}: Go to bottom is not just above the composer (${(col.top - r.bottom).toFixed(0)} px)`);
+      if (overlap(fab, r) || overlap(send, r)) throw new Error(`${label}: Go to bottom overlaps the New chat button or Send`);
+      if (r.right > innerWidth + 1 || r.left < 0) throw new Error(`${label}: Go to bottom is off screen`);
     }
-    if (visible(tb) && overlap(rect(tb), rect($('autoscroll')))) throw new Error(`${label}: Go to bottom overlaps the follow toggle`);
-    if (rect($('autoscroll')).left < rect($('tobottom')).right - 1 && visible(tb)) throw new Error(`${label}: Go to bottom is not left of the follow toggle`);
   };
   const scenario = new URLSearchParams(location.hash.slice(1)).get('scenario');
 
@@ -170,9 +177,27 @@
       if (getComputedStyle(title).textOverflow !== 'ellipsis' || bar.height > 70) throw new Error('the title does not truncate with an ellipsis, or the header grew');
       title.textContent = was; sug.hidden = true; chip.hidden = true;
     });
+    await step('a finished reply has ONE muted stats line, details on click, totals in the header, and one switch in Settings → Usage', async () => {
+      await newChat('say something short');
+      await waitFor('the stats line under the reply', () => document.querySelector('.turn.agent .gstat > summary'), 15000);
+      const line = document.querySelector('.turn.agent .gstat > summary');
+      if (!/\d/.test(line.textContent) || /undefined|NaN|null/.test(line.textContent)) throw new Error('the stats line is malformed: ' + line.textContent);
+      if (document.querySelectorAll('.turn.agent .gstat').length !== 1) throw new Error('more than one stats footer for one reply');
+      const d = document.querySelector('.turn.agent .gstat'); if (d.open) throw new Error('the details are open by default');
+      line.click(); if (!d.open || !/First output|Output tokens|Output size/.test(d.textContent)) throw new Error('the details do not open with the extra numbers');
+      line.click();
+      if (innerWidth > 760) { await waitFor('the header totals', () => visible($('tot'))); $('tot').click(); if ($('totpop').hidden || $('totpop').children.length > 5 || !$('totpop').children.length) throw new Error('the totals popover has no rows or more than 5'); $('tot').click(); }
+      $('setbtn').click(); await waitFor('Settings', () => visible($('gm'))); $('tabUse').click();
+      await waitFor('the Usage view', () => visible($('pUse')) && /replies?/.test($('useAgents').textContent));
+      if (/project|organi[sz]e|sort/i.test($('pUse').textContent)) throw new Error('the Usage view mentions projects or organizing');
+      $('useShow').click(); await waitFor('the stats line to hide', () => !visible(document.querySelector('.turn.agent .gstat')) && !visible($('tot')));
+      $('useShow').click(); await waitFor('the stats line to return', () => visible(document.querySelector('.turn.agent .gstat')));
+      key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
+    });
     await step('the logo is a home link: a click opens the start state, closes modals and leaves the chat alone', async () => {
       const home = $('home');
       if (home.tagName !== 'A' || home.getAttribute('href') !== '/' || home.getAttribute('aria-label') !== 'Tropilla home') throw new Error('the logo is not an anchor to / labelled Tropilla home');
+      if (!/^#t=/.test(location.hash)) { threads()[0].click(); await waitFor('a chat to open', () => /^#t=/.test(location.hash)); }
       const before = location.hash; if (!/^#t=/.test(before)) throw new Error('no chat is open to leave');
       $('projbtn').click(); await waitFor('the Projects modal', () => visible($('pm')));
       home.focus(); if (document.activeElement !== home) throw new Error('the logo cannot take keyboard focus');
@@ -188,9 +213,9 @@
       await newChat('give me a long answer');
       await waitFor('some streamed lines', () => text($('msgs')).includes('Step 30 of 60'));
       try { await waitFor('the view to settle on the latest line', () => distBottom() <= 5, 5000); } catch { throw new Error('auto-scroll on: the view is not pinned to the latest line (' + distBottom() + ' px away)'); } // the pin runs a frame after the text arrives
-      if (visible($('tobottom'))) throw new Error('Go to bottom is showing while the view is at the bottom');
+      if (shown()) throw new Error('Go to bottom is showing while the view is at the bottom');
       log.scrollTop = 0; log.dispatchEvent(new Event('scroll')); // the user scrolls up
-      await waitFor('Go to bottom to appear', () => visible($('tobottom')));
+      await waitFor('Go to bottom to appear', () => shown());
       const before = text($('msgs')).length;
       await waitFor('more lines to arrive', () => text($('msgs')).length > before + 120);
       if (log.scrollTop > 80) throw new Error('the view was dragged away from where the user scrolled to (auto-pause failed)');
@@ -199,19 +224,19 @@
       checkLayout('with Go to bottom showing');
       $('tobottom').click();
       await waitFor('the view to reach the bottom', () => distBottom() <= 5);
-      if (visible($('tobottom'))) throw new Error('Go to bottom stays after jumping');
+      if (shown()) throw new Error('Go to bottom stays after jumping');
       const n = text($('msgs')).length;
       await waitFor('further lines', () => text($('msgs')).length > n + 120);
       try { await waitFor('auto-scroll to follow the new lines', () => distBottom() <= 5); } catch { throw new Error('auto-scroll did not resume after Go to bottom'); } // a smooth glide may still be catching up on a loaded machine
       // the toggle: off keeps the view where it is, and it is remembered
-      $('autoscroll').click();
-      if ($('autoscroll').getAttribute('aria-pressed') !== 'false' || localStorage.getItem('autoScroll') !== '0') throw new Error('the toggle did not turn off and persist');
+      await setAutoScroll(false);
+      if (localStorage.getItem('autoScroll') !== '0') throw new Error('the preference did not turn off and persist');
       const m = text($('msgs')).length;
       await waitFor('more lines with auto-scroll off', () => text($('msgs')).length > m + 160);
       if (distBottom() < 80) throw new Error('auto-scroll off: the view still followed the stream');
-      await waitFor('Go to bottom to show', () => visible($('tobottom')));
-      $('autoscroll').click();
-      if ($('autoscroll').getAttribute('aria-pressed') !== 'true' || localStorage.getItem('autoScroll') !== '1') throw new Error('the toggle did not turn back on and persist');
+      await waitFor('Go to bottom to show', () => shown());
+      await setAutoScroll(true);
+      if (localStorage.getItem('autoScroll') !== '1') throw new Error('the preference did not turn back on and persist');
       $('tobottom').click(); await waitFor('the bottom', () => distBottom() <= 5);
       $('stop').click(); await waitFor('the run to end', () => !visible($('stop')));
     });

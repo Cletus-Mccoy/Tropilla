@@ -60,20 +60,24 @@ export class ManagerError extends Error {
 
 /** The error for an HTTP status from the management LLM. */
 export function statusError(status: number, retryAfter?: string | null): ManagerError {
-  if (status === 401 || status === 403) return new ManagerError('auth', `the management LLM refused the key (${status}): check the key variable in Settings`);
-  if (status === 404) return new ManagerError('not-found', 'the management LLM does not know this URL or model (404): check the base URL and model in Settings');
+  if (status === 401 || status === 403) return new ManagerError('auth', `the Wrangler refused the key (${status}): check the key variable in Settings`);
+  if (status === 404) return new ManagerError('not-found', 'the Wrangler does not know this URL or model (404): check the base URL and model in Settings');
   if (status === 408 || status === 429) {
     const s = Number(retryAfter);
-    return new ManagerError('rate-limit', `the management LLM is busy or rate limiting (${status})`, Number.isFinite(s) && s > 0 ? Math.min(30, s) * 1000 : undefined);
+    return new ManagerError('rate-limit', `the Wrangler is busy or rate limiting (${status})`, Number.isFinite(s) && s > 0 ? Math.min(30, s) * 1000 : undefined);
   }
-  if (status >= 500) return new ManagerError('upstream', `the management LLM had a server error (${status})`);
-  return new ManagerError('upstream', `the management LLM answered ${status}`);
+  if (status >= 500) return new ManagerError('upstream', `the Wrangler had a server error (${status})`);
+  return new ManagerError('upstream', `the Wrangler answered ${status}`);
 }
 
+/** One management LLM call, numbers only (no prompt or answer text); `estimated` when the endpoint reported no usage. */
+export type ManagerCall = { purpose: string; model: string; promptTokens: number; completionTokens: number; totalTokens: number; latencyMs: number; ok: boolean; estimated: boolean; threadId?: string };
+export type CallOpts = { signal?: AbortSignal; /** The chat this call is about, for the usage record. */ threadId?: string };
+
 export interface Manager {
-  proposeProjects(input: ProposeProjectsInput, opts?: { signal?: AbortSignal }): Promise<ProjectProposal[]>;
-  suggestProject(input: SuggestProjectInput, opts?: { signal?: AbortSignal }): Promise<ProjectSuggestion>;
-  suggestTitle(input: SuggestTitleInput, opts?: { signal?: AbortSignal }): Promise<{ title: string | null }>;
+  proposeProjects(input: ProposeProjectsInput, opts?: CallOpts): Promise<ProjectProposal[]>;
+  suggestProject(input: SuggestProjectInput, opts?: CallOpts): Promise<ProjectSuggestion>;
+  suggestTitle(input: SuggestTitleInput, opts?: CallOpts): Promise<{ title: string | null }>;
   /** A tiny round trip, to check the URL, key and model before anything real is sent. */
   ping(): Promise<{ model: string }>;
 }
@@ -113,7 +117,7 @@ export function managerKey(name: string | undefined, env: NodeJS.ProcessEnv = pr
   return env[name] ?? (name === DEFAULT_KEY_ENV ? env[DEPRECATED_KEY_ENV] : undefined);
 }
 
-export function makeManager(cfg: ManagerConfig, env = process.env): Manager | undefined {
+export function makeManager(cfg: ManagerConfig, env = process.env, onCall?: (c: ManagerCall) => void): Manager | undefined {
   if (cfg.enabled === false) return undefined;
   const base = cfg.baseUrl.replace(/\/$/, '');
   const key = managerKey(cfg.apiKeyEnv, env);
@@ -137,47 +141,57 @@ export function makeManager(cfg: ManagerConfig, env = process.env): Manager | un
       });
     } catch (err) {
       if (signal?.aborted) throw err; // the caller cancelled: not a failure
-      if (timeout.aborted) throw new ManagerError('timeout', `the management LLM did not answer within ${Math.round(ms / 1000)} s`);
-      throw new ManagerError('network', `could not reach the management LLM (${String((err as { cause?: { code?: string } }).cause?.code ?? (err as Error).message)}): check the base URL and that it is running`);
+      if (timeout.aborted) throw new ManagerError('timeout', `the Wrangler did not answer within ${Math.round(ms / 1000)} s`);
+      throw new ManagerError('network', `the Wrangler could not be reached (${String((err as { cause?: { code?: string } }).cause?.code ?? (err as Error).message)}): check the base URL and that it is running`);
     }
     if (!res.ok) throw statusError(res.status, res.headers.get('retry-after'));
-    let body: { model?: string; choices?: { message?: { content?: string } }[] };
-    try { body = (await res.json()) as typeof body; } catch { throw new ManagerError('bad-response', 'the management LLM did not return JSON: is the base URL an OpenAI-compatible /v1 endpoint?'); }
+    let body: { model?: string; usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }; choices?: { message?: { content?: string } }[] };
+    try { body = (await res.json()) as typeof body; } catch { throw new ManagerError('bad-response', 'the Wrangler did not return JSON: is the base URL an OpenAI-compatible /v1 endpoint?'); }
     const text = body.choices?.[0]?.message?.content;
-    if (typeof text !== 'string') throw new ManagerError('bad-response', 'the management LLM answered without a message: is the base URL an OpenAI-compatible /v1 endpoint?');
-    return { text, model: body.model ?? cfg.model };
+    if (typeof text !== 'string') throw new ManagerError('bad-response', 'the Wrangler answered without a message: is the base URL an OpenAI-compatible /v1 endpoint?');
+    return { text, model: body.model ?? cfg.model, usage: body.usage };
   }
 
-  /** One chat completion, retried with an exponential back-off (and the server's Retry-After) on timeouts, network errors, 429 and 5xx; never on a bad key or URL. */
-  async function complete(messages: { role: string; content: string }[], signal?: AbortSignal, extra: Record<string, unknown> = {}, maxRetries = retries) {
+  /** One chat completion, retried with an exponential back-off (and the server's Retry-After) on timeouts, network errors, 429 and 5xx; never on a bad key or URL. Recorded once, as numbers only. */
+  async function complete(purpose: string, messages: { role: string; content: string }[], opts: CallOpts = {}, extra: Record<string, unknown> = {}, maxRetries = retries) {
+    const t0 = Date.now();
+    const record = (ok: boolean, text = '', model = cfg.model, usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }) => {
+      if (!onCall) return;
+      const exact = typeof usage?.total_tokens === 'number' || (typeof usage?.prompt_tokens === 'number' && typeof usage?.completion_tokens === 'number');
+      const prompt = exact ? Number(usage?.prompt_tokens ?? 0) : Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4);
+      const completion = exact ? Number(usage?.completion_tokens ?? 0) : Math.ceil(text.length / 4);
+      const total = exact && typeof usage?.total_tokens === 'number' ? usage.total_tokens : prompt + completion;
+      try { onCall({ purpose, model, promptTokens: prompt, completionTokens: completion, totalTokens: total, latencyMs: Date.now() - t0, ok, estimated: !exact, ...(opts.threadId ? { threadId: opts.threadId } : {}) }); } catch { /* bookkeeping never breaks a call */ }
+    };
     for (let n = 0; ; n++) {
-      try { return await attempt(messages, signal, extra); }
+      try { const r = await attempt(messages, opts.signal, extra); record(true, r.text, r.model, r.usage); return r; }
       catch (err) {
-        if (signal?.aborted || !(err instanceof ManagerError) || !err.retryable || n >= maxRetries) throw err;
-        await sleep(err.retryAfterMs ?? retryBase * 2 ** n, signal);
+        if (opts.signal?.aborted || !(err instanceof ManagerError) || !err.retryable || n >= maxRetries) { if (!opts.signal?.aborted) record(false); throw err; }
+        await sleep(err.retryAfterMs ?? retryBase * 2 ** n, opts.signal);
       }
     }
   }
 
   return {
     async ping() {
-      const r = await complete([{ role: 'user', content: 'Reply with the single word: ok' }], undefined, { max_tokens: 8 }, 0); // a connection test answers at once, without retrying
+      const r = await complete('test', [{ role: 'user', content: 'Reply with the single word: ok' }], {}, { max_tokens: 8 }, 0); // a connection test answers at once, without retrying
       return { model: r.model };
     },
     async suggestTitle(input, opts) {
       const turns = input.turns.slice(0, 4).map((x) => `${x.role}: ${clip(x.text)}`).join('\n');
-      const r = await complete([{ role: 'system', content: TITLE_SYSTEM }, { role: 'user', content: `Current title: ${clip(input.title)}\n${turns}` }], opts?.signal);
+      const r = await complete('suggest-title', [{ role: 'system', content: TITLE_SYSTEM }, { role: 'user', content: `Current title: ${clip(input.title)}\n${turns}` }], opts);
       const out = parseJsonObject(r.text);
       return { title: cleanTitle(out?.title) ?? null };
     },
     async proposeProjects(input, opts) {
       const chats = input.chats.map((c) => `- id ${c.id}: ${clip(c.title)} | ${c.turns.slice(0, 2).map((x) => `${x.role}: ${clip(x.text).replace(/\s+/g, ' ')}`).join(' | ')}`).join('\n');
       const r = await complete(
+        'propose-projects',
         [
           { role: 'system', content: PROPOSE_SYSTEM },
           { role: 'user', content: `Existing projects: ${input.existing.join(', ') || '(none)'}\nDismissed names: ${input.dismissed.join(', ') || '(none)'}\n\nChats:\n${chats}` },
         ],
-        opts?.signal,
+        opts,
       );
       const raw = parseJsonObject(r.text)?.proposals;
       const known = new Set(input.chats.map((c) => c.id)), used = new Set<string>(), out: ProjectProposal[] = [];
@@ -198,11 +212,12 @@ export function makeManager(cfg: ManagerConfig, env = process.env): Manager | un
       const turns = input.turns.slice(0, 4).map((t) => `${t.role}: ${clip(t.text)}`).join('\n');
       const projects = input.projects.map((p) => `- ${p.id}: ${p.name}`).join('\n');
       const r = await complete(
+        'suggest-project',
         [
           { role: 'system', content: SYSTEM },
           { role: 'user', content: `Projects:\n${projects}\n\nChat title: ${clip(input.title)}\n${turns}` },
         ],
-        opts?.signal,
+        opts,
       );
       const out = parseJsonObject(r.text);
       const id = typeof out?.projectId === 'string' && input.projects.some((p) => p.id === out.projectId) ? out.projectId : null;

@@ -2,6 +2,17 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.7.5
+
+- **Generation stats** ([docs/STATS.md](docs/STATS.md)): a finished reply gets one muted line (`12 s · 38 tok/s · 438 tok`, missing values left out, estimates marked `~`); click for first-output time, model, prompt and output tokens, tool calls and size. The chat header has one totals line with a popover of at most five rows (not on a phone). One switch, **Show generation stats in chats** (Settings → Usage, on by default).
+- **Usage** (Settings → Usage): management LLM tokens today and over 7 days, calls and error rate; replies and average tok/s per agent; one line of chat-filing outcomes; **Keep stats for N days** (default 90, pruned automatically) and **Clear stats**. `GET /api/stats?range=7d`.
+- **Numbers only:** `message_stats` (one row per run) and `manager_usage` (one row per management LLM call: purpose, model, tokens, latency, ok, chat id, estimated flag). No prompt or answer text is stored.
+- **Daily token cap** for the management LLM (Settings → Management LLM): when reached, automatic sorting and renaming pause with a notice; things you start yourself keep working.
+- `openai-compat` and Hermes: option `streamUsage: true` asks the server for token usage in the stream, which makes the tokens exact; without it they are estimated. A usage chunk that also carries a delta is no longer dropped.
+- **Scroll button:** the single round chevron-down **Go to latest** button is centred just above the composer (inside its column, fades in only while scrolled up, a dot when something arrived, no layout shift) and never touches Send or New chat; the always-visible follow toggle is gone. **Auto-scroll to new messages** is a preference in Settings → Usage (on by default, remembered); following still pauses when you scroll up and resumes at the bottom or via the button.
+- **The Wrangler:** the management LLM is called the Wrangler in the UI and docs (named after the madrina, the lead mare that keeps the tropilla together): the Settings tab (subtitle "management LLM"), Organize and its button ("Ask the Wrangler to sort"), the auto-sort and auto-title markers and toasts, Usage, error messages ("the Wrangler could not be reached"), README and docs. Config keys, API paths and environment names are unchanged.
+- **Less text:** helper lines that only stated the obvious were removed from Settings, Projects and Organize ("Saved in this hub; overrides the config file.", "Agents this hub talks to.", the proposals blurb, "Recent automatic moves", "Pick an agent and a project", and shorter empty and intro lines).
+
 ## 0.7.4
 
 - **Retries with back-off:** management LLM calls are retried on timeouts, network errors, 429 (honouring `Retry-After`) and 5xx, with a doubling back-off (`retries` default 2, `retryBaseMs` default 500); a wrong key or URL is not retried. The connection test never retries.

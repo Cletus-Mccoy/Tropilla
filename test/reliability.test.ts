@@ -54,7 +54,7 @@ test('a timeout is retried and reported as a timeout; an unreachable host as a n
   try { const r = await ask(mk(slow.baseUrl, { timeoutMs: 100 })); assert.equal(r.projectId, null); assert.equal(slow.calls(), 2); } finally { slow.close(); }
   const never = await endpoint([{ status: 200, delay: 300 }]);
   try { await assert.rejects(ask(mk(never.baseUrl, { timeoutMs: 50, retries: 0 })), (err: ManagerError) => err.kind === 'timeout' && /within \d+ s/.test(err.message)); } finally { never.close(); }
-  await assert.rejects(ask(mk('http://127.0.0.1:1/v1', { retries: 0 })), (err: ManagerError) => err.kind === 'network' && /could not reach/.test(err.message));
+  await assert.rejects(ask(mk('http://127.0.0.1:1/v1', { retries: 0 })), (err: ManagerError) => err.kind === 'network' && /could not be reached/.test(err.message));
 });
 
 test('a reply that is not an OpenAI-style answer is an error, not a silent "no suggestion"', async () => {

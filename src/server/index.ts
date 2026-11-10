@@ -10,6 +10,7 @@ import { isLoopback, loadConfig, type HubConfig, type ManagerConfig } from '../c
 import type { Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
 import { makeManager, managerKey, type Manager } from '../core/manager.ts';
+import { DEFAULT_RETENTION_DAYS } from './stats.ts';
 import { checkAgent, describeAgent } from './describe.ts';
 import { PRODUCT_NAME } from '../core/product.ts';
 import { AutoOrganizer, type AutoOptions } from './auto-organize.ts';
@@ -42,7 +43,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
   // The management LLM: the config file gives the defaults, settings saved from the UI override them.
   // The key is only ever an env var name; it is read from the environment and never stored.
-  type SavedManager = Partial<Pick<ManagerConfig, 'enabled' | 'baseUrl' | 'model' | 'apiKeyEnv' | 'maxChars'>> & { autoOrganize?: boolean; autoTitle?: boolean; /** percent, 50 to 100 */ autoThreshold?: number };
+  type SavedManager = Partial<Pick<ManagerConfig, 'enabled' | 'baseUrl' | 'model' | 'apiKeyEnv' | 'maxChars'>> & { dailyTokenCap?: number; autoOrganize?: boolean; autoTitle?: boolean; /** percent, 50 to 100 */ autoThreshold?: number };
   const savedManager = (): SavedManager | undefined => {
     try { const s = store.getSetting('manager'); return s ? (JSON.parse(s) as SavedManager) : undefined; } catch { return undefined; }
   };
@@ -56,7 +57,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   let manager: Manager | undefined;
   const rebuildManager = () => {
     const e = effectiveManager();
-    manager = e && e.enabled !== false && e.baseUrl && e.model ? makeManager(e) : undefined;
+    manager = e && e.enabled !== false && e.baseUrl && e.model ? makeManager(e, process.env, (c) => store.stats.recordManagerCall(c)) : undefined;
   };
   rebuildManager();
   const jobs = new Jobs(store);
@@ -64,12 +65,20 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   /** Automatic sorting is off unless the saved settings turn it on, and it needs a working management LLM. */
   let proposing = false; // one proposal call at a time
   const autoSettings = () => { const a = savedManager(); return { enabled: a?.autoOrganize === true, titles: a?.autoTitle === true, threshold: Math.min(100, Math.max(50, a?.autoThreshold ?? 90)) / 100 }; };
+  /** The optional daily token cap for the management LLM (0 or unset: none). When today's use reaches it, the automatic features pause. */
+  const dailyCap = () => Math.max(0, Number(savedManager()?.dailyTokenCap ?? 0)) || 0;
+  const capReached = () => { const c = dailyCap(); return c > 0 && store.stats.managerTokensToday() >= c; };
+  const retentionDays = () => { const n = Number(store.getSetting('statsRetentionDays')); return Number.isInteger(n) && n >= 1 && n <= 3650 ? n : DEFAULT_RETENTION_DAYS; };
+  const pruneStats = () => { try { store.stats.prune(retentionDays()); } catch { /* bookkeeping only */ } };
+  pruneStats();
+  const pruneTimer = setInterval(pruneStats, 6 * 3600_000); pruneTimer.unref?.();
   const managerView = () => {
     const e = effectiveManager();
     return {
       enabled: !!e && e.enabled !== false, baseUrl: e?.baseUrl ?? '', model: e?.model ?? '', apiKeyEnv: e?.apiKeyEnv ?? '', maxChars: e?.maxChars ?? 400,
       keySet: !!managerKey(e?.apiKeyEnv), ready: !!manager, source: savedConnection() ? 'saved' : cfg.manager ? 'config' : 'none',
       autoOrganize: autoSettings().enabled, autoTitle: autoSettings().titles, autoThreshold: Math.round(autoSettings().threshold * 100),
+      dailyTokenCap: dailyCap(), capReached: capReached(), tokensToday: store.stats.managerTokensToday(),
       auto: { busy: auto.busy, moved: auto.stats.moved, renamed: auto.stats.renamed, failed: auto.stats.failed, lastError: auto.lastError, checked: auto.stats.checked, backoffUntil: auto.backoffUntil },
     };
   };
@@ -83,7 +92,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     if (baseUrl) {
       try { if (!/^https?:$/.test(new URL(baseUrl).protocol)) return 'baseUrl must be an http(s) URL'; } catch { return 'baseUrl must be a valid URL'; }
     }
-    if (out.enabled && (!baseUrl || !model)) return 'baseUrl and model are required to turn the management LLM on';
+    if (out.enabled && (!baseUrl || !model)) return 'baseUrl and model are required to turn the Wrangler on';
     if (model.length > 200) return 'model is too long';
     const env = typeof m.apiKeyEnv === 'string' ? m.apiKeyEnv.trim() : '';
     if (env && !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(env)) return 'apiKeyEnv must be the NAME of an environment variable (letters, digits, underscore), not a key';
@@ -91,6 +100,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       const n = Number(m.maxChars);
       if (!Number.isInteger(n) || n < 50 || n > 4000) return 'maxChars must be a whole number from 50 to 4000';
       out.maxChars = n;
+    }
+    if (m.dailyTokenCap !== undefined && m.dailyTokenCap !== null && m.dailyTokenCap !== '') {
+      const n = Number(m.dailyTokenCap);
+      if (!Number.isInteger(n) || n < 0 || n > 1_000_000_000) return 'dailyTokenCap must be a whole number of tokens (0 for no cap)';
+      out.dailyTokenCap = n;
     }
     const prefs = checkAutoPrefs(m); // present only when the caller sent them: a Settings save leaves the user's preferences alone
     if (typeof prefs === 'string') return prefs;
@@ -114,7 +128,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const activeRun = new Map<string, string>(); // threadId -> runId of that run
   const auto = new AutoOrganizer(
     store,
-    { manager: () => manager, settings: autoSettings, ratePerMin: () => effectiveManager()?.ratePerMin, busy: () => !!jobs.running() || proposing, isRunning: (id) => active.has(id) },
+    { manager: () => manager, settings: autoSettings, ratePerMin: () => effectiveManager()?.ratePerMin, busy: () => !!jobs.running() || proposing || capReached(), isRunning: (id) => active.has(id) },
     opts.auto,
   );
   auto.sync(); // the backlog is looked at on start when automatic sorting was left on
@@ -140,11 +154,38 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const push = (body: HubEventBody) =>
       emit({ ...body, seq: store.nextSeq(threadId), threadId, runId, ts: Date.now() } as AnyStoredEvent);
     const history = agent.history === 'none' ? [] : store.history(threadId).slice(0, -1); // exclude the message just stored
+    // Generation stats: time, first output, size and tool calls are measured here; tokens come from the connector's usage event when it
+    // sends one, otherwise they are estimated from the text (characters / 4) and flagged as such.
+    const t0 = Date.now(); let ttft: number | null = null, toolCalls = 0; let usage: { prompt?: number; completion?: number } | undefined;
+    const chars = new Map<string, number>();
+    const measure = (ev: HubEventBody) => {
+      if ((ev.type === 'TEXT_MESSAGE_CONTENT' || ev.type === 'REASONING_CONTENT' || ev.type === 'TEXT_MESSAGE_SNAPSHOT') && ttft === null) ttft = Date.now() - t0;
+      if (ev.type === 'TEXT_MESSAGE_CONTENT') chars.set(ev.messageId, (chars.get(ev.messageId) ?? 0) + ev.delta.length);
+      else if (ev.type === 'TEXT_MESSAGE_SNAPSHOT') chars.set(ev.messageId, ev.text.length);
+      else if (ev.type === 'TOOL_CALL_START') toolCalls++;
+      else if (ev.type === 'CUSTOM' && ev.name === 'usage' && ev.value && typeof ev.value === 'object') {
+        const u = ev.value as { prompt_tokens?: unknown; completion_tokens?: unknown };
+        if (typeof u.prompt_tokens === 'number' || typeof u.completion_tokens === 'number') usage = { prompt: Number(u.prompt_tokens), completion: Number(u.completion_tokens) };
+      }
+    };
+    const finish = (status: 'ok' | 'error' | 'cancelled') => { // stored before the closing event, so the page can read it as soon as the run ends
+      try {
+        const outChars = [...chars.values()].reduce((n, v) => n + v, 0);
+        const exact = usage && Number.isFinite(usage.completion);
+        store.stats.recordRun({
+          runId, threadId, agentId, ts: t0, model: typeof agent.options?.model === 'string' ? agent.options.model : null, durationMs: Date.now() - t0, ttftMs: ttft, outChars,
+          promptTokens: exact && Number.isFinite(usage!.prompt) ? usage!.prompt! : null, completionTokens: exact ? usage!.completion! : outChars ? Math.ceil(outChars / 4) : null,
+          estimated: !exact && outChars > 0, toolCalls, status,
+        });
+      } catch { /* bookkeeping never fails a run */ }
+    };
     push({ type: 'RUN_STARTED' });
     try {
-      for await (const ev of connectors.get(agentId)!.run({ threadId, runId, message, history, signal: ac.signal })) push(ev);
+      for await (const ev of connectors.get(agentId)!.run({ threadId, runId, message, history, signal: ac.signal })) { measure(ev); push(ev); }
+      finish('ok');
       push({ type: 'RUN_FINISHED' });
     } catch (err) {
+      finish(ac.signal.aborted ? 'cancelled' : 'error');
       push({ type: 'RUN_ERROR', message: ac.signal.aborted ? 'cancelled' : String((err as Error).message ?? err) });
     } finally {
       active.delete(threadId);
@@ -236,10 +277,29 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           return json(res, 400, { error: 'projectId must be an existing project id or null' });
         }
         if (hasDismiss && typeof body.autoDismissed !== 'boolean') return json(res, 400, { error: 'autoDismissed must be true or false' });
+        if (body.via === 'organize') { if (hasProject && body.projectId) store.stats.recordOutcome('approved'); if (hasDismiss && body.autoDismissed === true) store.stats.recordOutcome('rejected'); }
         if (hasProject) store.setThreadProject(tp[1]!, body.projectId as string | null); // a move by hand also marks the chat as decided
         if (hasDismiss) store.setAutoDismissed(tp[1]!, body.autoDismissed as boolean);
         if (hasTitle) store.setThreadTitle(tp[1]!, (body.title as string).trim()); // a rename by hand: the auto-titler never overwrites it
         return json(res, 200, store.getThread(tp[1]!));
+      }
+      // Generation stats (numbers only; see docs/STATS.md).
+      const ts = path.match(/^\/api\/threads\/([\w-]+)\/stats$/);
+      if (ts && req.method === 'GET') {
+        if (!store.getThread(ts[1]!)) return json(res, 404, { error: 'unknown thread' });
+        return json(res, 200, { runs: store.stats.runsForThread(ts[1]!), totals: store.stats.threadTotals(ts[1]!) });
+      }
+      if (path === '/api/stats' && req.method === 'GET') {
+        const r = /^(\d{1,3})d$/.exec(url.searchParams.get('range') ?? '7d');
+        if (!r || Number(r[1]) < 1 || Number(r[1]) > 365) return json(res, 400, { error: 'range must look like 7d (1d to 365d)' });
+        return json(res, 200, { ...store.stats.summary(Number(r[1])), retentionDays: retentionDays(), dailyTokenCap: dailyCap(), capReached: capReached() });
+      }
+      if (path === '/api/stats' && req.method === 'DELETE') return json(res, 200, { removed: store.stats.clear() });
+      if (path === '/api/stats/settings' && req.method === 'PUT') {
+        const { retentionDays: d } = await readBody(req);
+        if (!Number.isInteger(d) || d < 1 || d > 3650) return json(res, 400, { error: 'retentionDays must be a whole number from 1 to 3650' });
+        store.setSetting('statsRetentionDays', String(d)); pruneStats();
+        return json(res, 200, { retentionDays: retentionDays() });
       }
       if (req.method === 'GET' && path === '/api/auto/moves') {
         const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
@@ -255,12 +315,12 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         return r.ok ? json(res, 200, { change: r.change, thread: store.getThread(r.change.threadId) }) : json(res, r.status, { error: r.error });
       }
       if (req.method === 'POST' && path === '/api/manage/suggest-title') {
-        if (!manager) return json(res, 503, { error: 'the management LLM is not configured' });
+        if (!manager) return json(res, 503, { error: 'the Wrangler is not configured' });
         const { threadId } = await readBody(req);
         const th = typeof threadId === 'string' ? store.getThread(threadId) : undefined;
         if (!th) return json(res, 404, { error: 'unknown thread' });
         try {
-          const r = await manager.suggestTitle({ title: th.title, turns: store.history(th.id).slice(0, 4) }); // a suggestion only: the user applies it
+          const r = await manager.suggestTitle({ title: th.title, turns: store.history(th.id).slice(0, 4) }, { threadId: th.id }); // a suggestion only: the user applies it
           return json(res, 200, { title: r.title });
         } catch (err) { return json(res, 502, { error: String((err as Error).message) }); }
       }
@@ -296,7 +356,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           if (typeof c === 'string') return json(res, 400, { error: c });
           m = makeManager({ ...c, baseUrl: c.baseUrl!, model: c.model!, enabled: true, timeoutMs: 15_000 });
         }
-        if (!m) return json(res, 503, { error: 'the management LLM is not configured' });
+        if (!m) return json(res, 503, { error: 'the Wrangler is not configured' });
         const t0 = Date.now();
         try {
           const r = await m.ping();
@@ -308,8 +368,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       // Project proposals (0.7.3): the manager groups unsorted chats into new projects; nothing is created until the user accepts.
       if (path === '/api/manage/proposals' && req.method === 'GET') return json(res, 200, { proposals: store.listProposals(MIN_PROPOSAL_MEMBERS) });
       if (path === '/api/manage/proposals' && req.method === 'POST') {
-        if (!manager) return json(res, 503, { error: 'the management LLM is not configured' });
-        if (proposing || jobs.running() || auto.busy) return json(res, 409, { error: 'the management LLM is busy, try again in a moment' });
+        if (!manager) return json(res, 503, { error: 'the Wrangler is not configured' });
+        if (proposing || jobs.running() || auto.busy) return json(res, 409, { error: 'the Wrangler is busy, try again in a moment' });
         const cand = store.proposalCandidates(40);
         if (cand.length < MIN_PROPOSAL_MEMBERS) return json(res, 200, { proposals: store.listProposals(MIN_PROPOSAL_MEMBERS), note: `Only ${cand.length} chat${cand.length === 1 ? ' has' : 's have'} no project: at least ${MIN_PROPOSAL_MEMBERS} are needed.` });
         proposing = true;
@@ -338,7 +398,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
       const jb = path.match(/^\/api\/manage\/jobs(?:\/([\w-]+)(?:\/(cancel))?)?$/);
       if (jb) {
-        if (!manager) return json(res, 503, { error: 'the management LLM is not configured' });
+        if (!manager) return json(res, 503, { error: 'the Wrangler is not configured' });
         if (!jb[1] && req.method === 'POST') {
           const { type } = await readBody(req);
           if (type !== 'organize') return json(res, 400, { error: 'unknown job type' });
@@ -354,14 +414,14 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (!jb[2] && req.method === 'GET') return json(res, 200, { job });
       }
       if (req.method === 'POST' && path === '/api/manage/suggest-project') {
-        if (!manager) return json(res, 503, { error: 'the management LLM is not configured' });
+        if (!manager) return json(res, 503, { error: 'the Wrangler is not configured' });
         const { threadId } = await readBody(req);
         const th = typeof threadId === 'string' ? store.getThread(threadId) : undefined;
         if (!th) return json(res, 404, { error: 'unknown thread' });
         const projects = store.listProjects().map((p) => ({ id: p.id, name: p.name }));
         if (!projects.length) return json(res, 200, { project: null, confidence: 0, reason: 'there are no projects yet' });
         try {
-          const s = await manager.suggestProject({ title: th.title, turns: store.history(th.id).slice(0, 4), projects });
+          const s = await manager.suggestProject({ title: th.title, turns: store.history(th.id).slice(0, 4), projects }, { threadId: th.id });
           return json(res, 200, { project: projects.find((p) => p.id === s.projectId) ?? null, confidence: s.confidence, reason: s.reason });
         } catch (err) { return json(res, 502, { error: String((err as Error).message) }); }
       }
@@ -470,7 +530,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       json(res, 500, { error: String((err as Error).message ?? err) });
     }
   });
-  server.on('close', () => auto.stop());
+  server.on('close', () => { auto.stop(); clearInterval(pruneTimer); });
   return { server, store };
 }
 

@@ -4,6 +4,8 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 
 ## Unreleased
 
+- Design spike (docs only): [docs/CONNECTORS-DESIGN.md](docs/CONNECTORS-DESIGN.md) section 12 compares ACP, Claude Code headless and Codex exec from the vendors' documentation (nothing installed or run, no logins used) and recommends building ACP first, then the two direct connectors, all in a sandboxed runner with the user's own API key.
+
 - Roadmap and design (docs only): *Multi-user with per-user keys and connectors* and *Modular connectors* (including an ACP connector and direct Claude Code and Codex options) are now on the public MVP list, with [docs/CONNECTORS-DESIGN.md](docs/CONNECTORS-DESIGN.md): the connector interface and capability model, the secret precedence and how per-user keys reach a connector, the conformance kit, the security model for connectors that spawn CLIs, and an ordered plan with estimates.
 
 ## 0.9.1

@@ -78,7 +78,7 @@ function seed(store: Store, id: string) {
 }
 const fake = (log: string[], fail = false): Manager => ({
   async suggestProject(i) { log.push(i.title); if (fail) throw new Error('down'); return { projectId: 'p', confidence: 0.9, reason: 'ok' }; },
-  async suggestTitle() { return { title: null }; }, async proposeProjects() { return []; }, async ping() { return { model: 'm' }; },
+  async suggestTitle() { return { title: null }; }, async proposeProjects() { return []; }, async ping() { return { model: 'm', emptyReply: false }; },
 });
 const until = async (f: () => boolean, ms = 4000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 10)); } };
 
@@ -146,4 +146,53 @@ test('Retry failed runs only the failed chats again, inside the same job, and ke
   assert.deepEqual([again.done, again.failed, again.results.length], [3, 0, 3]);
   assert.ok(again.results.every((r) => !r.error));
   assert.equal(jobs.retryFailed(job.id, s, mgr), undefined, 'nothing failed any more');
+});
+
+/** A fake endpoint for reasoning models: each step is one reply (content, reasoning, finish reason); the requests are kept. */
+async function reasoningEndpoint(steps: { content?: string | null; reasoning?: string; finish: string }[]) {
+  const seen: any[] = []; let n = 0;
+  const server: Server = createServer(async (req, res) => {
+    let s = ''; for await (const c of req) s += c; seen.push(JSON.parse(s));
+    const st = steps[Math.min(n++, steps.length - 1)]!;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ model: 'think-1', usage: { prompt_tokens: 30, completion_tokens: 8, total_tokens: 38 }, choices: [{ finish_reason: st.finish, message: { role: 'assistant', content: st.content ?? null, ...(st.reasoning ? { reasoning_content: st.reasoning } : {}) } }] }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return { seen, baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, close: () => { server.closeAllConnections(); server.close(); } };
+}
+
+test('Test connection succeeds when the reply is only reasoning or cut off by the limit, and gives the model room (256 tokens)', async () => {
+  for (const step of [{ content: null, reasoning: 'Let me think about this…', finish: 'length' }, { content: '', finish: 'length' }]) {
+    const e = await reasoningEndpoint([step]);
+    try {
+      const r = await mk(e.baseUrl).ping();
+      assert.deepEqual([r.model, r.emptyReply], ['think-1', true]);
+      assert.equal(e.seen[0].max_tokens, 256);
+    } finally { e.close(); }
+  }
+  const real = await reasoningEndpoint([{ content: 'ok', finish: 'stop' }]);
+  try { assert.equal((await mk(real.baseUrl).ping()).emptyReply, false); } finally { real.close(); }
+});
+
+test('real calls retry once with a bigger budget when a reasoning model used it all thinking, and strip <think> blocks', async () => {
+  const e = await reasoningEndpoint([{ content: null, reasoning: 'hmm', finish: 'length' }, { content: '<think>maybe {"title": "wrong"}</think>{"title": "Backup troubleshooting"}', finish: 'stop' }]);
+  try {
+    const r = await mk(e.baseUrl).suggestTitle({ title: 'x', turns: [] });
+    assert.equal(r.title, 'Backup troubleshooting');
+    assert.deepEqual(e.seen.map((b) => b.max_tokens), [1024, 4096]);
+  } finally { e.close(); }
+  const p = await reasoningEndpoint([{ content: '', reasoning: 'thinking', finish: 'length' }, { content: '{"projectId":"p","confidence":0.9,"reason":"fits"}', finish: 'stop' }]);
+  try { assert.equal((await mk(p.baseUrl).suggestProject({ title: 't', turns: [], projects: [{ id: 'p', name: 'P' }] })).projectId, 'p'); } finally { p.close(); }
+  const q = await reasoningEndpoint([{ content: '', reasoning: 'thinking', finish: 'length' }, { content: '{"proposals":[]}', finish: 'stop' }]);
+  try { assert.deepEqual(await mk(q.baseUrl).proposeProjects({ chats: [], existing: [], dismissed: [] }), []); } finally { q.close(); }
+});
+
+test('still empty after the bigger budget: a clear reason about the model, not a vague failure; an honest empty answer is not retried', async () => {
+  const e = await reasoningEndpoint([{ content: null, reasoning: 'thinking forever', finish: 'length' }]);
+  try {
+    await assert.rejects(mk(e.baseUrl).suggestTitle({ title: 'x', turns: [] }), (err: ManagerError) => err.kind === 'bad-response' && /whole token budget thinking/.test(err.message));
+    assert.equal(e.seen.length, 2, 'one retry, no more');
+  } finally { e.close(); }
+  const honest = await reasoningEndpoint([{ content: '', finish: 'stop' }]);
+  try { assert.equal((await mk(honest.baseUrl).suggestTitle({ title: 'x', turns: [] })).title, null); assert.equal(honest.seen.length, 1); } finally { honest.close(); }
 });

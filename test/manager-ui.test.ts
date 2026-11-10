@@ -124,7 +124,7 @@ test('test connection: reports ok with latency and model, or the error; can test
     assert.equal(typeof draft.json.ms, 'number');
     assert.equal(llm.seen[0]!.auth, 'Bearer sekret-888');
     assert.equal(llm.seen[0]!.body.tools, undefined);
-    assert.ok(llm.seen[0]!.body.max_tokens <= 16, 'a tiny prompt');
+    assert.equal(llm.seen[0]!.body.max_tokens, 256, 'room for a reasoning model to think and still answer');
     const failed = await h.call('POST', '/api/manage/test', { manager: { baseUrl: llm.baseUrl, model: 'broken' } });
     assert.equal(failed.status, 200);
     assert.equal(failed.json.ok, false);

@@ -2,6 +2,11 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.8.2
+
+- **Test connection with a reasoning model:** the Wrangler test used to fail with "answered without a message" when the model spent its 8 tokens thinking. It now allows 256 tokens, and a reply that is only reasoning (or cut off by the limit) counts as a working connection ("the model answered with reasoning only, which is fine for a connection test"): the test is about the key and the URL.
+- **Real Wrangler calls** (sorting, titles, proposals) start with a 1024-token budget and, when the reply is empty because a reasoning model used it all thinking, retry once with 4096; `<think>` blocks are not read as answers. If it is still empty the error says why ("the Wrangler's model used its whole token budget thinking... use a model without long reasoning").
+
 ## 0.8.1
 
 - **Organize layout fixed:** the tab is now a fixed header zone (intro, Preferences, progress) over ONE scrolling list, with an opaque background and a single divider, instead of a sticky block over scrolling rows (rows no longer showed through above or below it, and its width and shadow did not match the list). The panel has a fixed height, the footer line never overlaps the list.

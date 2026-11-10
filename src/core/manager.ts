@@ -79,7 +79,7 @@ export interface Manager {
   suggestProject(input: SuggestProjectInput, opts?: CallOpts): Promise<ProjectSuggestion>;
   suggestTitle(input: SuggestTitleInput, opts?: CallOpts): Promise<{ title: string | null }>;
   /** A tiny round trip, to check the URL, key and model before anything real is sent. */
-  ping(): Promise<{ model: string }>;
+  ping(): Promise<{ model: string; /** The reply had no text (a reasoning model thinking, or the limit): the endpoint still works. */ emptyReply: boolean }>;
 }
 
 const SYSTEM =
@@ -117,6 +117,9 @@ export function managerKey(name: string | undefined, env: NodeJS.ProcessEnv = pr
   return env[name] ?? (name === DEFAULT_KEY_ENV ? env[DEPRECATED_KEY_ENV] : undefined);
 }
 
+/** Output token budgets for calls that need an answer: the first is plenty for a JSON verdict, the second is for reasoning models. */
+const TOKEN_BUDGETS = [1024, 4096];
+
 export function makeManager(cfg: ManagerConfig, env = process.env, onCall?: (c: ManagerCall) => void): Manager | undefined {
   if (cfg.enabled === false) return undefined;
   const base = cfg.baseUrl.replace(/\/$/, '');
@@ -145,11 +148,15 @@ export function makeManager(cfg: ManagerConfig, env = process.env, onCall?: (c: 
       throw new ManagerError('network', `the Wrangler could not be reached (${String((err as { cause?: { code?: string } }).cause?.code ?? (err as Error).message)}): check the base URL and that it is running`);
     }
     if (!res.ok) throw statusError(res.status, res.headers.get('retry-after'));
-    let body: { model?: string; usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }; choices?: { message?: { content?: string } }[] };
+    let body: { model?: string; usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }; choices?: { finish_reason?: string | null; message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null } }[] };
     try { body = (await res.json()) as typeof body; } catch { throw new ManagerError('bad-response', 'the Wrangler did not return JSON: is the base URL an OpenAI-compatible /v1 endpoint?'); }
-    const text = body.choices?.[0]?.message?.content;
-    if (typeof text !== 'string') throw new ManagerError('bad-response', 'the Wrangler answered without a message: is the base URL an OpenAI-compatible /v1 endpoint?');
-    return { text, model: body.model ?? cfg.model, usage: body.usage };
+    const choice = body.choices?.[0];
+    if (!choice || typeof choice !== 'object') throw new ManagerError('bad-response', 'the Wrangler answered without a message: is the base URL an OpenAI-compatible /v1 endpoint?');
+    // A reasoning model may spend its whole token budget thinking: no content, reasoning instead, finish_reason "length". That is still a
+    // working endpoint (the caller decides whether it needs an answer), so it is returned, not thrown.
+    const m = choice.message ?? {};
+    const reasoning = (typeof m.reasoning_content === 'string' && m.reasoning_content.length > 0) || (typeof m.reasoning === 'string' && m.reasoning.length > 0);
+    return { text: typeof m.content === 'string' ? m.content : '', model: body.model ?? cfg.model, usage: body.usage, reasoning, finish: choice.finish_reason ?? null };
   }
 
   /** One chat completion, retried with an exponential back-off (and the server's Retry-After) on timeouts, network errors, 429 and 5xx; never on a bad key or URL. Recorded once, as numbers only. */
@@ -172,26 +179,43 @@ export function makeManager(cfg: ManagerConfig, env = process.env, onCall?: (c: 
     }
   }
 
+  /**
+   * A completion that must contain an answer. Starts with a modest token budget and, when the reply is empty because a reasoning model used
+   * it all thinking (reasoning content, or finish_reason "length"), asks again with a bigger one; if that is still empty it fails with the
+   * reason, not with a vague "no answer". Text inside <think>...</think> is not an answer.
+   */
+  async function answer(purpose: string, messages: { role: string; content: string }[], opts: CallOpts) {
+    for (const budget of TOKEN_BUDGETS) {
+      const r = await complete(purpose, messages, opts, { max_tokens: budget });
+      const text = r.text.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/<think>[\s\S]*$/, '').trim();
+      if (text) return { ...r, text };
+      if (!r.reasoning && r.finish !== 'length') return { ...r, text }; // an honest empty answer, as before
+    }
+    throw new ManagerError('bad-response', 'the Wrangler\'s model used its whole token budget thinking and returned no answer: use a model without long reasoning, or one that allows more output tokens');
+  }
+
   return {
     async ping() {
-      const r = await complete('test', [{ role: 'user', content: 'Reply with the single word: ok' }], {}, { max_tokens: 8 }, 0); // a connection test answers at once, without retrying
-      return { model: r.model };
+      // The test is about the key and the URL, not about an answer: a roomy budget, and a reply that is only reasoning (or cut off by the
+      // limit) still proves the endpoint works. No retry: it answers at once.
+      const r = await complete('test', [{ role: 'user', content: 'Reply with the single word: ok' }], {}, { max_tokens: 256 }, 0);
+      return { model: r.model, emptyReply: !r.text.trim() };
     },
     async suggestTitle(input, opts) {
       const turns = input.turns.slice(0, 4).map((x) => `${x.role}: ${clip(x.text)}`).join('\n');
-      const r = await complete('suggest-title', [{ role: 'system', content: TITLE_SYSTEM }, { role: 'user', content: `Current title: ${clip(input.title)}\n${turns}` }], opts);
+      const r = await answer('suggest-title', [{ role: 'system', content: TITLE_SYSTEM }, { role: 'user', content: `Current title: ${clip(input.title)}\n${turns}` }], opts ?? {});
       const out = parseJsonObject(r.text);
       return { title: cleanTitle(out?.title) ?? null };
     },
     async proposeProjects(input, opts) {
       const chats = input.chats.map((c) => `- id ${c.id}: ${clip(c.title)} | ${c.turns.slice(0, 2).map((x) => `${x.role}: ${clip(x.text).replace(/\s+/g, ' ')}`).join(' | ')}`).join('\n');
-      const r = await complete(
+      const r = await answer(
         'propose-projects',
         [
           { role: 'system', content: PROPOSE_SYSTEM },
           { role: 'user', content: `Existing projects: ${input.existing.join(', ') || '(none)'}\nDismissed names: ${input.dismissed.join(', ') || '(none)'}\n\nChats:\n${chats}` },
         ],
-        opts,
+        opts ?? {},
       );
       const raw = parseJsonObject(r.text)?.proposals;
       const known = new Set(input.chats.map((c) => c.id)), used = new Set<string>(), out: ProjectProposal[] = [];
@@ -211,13 +235,13 @@ export function makeManager(cfg: ManagerConfig, env = process.env, onCall?: (c: 
     async suggestProject(input, opts) {
       const turns = input.turns.slice(0, 4).map((t) => `${t.role}: ${clip(t.text)}`).join('\n');
       const projects = input.projects.map((p) => `- ${p.id}: ${p.name}`).join('\n');
-      const r = await complete(
+      const r = await answer(
         'suggest-project',
         [
           { role: 'system', content: SYSTEM },
           { role: 'user', content: `Projects:\n${projects}\n\nChat title: ${clip(input.title)}\n${turns}` },
         ],
-        opts,
+        opts ?? {},
       );
       const out = parseJsonObject(r.text);
       const id = typeof out?.projectId === 'string' && input.projects.some((p) => p.id === out.projectId) ? out.projectId : null;

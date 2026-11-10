@@ -392,7 +392,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const t0 = Date.now();
         try {
           const r = await m.ping();
-          return json(res, 200, { ok: true, ms: Date.now() - t0, model: r.model });
+          return json(res, 200, { ok: true, ms: Date.now() - t0, model: r.model, ...(r.emptyReply ? { note: 'The model answered with reasoning only, which is fine for a connection test.' } : {}) });
         } catch (err) {
           return json(res, 200, { ok: false, ms: Date.now() - t0, error: String((err as Error).message ?? err).slice(0, 200) });
         }

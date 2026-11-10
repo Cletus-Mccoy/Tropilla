@@ -1045,7 +1045,7 @@ $('mgTest').onclick = async () => {
   try {
     const r = await api('/api/manage/test', { method: 'POST', body: JSON.stringify({ manager: mgrForm() }) }); const j = await r.json();
     if (!r.ok) { out.textContent = ''; $('mgErr').textContent = j.error || 'Test failed'; }
-    else { out.textContent = j.ok ? `Works: ${j.model} answered in ${j.ms} ms` : `Failed after ${j.ms} ms: ${j.error}`; out.className = 'sub ' + (j.ok ? '' : 'err'); }
+    else { out.textContent = j.ok ? `Works: ${j.model} answered in ${j.ms} ms${j.note ? '. ' + j.note : ''}` : `Failed after ${j.ms} ms: ${j.error}`; out.className = 'sub ' + (j.ok ? '' : 'err'); }
   } catch (e) { out.textContent = 'Test failed: ' + e.message; } finally { b.disabled = false; }
 };
 $('mgSave').onclick = async () => {

@@ -65,18 +65,18 @@ test('the chat header shows the agent as a read-only chip and a labelled project
 
 test('settings is a modal with the management LLM fields, and the key is only a variable name', () => {
   assert.match(html, /<button id="setbtn"[^>]*aria-label="Settings"/);
-  const gm = between('<div id="gm"', '<div id="om"');
+  const gm = between('<div id="gm"', '<div id="pm"');
   assert.match(gm, /<div class="mbody" id="pMgr"/, 'the management LLM fields live in their own tab');
   for (const id of ['mgOn', 'mgUrl', 'mgModel', 'mgEnv', 'mgMax', 'mgTest', 'mgSave', 'mgKey']) assert.ok(gm.includes(`id="${id}"`), id);
   assert.match(gm, /Key env var \(its name only, never the key\)/);
   assert.ok(!/type="password"/.test(gm), 'no field takes a secret');
   assert.match(html, /\$\('mgTest'\)\.onclick[\s\S]*\/api\/manage\/test[\s\S]*manager: mgrForm\(\)/, 'tests the form as typed');
   assert.match(html, /method: 'PUT', body: JSON\.stringify\(\{ manager: mgrForm\(\) \}\)/);
-  assert.match(html, /function orgState\(\)[\s\S]*classList\.toggle\('off', !on\)[\s\S]*\$\('orghint'\)\.hidden = on/, 'Organize is greyed with a hint when the manager is off');
+  assert.match(html, /function orgState\(\) \{ drawBadge\(\);/, 'the badge and the Organize tab follow the management LLM');
 });
 
 test('organize is a modal that shows progress, lists suggestions and only applies what you accept', () => {
-  const om = between('<div id="om"', '<div id="chat">');
+  const om = between('<div id="pm"', '<div id="chat">');
   for (const id of ['obar', 'ofill', 'ostat', 'ostart', 'ocancel', 'oall', 'othr', 'olist']) assert.ok(om.includes(`id="${id}"`), id);
   assert.match(om, /does not stop a running job/);
   assert.match(html, /\/api\/manage\/jobs\/latest/, 'reopening reads the current job');
@@ -89,7 +89,7 @@ test('organize is a modal that shows progress, lists suggestions and only applie
 });
 
 test('Esc closes the top modal', () => {
-  assert.match(html, /if \(!\$\('om'\)\.hidden\) \{ e\.preventDefault\(\); closeOrganize\(\); \} else if \(!\$\('gm'\)\.hidden\)/);
+  assert.match(html, /if \(!\$\('pm'\)\.hidden\) \{ e\.preventDefault\(\); closeProjects\(\); \} else if \(!\$\('gm'\)\.hidden\)/);
   assert.ok(!html.includes('inConn'), 'there is no separate connectors page to leave any more');
 });
 
@@ -101,17 +101,19 @@ test('search and settings are labelled buttons at the top of the sidebar', () =>
   assert.ok(!/class="[^"]*\bsbtn2?\b/.test(html), 'the tiny icon-only buttons are gone');
 });
 
-test('Organize chats is always in the sidebar and opens Settings when the manager is off', () => {
+test('one Projects entry in the sidebar replaces the Organize and Projects buttons, with a badge fed by the Organize list', () => {
   const side = between('<aside>', '</aside>');
-  assert.match(side, /<button id="orgbtn" class="navbtn org"[^>]*>Organize chats<\/button><span id="orghint" class="sub" hidden>Enable in Settings<\/span>/);
-  assert.ok(!/id="orgbtn"[^>]*\bhidden\b/.test(side), 'never hidden');
-  assert.match(html, /\$\('orgbtn'\)\.onclick = \(\) => \(mgr\.ready \? openOrganize\(\) : openSettings\('mgr'\)\)/);
+  assert.ok(!side.includes('id="orgbtn"') && !side.includes('id="orghint"') && !side.includes('id="newproj"'), 'the old buttons are gone');
+  assert.equal((side.match(/id="projbtn"/g) ?? []).length, 1);
+  assert.match(html, /const reviewCount = \(\) => \(job \? job\.results\.filter\(pending\)\.length : 0\);/, 'the same count as the Organize list (its To review)');
+  assert.match(html, /\$\('projBadge'\)\.hidden = !n; \$\('projBadge'\)\.textContent = `\$\{n\} to review`;/, 'hidden at 0');
+  assert.match(html, /async function syncReview\(\)/, 'kept current without opening the modal');
 });
 
 test('connectors live in the Settings modal as a tab, with no standalone button or page', () => {
   const side = between('<aside>', '</aside>');
   assert.ok(!side.includes('id="connbtn"') && !html.includes('id="conn"'), 'button and page are gone');
-  const gm = between('<div id="gm"', '<div id="om"');
+  const gm = between('<div id="gm"', '<div id="pm"');
   assert.match(gm, /role="tablist"[\s\S]*id="tabConn"[\s\S]*id="tabMgr"/, 'Connectors and Management LLM tabs');
   assert.ok(!gm.includes('tabProj') && !gm.includes('mgOrg') && !gm.includes('mgProj'), 'no links to Projects or Organize: both are in the sidebar');
   assert.match(gm, /<div class="mbody" id="pConn"[^>]*>[\s\S]*id="connlist"/, 'the connector cards render inside the first panel');

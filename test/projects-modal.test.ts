@@ -12,9 +12,9 @@ test('projects are managed in a modal, opened from the Projects button in the si
   assert.match(pm, /role="dialog" aria-modal="true" aria-label="Projects"/);
   for (const id of ['pform', 'pnew', 'plist', 'pclose', 'perr']) assert.ok(pm.includes(`id="${id}"`), id);
   assert.match(pm, /Deleting a project never deletes its chats/);
-  assert.match(html, /<button id="projbtn"[^>]*aria-label="Projects">Projects<\/button>/, 'one sidebar button, named Projects');
+  assert.match(html, /<button id="projbtn" class="navbtn org" aria-label="Projects"[^>]*><span>Projects<\/span><i id="projBadge" class="reviewbadge" hidden><\/i><\/button>/, 'one sidebar entry, named Projects, with a review badge');
   assert.ok(!html.includes('id="newproj"') && !html.includes('id="manproj"'), 'the +Project and pencil duplicates are gone');
-  assert.match(html, /\$\('projbtn'\)\.onclick = \(\) => openProjects\(false\)/);
+  assert.match(html, /\$\('projbtn'\)\.onclick = \(\) => openProjects\(\);/);
   assert.ok(!html.includes('mgProj'), 'Settings no longer links to Projects');
 });
 

@@ -127,6 +127,23 @@
       key(document, 'Escape');
       await waitFor('the modal to close', () => !visible($('pm')));
     });
+    await step('Projects is one modal with Organize and Manage tabs, and Organize points to Settings when there is no manager', async () => {
+      if (visible($('projBadge'))) throw new Error('the review badge shows with nothing to review');
+      $('projbtn').click();
+      await waitFor('the Projects modal', () => visible($('pm')));
+      if ($('tabMan').getAttribute('aria-selected') !== 'true' || !visible($('pMan'))) throw new Error('Manage should be the default tab when there is nothing to review');
+      $('tabOrg').click();
+      await waitFor('the Organize tab', () => visible($('pOrg')) && !visible($('pMan')));
+      await waitFor('the pointer to Settings', () => visible($('orgNeeds')) && text($('orgNeeds')).includes('Settings'));
+      if (!$('agOn').disabled) throw new Error('the preferences should be disabled without a management LLM');
+      key($('pm').querySelector('[role=tablist]'), 'ArrowLeft');
+      await waitFor('Manage again with the arrow key', () => visible($('pMan')) && !visible($('pOrg')));
+      $('tabOrg').click(); await waitFor('Organize', () => visible($('pOrg')));
+      $('orgSettings').click();
+      await waitFor('Settings, with the Projects modal closed', () => visible($('gm')) && !visible($('pm')));
+      if (/project|organi[sz]e|sort/i.test($('gm').textContent)) throw new Error('Settings mentions projects or organizing');
+      key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
+    });
     await step('the New chat button is level with the composer on the desktop too', async () => {
       checkLayout('desktop');
       type($('input'), 'a\nb\nc\nd\ne'); await waitFor('the textarea to grow', () => $('input').offsetHeight > 90);
@@ -177,6 +194,7 @@
     await step('opens Settings and lists the connector', async () => {
       $('setbtn').click();
       await waitFor('the Settings modal', () => visible($('gm')));
+      $('tabConn').click(); // Settings remembers the tab it was on
       await waitFor('the demo connector card', () => text($('connlist')).includes('Demo agent') && text($('connlist')).includes('reachable'));
       key(document, 'Escape');
       await waitFor('the modal to close', () => !visible($('gm')));

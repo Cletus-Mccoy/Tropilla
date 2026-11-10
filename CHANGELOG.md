@@ -2,6 +2,11 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.7.2
+
+- **One Projects modal:** the Projects and Organize windows are now one modal with two tabs. **Organize** (queue, progress, preferences, newest first) opens by default when there are chats to review; **Manage** creates, renames and deletes projects. One sidebar entry, **Projects**, replaces both buttons and shows an "N to review" badge (hidden at 0) from the same count the Organize list uses.
+- The "No project" group in the chat list has an **Organize** action that opens the modal on that tab. Organize points to Settings when no management LLM is set up; Settings never points back.
+
 ## 0.7.1
 
 - **Chat view:** a **Go to bottom** button (with a dot when messages arrived while you were scrolled up) and an **Auto-scroll** switch in the chat header (on by default, remembered). Auto-scroll pauses when you scroll up, resumes when you reach the bottom or press Go to bottom, and never fights a manual scroll.

@@ -71,6 +71,9 @@
   .tabs [role=tab] { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; padding:8px 12px; font-weight:600; font-size:14px; color:var(--mut); cursor:pointer; }
   .tabs [role=tab][aria-selected=true] { color:var(--fg); border-bottom-color:var(--acc); }
   .mbody[hidden], .mfoot[hidden] { display:none; }
+  .tabs [role=tab] .count, .reviewbadge { font-style:normal; font-size:11px; font-weight:700; line-height:18px; padding:0 7px; border-radius:999px; background:var(--acc); color:var(--acc-fg); }
+  .tabs [role=tab] .count { margin-left:6px; } .tabs [role=tab] .count[hidden], .reviewbadge[hidden] { display:none; }
+  .navbtn.org { justify-content:space-between; } .ph .mini { margin-left:6px; }
   .side-foot { padding:10px 12px; border-top:1px solid var(--line); display:flex; gap:6px; } .side-foot button { flex:1; }
 
   #chat { flex:1; display:flex; flex-direction:column; min-width:0; }
@@ -293,8 +296,8 @@
     <button id="srchbtn" class="navbtn" title="Search chats (Ctrl+K or /)" aria-label="Search chats"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4.5 4.5"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
     <button id="setbtn" class="navbtn" title="Settings: connectors and management LLM" aria-label="Settings"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6"/></svg><span>Settings</span></button>
   </div>
-  <div class="label row"><span>Projects &amp; chats</span><span class="rowbtns"><button id="projbtn" class="ghost mini" title="Create, rename and delete projects" aria-label="Projects">Projects</button></span></div>
-  <div class="orgrow"><button id="orgbtn" class="navbtn org" title="Let the management LLM suggest a project for chats that have none">Organize chats</button><span id="orghint" class="sub" hidden>Enable in Settings</span></div>
+  <div class="label row"><span>Projects &amp; chats</span></div>
+  <div class="orgrow"><button id="projbtn" class="navbtn org" aria-label="Projects" title="Organize chats into projects, and create, rename and delete projects"><span>Projects</span><i id="projBadge" class="reviewbadge" hidden></i></button></div>
   <div id="threads"></div>
   <div id="rz" title="Drag to resize, double-click to reset"></div>
   <div class="side-foot"><button id="logout" class="ghost">Sign out</button></div>
@@ -333,10 +336,14 @@
     <div class="mfoot" id="gfoot" hidden><span class="sp"></span><span id="mgSaved" class="sub"></span><button id="mgSave" class="primary">Save</button></div>
   </div>
 </div>
-<div id="om" class="ov" hidden>
-  <div class="sbox mbox wide" role="dialog" aria-modal="true" aria-label="Organize chats">
-    <div class="mh"><strong>Organize chats</strong><button id="oclose" class="ghost mini" aria-label="Close">✕</button></div>
-    <div class="mbody">
+<div id="pm" class="ov" hidden>
+  <div class="sbox mbox wide" role="dialog" aria-modal="true" aria-label="Projects">
+    <div class="mh"><strong>Projects</strong><button id="pclose" class="ghost mini" aria-label="Close projects">✕</button></div>
+    <div class="tabs" role="tablist" aria-label="Projects sections">
+      <button role="tab" id="tabOrg" data-tab="org" aria-controls="pOrg" aria-selected="false" tabindex="-1">Organize<i id="orgCount" class="count" hidden></i></button>
+      <button role="tab" id="tabMan" data-tab="man" aria-controls="pMan" aria-selected="true">Manage</button>
+    </div>
+    <div class="mbody" id="pOrg" role="tabpanel" aria-labelledby="tabOrg" hidden>
       <p class="sub" id="ointro"></p>
       <div class="asec" id="agSec">
         <div class="ah"><strong>Preferences</strong><span class="sub" id="agStat"></span></div>
@@ -345,7 +352,7 @@
         <div class="sub">Moves quiet chats into existing projects, never creates one. Lower confidence stays in the list below.</div>
         <label class="chk"><input type="checkbox" id="atOn"> Rename chats automatically</label>
         <div class="sub">Gives chats with a placeholder title a short one. Never overwrites a title you set.</div>
-        <div class="sub" id="agNote" hidden>These need the management LLM: set it up in Settings first.</div>
+        <div class="sub" id="agNote" hidden>These need the management LLM.</div>
       </div>
       <div class="ohead" id="ohead">
         <div class="pbar" id="obar" hidden><div id="ofill"></div></div>
@@ -362,20 +369,16 @@
         <div class="ah"><strong>Auto-sorted</strong><span class="sub">Recent automatic moves</span></div>
         <div id="alist"></div>
       </div>
+      <div class="asec" id="orgNeeds" hidden><div class="sub">Organizing needs the management LLM, which is set up in Settings.</div><div class="mrow"><button id="orgSettings">Open Settings</button></div></div>
     </div>
-    <div class="mfoot"><span class="sub">Closing this window does not stop a running job.</span></div>
-  </div>
-</div>
-<div id="pm" class="ov" hidden>
-  <div class="sbox mbox" role="dialog" aria-modal="true" aria-label="Projects">
-    <div class="mh"><strong>Projects</strong><button id="pclose" class="ghost mini" aria-label="Close projects">✕</button></div>
-    <div class="mbody">
+    <div class="mbody" id="pMan" role="tabpanel" aria-labelledby="tabMan">
       <form id="pform" class="prow"><input id="pnew" placeholder="New project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name"><button id="padd" class="primary" type="submit">Create</button></form>
       <div class="err" id="perr"></div>
       <div id="plist" role="list"></div>
       <p class="sub" id="pempty" hidden>No projects yet. A project groups chats in the sidebar; create one above.</p>
     </div>
-    <div class="mfoot"><span class="sub">Deleting a project never deletes its chats: they move to "No project".</span></div>
+    <div class="mfoot" id="pfootOrg" hidden><span class="sub">Closing this window does not stop a running job.</span></div>
+    <div class="mfoot" id="pfootMan"><span class="sub">Deleting a project never deletes its chats: they move to "No project".</span></div>
   </div>
 </div>
 <div id="chat">
@@ -832,13 +835,19 @@ async function refreshThreads() {
   if (store.get('seenInit') !== '1') { for (const t of threadList) if (!(t.id in seen)) seen[t.id] = t.lastSeq; store.set('seen', JSON.stringify(seen)); store.set('seenInit', '1'); } // existing chats start as read
   const unread = threadList.filter((t) => ledState(t) === 'unread').length;
   document.title = (unread ? `(${unread}) ` : '') + PRODUCT_NAME;
-  drawThreads(); pollAutoMoves();
+  drawThreads(); pollAutoMoves(); syncReview();
+}
+async function syncReview() { // keeps the sidebar badge current without opening the modal
+  if (!mgr.ready) return drawBadge();
+  const r = await api('/api/manage/jobs/latest'); if (r.ok) job = (await r.json()).job; drawBadge();
 }
 function drawThreads() {
   const groups = projects.map((p) => projectGroup(p, threadList.filter((t) => t.projectId === p.id)));
   const loose = threadList.filter((t) => !t.projectId || !projects.some((p) => p.id === t.projectId));
   const out = [...groups];
-  if (projects.length) { const h = el('div', 'ph'); h.append(el('span', 'caret', ' '), el('span', 'pn', 'No project'), el('small', '', String(loose.length))); dropTarget(h, null); out.push(h); }
+  if (projects.length) { const h = el('div', 'ph'); h.append(el('span', 'caret', ' '), el('span', 'pn', 'No project'), el('small', '', String(loose.length)));
+    if (loose.length) { const o = el('button', 'ghost mini', 'Organize'); o.title = 'Open Projects on the Organize tab'; o.onclick = (e) => { e.stopPropagation(); openOrganize(); }; h.append(o); }
+    dropTarget(h, null); out.push(h); }
   out.push(...loose.map(threadBtn));
   if (!threadList.length && !projects.length) { const e = el('div', 'empty'); e.append(el('b', '', 'No chats yet'), 'Start one with the New chat button.'); out.push(e); }
   $('threads').replaceChildren(...out);
@@ -913,15 +922,12 @@ document.addEventListener('keydown', (e) => {
 
 // ---- settings and the management LLM (docs/MANAGEMENT-LLM.md) ----
 let mgr = { enabled: false, ready: false };
-const modalOpen = () => !$('gm').hidden || !$('om').hidden || !$('pm').hidden || searchOpen();
+const modalOpen = () => !$('gm').hidden || !$('pm').hidden || searchOpen();
 async function loadSettings() {
   try { const r = await api('/api/settings'); if (r.ok) mgr = (await r.json()).manager; } catch {}
   orgState();
 }
-function orgState() { // Organize is always visible; greyed with a hint until the management LLM is ready
-  const on = !!mgr.ready; $('orgbtn').classList.toggle('off', !on); $('orgbtn').setAttribute('aria-disabled', on ? 'false' : 'true');
-  $('orghint').hidden = on;
-}
+function orgState() { drawBadge(); if (!$('pm').hidden && projTab === 'org') { drawPrefs(); drawOrgNeeds(); } } // the management LLM became ready, or stopped being so
 // Preferences (sorting and renaming), edited in the Organize view and saved on their own: the connection settings are not touched.
 let prefTimer = 0, prefNote = '';
 const agLabel = () => {
@@ -994,11 +1000,39 @@ $('gm').onmousedown = (e) => { if (e.target === $('gm')) closeSettings(); };
 
 // ---- projects: create, rename and delete in a modal ----
 let pEdit = null, pConfirm = null;
-const closeProjects = () => { $('pm').hidden = true; pEdit = pConfirm = null; };
-async function openProjects(focusNew) {
-  pEdit = pConfirm = null; $('perr').textContent = ''; $('pm').hidden = false; await refreshThreads(); drawProjects();
-  if (focusNew !== false) $('pnew').focus();
+let projTab = 'man';
+const closeProjects = () => { $('pm').hidden = true; pEdit = pConfirm = null; clearTimeout(jobTimer); }; // a running job keeps going on the server
+const reviewCount = () => (job ? job.results.filter(pending).length : 0);
+function drawBadge() { // "N to review", hidden at 0: the same count the Organize list shows as To review
+  const n = mgr.ready ? reviewCount() : 0;
+  $('projBadge').hidden = !n; $('projBadge').textContent = `${n} to review`;
+  $('orgCount').hidden = !n; $('orgCount').textContent = String(n);
+  $('projbtn').setAttribute('aria-label', n ? `Projects, ${n} to review` : 'Projects');
 }
+function drawOrgNeeds() { $('orgNeeds').hidden = !!mgr.ready; }
+function showProjTab(tab) {
+  projTab = tab;
+  for (const b of document.querySelectorAll('#pm [role=tab]')) { const on = b.dataset.tab === tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
+  $('pOrg').hidden = tab !== 'org'; $('pMan').hidden = tab !== 'man'; $('pfootOrg').hidden = tab !== 'org'; $('pfootMan').hidden = tab !== 'man';
+  if (tab === 'org') {
+    baseline = new Set((job?.results ?? []).map((r) => r.threadId)); seenRows.clear(); newSince = 0; // what is already there does not flash
+    drawPrefs(); drawOrgNeeds(); drawJob(); pollJob(); drawAuto();
+  } else { clearTimeout(jobTimer); drawProjects(); }
+}
+/** One modal for everything about projects. The default tab is Organize when there is something to review, Manage otherwise. */
+async function openProjects(tab) {
+  pEdit = pConfirm = null; $('perr').textContent = ''; $('pm').hidden = false; await refreshThreads(); if (mgr.ready) await fetchJob();
+  const t = tab === 'org' || tab === 'man' ? tab : (mgr.ready && reviewCount() > 0 ? 'org' : 'man');
+  showProjTab(t);
+  if (t === 'man') { drawProjects(); $('pnew').focus(); } else document.querySelector('#pm [role=tab][aria-selected=true]').focus();
+}
+const openOrganize = () => openProjects('org');
+for (const b of document.querySelectorAll('#pm [role=tab]')) b.onclick = () => { showProjTab(b.dataset.tab); b.focus(); };
+document.querySelector('#pm [role=tablist]').onkeydown = (e) => { // arrows, Home and End move between the two tabs
+  if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+  e.preventDefault(); const next = projTab === 'org' ? 'man' : 'org'; showProjTab(next); $('tab' + (next === 'org' ? 'Org' : 'Man')).focus();
+};
+$('orgSettings').onclick = () => { closeProjects(); openSettings('mgr'); };
 function drawProjects() {
   const list = $('plist'); list.replaceChildren(); $('pempty').hidden = projects.length > 0;
   for (const p of projects) {
@@ -1040,7 +1074,7 @@ $('pform').onsubmit = async (e) => {
   if (!r.ok) { const j = await r.json().catch(() => ({})); $('perr').textContent = j.error || 'Could not create the project'; return; }
   const p = await r.json(); collapsed.delete(p.id); $('pnew').value = ''; await refreshThreads(); $('proj').value = p.id; drawProjects(); $('pnew').focus();
 };
-$('projbtn').onclick = () => openProjects(false);
+$('projbtn').onclick = () => openProjects();
 $('pclose').onclick = closeProjects; $('pm').onmousedown = (e) => { if (e.target === $('pm')) closeProjects(); };
 
 // ---- organize chats: a background job of suggestions that you accept or dismiss ----
@@ -1052,16 +1086,11 @@ async function fetchJob() {
   job = r.ok ? (await r.json()).job : null;
   if (r.status === 503) { job = null; await loadSettings(); }
 }
-async function openOrganize() {
-  $('om').hidden = false; await refreshThreads(); await fetchJob();
-  baseline = new Set((job?.results ?? []).map((r) => r.threadId)); seenRows.clear(); newSince = 0; // what is already there does not flash
-  drawPrefs(); drawJob(); pollJob(); drawAuto();
-}
 async function undoMove(id) {
   const r = await api(`/api/auto/moves/${id}/undo`, { method: 'POST' }); const j = await r.json().catch(() => ({}));
   if (!r.ok) toast(j.error || 'Could not undo');
   else toast('Undone: the chat is back in No project and will not be sorted again');
-  await refreshThreads(); if (!$('om').hidden) drawAuto();
+  await refreshThreads(); if (!$('pm').hidden && projTab === 'org') drawAuto();
 }
 async function drawAuto() { // the audit log of automatic moves, newest first, each with Undo
   const r = await api('/api/auto/moves?limit=20'); const box = $('alist');
@@ -1077,10 +1106,9 @@ async function drawAuto() { // the audit log of automatic moves, newest first, e
     row.classList.toggle('done', !!m.undoneAt); row.append(tx, act); return row;
   }));
 }
-const closeOrganize = () => { $('om').hidden = true; clearTimeout(jobTimer); }; // the job keeps running on the server
 function pollJob() {
   clearTimeout(jobTimer);
-  if (!$('om').hidden && jobRunning()) jobTimer = setTimeout(async () => { await fetchJob(); await refreshThreads(); drawJob(); pollJob(); }, 1000);
+  if (!$('pm').hidden && projTab === 'org' && jobRunning()) jobTimer = setTimeout(async () => { await fetchJob(); await refreshThreads(); drawJob(); pollJob(); }, 1000);
 }
 const pending = (r) => r.project && !r.error && !dismissed.has(r.threadId) && threadNow(r.threadId) && !threadNow(r.threadId).projectId && !threadNow(r.threadId).autoDismissed;
 // Order: what still needs a decision is on top, newest processed first, so a new arrival is visible without scrolling; decided,
@@ -1117,7 +1145,7 @@ function drawJob() {
   $('ostat').textContent = !job ? '' : (running ? `Working ${job.done} of ${job.total} · ` : job.status === 'cancelled' ? `Cancelled after ${job.done} of ${job.total} · ` : '')
     + `To review: ${todo.length} · Done: ${done.length}${job.failed ? ` · Failed: ${job.failed}` : ''}`;
   $('oacc').hidden = !todo.length;
-  const sc = $('om').querySelector('.mbody'), before = sc.scrollTop, h0 = sc.scrollHeight;
+  const sc = $('pOrg'), before = sc.scrollTop, h0 = sc.scrollHeight;
   const fresh = (r) => !baseline.has(r.threadId) && !seenRows.has(r.threadId);
   const arrived = todo.filter(fresh).length;
   $('olist').replaceChildren(...todo.map((r) => orgRow(r, fresh(r))));
@@ -1132,8 +1160,8 @@ function showJump(sc) {
   j.hidden = !(newSince > 0 && sc.scrollTop > 120); j.textContent = `↑ ${newSince} new to review`;
 }
 $('odone').ontoggle = () => { doneOpen = $('odone').open; };
-$('om').querySelector('.mbody').onscroll = (e) => showJump(e.currentTarget);
-$('ojump').onclick = () => { newSince = 0; $('om').querySelector('.mbody').scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); $('ojump').hidden = true; };
+$('pOrg').onscroll = (e) => showJump(e.currentTarget);
+$('ojump').onclick = () => { newSince = 0; $('pOrg').scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); $('ojump').hidden = true; };
 $('ostart').onclick = async () => {
   $('ostart').disabled = true;
   const r = await api('/api/manage/jobs', { method: 'POST', body: JSON.stringify({ type: 'organize' }) }); const j = await r.json();
@@ -1147,12 +1175,10 @@ $('oall').onclick = async () => {
   for (const r of job.results.filter((x) => pending(x) && x.confidence >= thr)) await patchThread(r.threadId, r.project.id);
   await refreshThreads(); drawJob();
 };
-$('orgbtn').onclick = () => (mgr.ready ? openOrganize() : openSettings('mgr')); $('oclose').onclick = closeOrganize;
-$('om').onmousedown = (e) => { if (e.target === $('om')) closeOrganize(); };
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!$('fabcard').hidden && !modalOpen()) { e.preventDefault(); fab(false); return; }
-  if (!$('pm').hidden) { e.preventDefault(); closeProjects(); } else if (!$('om').hidden) { e.preventDefault(); closeOrganize(); } else if (!$('gm').hidden) { e.preventDefault(); closeSettings(); }
+  if (!$('pm').hidden) { e.preventDefault(); closeProjects(); } else if (!$('gm').hidden) { e.preventDefault(); closeSettings(); }
 });
 
 async function renderConnectors() {

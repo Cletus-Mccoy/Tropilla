@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ManagerConfig } from './config.ts';
+import { guardedFetch } from './netguard.ts';
 import { sectionsToText, unwrapHeading } from './unwrap.ts';
 
 /**
@@ -138,7 +139,7 @@ export function makeManager(cfg: ManagerConfig, env = process.env, onCall?: (c: 
     const timeout = AbortSignal.timeout(ms);
     let res: Response;
     try {
-      res = await fetch(`${base}/chat/completions`, {
+      res = await guardedFetch(`${base}/chat/completions`, {
         method: 'POST',
         signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
         headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },

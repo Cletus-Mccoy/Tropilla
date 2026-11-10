@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { guardedFetch } from '../core/netguard.ts';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -40,7 +41,7 @@ const DAY = 86_400_000;
 export class UpdateChecker {
   private o: { current: string; url: string; envOff: boolean; configOn: boolean; get: (k: string) => string | undefined; set: (k: string, v: string | null) => void; now: () => number; fetchFn: typeof fetch; timeoutMs: number };
   constructor(o: Partial<UpdateChecker['o']> & { current: string; get: UpdateChecker['o']['get']; set: UpdateChecker['o']['set'] }) {
-    this.o = { url: DEFAULT_UPDATE_URL, envOff: false, configOn: true, now: Date.now, fetchFn: fetch, timeoutMs: 8000, ...o };
+    this.o = { url: DEFAULT_UPDATE_URL, envOff: false, configOn: true, now: Date.now, fetchFn: guardedFetch as typeof fetch, timeoutMs: 8000, ...o };
   }
   /** Off by the environment (TROPILLA_UPDATE_CHECK=off, air-gapped mode) or by the config always; otherwise the saved setting, on by default. */
   get locked(): boolean { return this.o.envOff || !this.o.configOn; }

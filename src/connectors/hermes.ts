@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { secret } from '../core/config.ts';
+import { guardedFetch } from '../core/netguard.ts';
 import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { makeOpenaiCompat, type NamedEventHandler } from './openai-compat.ts';
@@ -61,7 +62,7 @@ export const hermes: ConnectorFactory = (agent: AgentConfig): Connector => {
   const apiKey = secret(o, 'apiKey');
   const pageSize = Math.max(1, Math.min(1000, Number(o.pageSize ?? 200)));
   const get = (threadId: string, signal?: AbortSignal, qs = '') =>
-    fetch(`${root}/api/sessions/${encodeURIComponent(threadId)}/messages${qs}`, { signal, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} });
+    guardedFetch(`${root}/api/sessions/${encodeURIComponent(threadId)}/messages${qs}`, { signal, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} });
 
   /** Every message row of a session, oldest first, following limit/offset paging (up to 20 pages). Undefined when the session does not exist. */
   async function allRows(threadId: string, signal?: AbortSignal): Promise<{ status: number; rows: unknown[] }> {

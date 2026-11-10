@@ -66,7 +66,7 @@ What shipped, and the one deliberate difference from the plan below:
 - **CSRF:** a state-changing request authenticated by the cookie must come from this origin: `Origin` must match `Host` (or `X-Forwarded-Host`, or an entry of `allowedOrigins` in the config), and with no `Origin` the browser's `Sec-Fetch-Site` must be `same-origin` or `none`. A Bearer header is not an ambient credential and is exempt.
 - **Headers:** a Content-Security-Policy that allows the page's one inline script by its SHA-256 hash and nothing else (`script-src 'sha256-...'`, no `unsafe-inline` for scripts), `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, a restrictive `Permissions-Policy`, and `Cache-Control: no-store` on API answers. Styles still allow inline `style` attributes.
 - **Limits:** JSON bodies larger than `maxBodyBytes` (default 1 MB) get 413 whether declared or streamed, broken JSON gets 400, and at most `maxStreams` (default 100) event streams are open at once (503 after that).
-- **Not in this stage:** the SSRF guard (still to do), accounts, roles and per-user data (stages 2 and 3).
+- **Not in this stage:** accounts, roles and per-user data (stages 2 and 3).
 
 **Migration:** nothing to change. `TROPILLA_TOKEN` (or the config's `tokenEnv`) is the same variable, the same token logs in, and scripts keep sending it as a Bearer header. Behind a reverse proxy, pass `Host` through unchanged (Caddy and nginx's `proxy_set_header Host $host` do); if your proxy rewrites `Host`, send `X-Forwarded-Host` or list the public origin in `allowedOrigins`, otherwise the login and every cookie-authenticated write answer 403 "cross-origin request refused".
 
@@ -77,7 +77,7 @@ The plan as written, for reference:
 - **CSRF protection** for cookie-authenticated state changes: `SameSite=Strict` plus an `Origin`/`Host` check on every non-GET request.
 - **Security headers:** a Content-Security-Policy (the page is one file with inline script, so a nonce or a hash), `X-Content-Type-Options`, `X-Frame-Options`/`frame-ancestors`, `Referrer-Policy: no-referrer`.
 - **Request size limits** on JSON bodies and a cap on concurrent streams.
-- **SSRF guard** (below).
+- **SSRF guard** (built, below).
 - **Tests:** the cookie flags; a request with the token in the query string is refused; ten wrong tokens trigger the delay; a cross-origin `POST` with a valid cookie is refused; headers are present; an oversized body gets 413.
 
 ### Stage 2: trusted-proxy header auth
@@ -103,9 +103,17 @@ Isolation first, features second.
 
 Do not build sign-up, password reset, e-mail verification, MFA or abuse handling ourselves. If Better Auth's coverage is not enough, evaluate an external identity layer (Zitadel, Ory, or a hosted provider) behind the same OIDC integration from stage 3, and keep Tropilla a relying party. Per-user connectors move to the reverse connector (an agent-side process that dials out), so the hosted hub never needs inbound access to a user's network.
 
-## SSRF guard for connector URLs
+## SSRF guard for outbound URLs (built, 0.10.0)
 
-Connectors call URLs from the config, and later URLs users enter. Today `allowedHosts` restricts the hosts a connector may reach (empty means no restriction, which suits a homelab where agents live on private addresses). The plan: in accounts or hosted mode the default flips to **deny** private, loopback, link-local and cloud-metadata addresses unless the operator allow-lists them; resolve the host and check the **resolved address** (not only the name) at connection time to defeat DNS rebinding; do not follow redirects to other hosts; apply the same guard to the management LLM's base URL, to webhook-style features and to anything fetched on a user's behalf. Tests: a name that resolves to `127.0.0.1`, `169.254.169.254` and an IPv6-mapped address is refused; a redirect to a private address is not followed.
+Every URL the hub fetches goes through one guard (`src/core/netguard.ts`): connector URLs (OpenAI-compatible, Hermes, Agent Zero, OpenClaw), the Wrangler base URL, the agent health check and the update check.
+
+- The host is resolved and **every** address must be public. A name with one private answer among public ones is refused.
+- Refused by default: loopback, private ranges, the CGNAT range 100.64.0.0/10 (where tailnet addresses live), link-local, cloud metadata addresses (169.254.169.254, 169.254.170.2, 100.100.100.200, fd00:ec2::254), unspecified, multicast and reserved ranges. IPv4-mapped IPv6 is unwrapped first.
+- Only `http`, `https` (and `ws`, `wss` for OpenClaw) are allowed, and a URL with a user name or password is refused.
+- Redirects are followed by hand, at most 5, and each hop is checked again. A POST that is redirected becomes a GET without its body.
+- Opt-in: `allowedHosts` (hostnames, `*.suffix`, IPs, IPv4 CIDRs) always pass; `allowPrivateUrls: true` or `TROPILLA_ALLOW_PRIVATE_URLS=1` opens private, tailnet, loopback and link-local. Metadata, unspecified, multicast and reserved addresses stay blocked unless an `allowedHosts` entry names them.
+- Saving a Wrangler URL in Settings runs the same check and shows the reason inline. At startup the hub logs every configured agent URL the guard would refuse.
+- Residual risk: the check resolves the name and `fetch` resolves it again, so a DNS-rebinding answer that changes between the two is not caught. Pinning the address would break TLS name checks; the mitigation is that a rebinding attacker needs control of a name you configured.
 
 ## Secrets at rest
 
@@ -120,7 +128,7 @@ Connectors call URLs from the config, and later URLs users enter. Today `allowed
 - [ ] CSRF and `Origin` checks on state-changing requests; no wildcard CORS; DNS-rebinding protection (`Host` allow-list).
 - [ ] Security headers and a Content-Security-Policy that the page actually satisfies.
 - [ ] The Markdown renderer cannot inject script (a test corpus of known payloads); agent output is untrusted input.
-- [ ] SSRF guard on every outbound URL; no redirect following to other hosts.
+- [x] SSRF guard on every outbound URL; redirects are checked per hop (0.10.0).
 - [ ] Request, body and stream limits; no unbounded memory per connection.
 - [ ] Container: non-root user, minimal base image, a vulnerability scan (CI runs one), no shell tools that are not needed, a read-only root filesystem where possible.
 - [ ] Dependencies: the licence gate and an advisory check in CI; for the auth module, versions pinned and a documented update routine.

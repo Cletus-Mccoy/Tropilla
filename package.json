@@ -1,6 +1,6 @@
 {
   "name": "tropilla",
-  "version": "0.9.7",
+  "version": "0.10.0",
   "description": "Lightweight web UI to chat with multiple AI agents, with per-agent connectors that surface live progress (tool calls, steps, reasoning).",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node src/server/index.ts",
-    "test": "node --test \"test/*.test.ts\"",
+    "test": "TROPILLA_ALLOW_PRIVATE_URLS=1 node --test \"test/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "capture": "node tools/capture.ts",
     "licenses": "node tools/licenses.ts --write",

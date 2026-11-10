@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { assertUrlAllowed, envAllowsPrivate, setNetPolicy } from '../core/netguard.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
@@ -31,7 +32,15 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     throw new Error(`refusing to bind ${cfg.host} without auth: set tokenEnv in the config (or bind to 127.0.0.1)`);
   }
 
+  setNetPolicy({ allowPrivate: cfg.allowPrivateUrls ?? envAllowsPrivate(), allowedHosts: cfg.allowedHosts ?? [] });
   const factories: Record<string, ConnectorFactory> = { ...builtinConnectors };
+  for (const a of cfg.agents ?? []) { // say at startup which configured URLs the guard will refuse, instead of leaving it to the first failed run
+    for (const [k, v] of Object.entries(a as Record<string, unknown>)) {
+      if (typeof v !== 'string' || !/^(https?|wss?):\/\//i.test(v)) continue;
+      await assertUrlAllowed(v, { protocols: ['http:', 'https:', 'ws:', 'wss:'] }).catch((e) => console.warn(`[tropilla] agent ${a.id}: ${k} ${(e as Error).message}`));
+    }
+  }
+
   for (const spec of (cfg as HubConfig & { plugins?: string[] }).plugins ?? []) {
     const mod = await import(spec);
     Object.assign(factories, mod.connectors);
@@ -463,6 +472,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         else {
           const m = checkManagerInput(body.manager);
           if (typeof m === 'string') return json(res, 400, { error: m });
+          if (m.baseUrl) { try { await assertUrlAllowed(m.baseUrl, { passUnresolved: true }); } catch (e) { return json(res, 400, { error: (e as Error).message }); } }
           store.setSetting('manager', JSON.stringify({ ...kept, ...m }));
         }
         rebuildManager();

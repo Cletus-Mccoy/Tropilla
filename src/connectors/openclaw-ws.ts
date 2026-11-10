@@ -2,6 +2,7 @@
 import { secret } from '../core/config.ts';
 import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
+import { assertUrlAllowed } from '../core/netguard.ts';
 import { makeOpenaiCompat } from './openai-compat.ts';
 import { loadOrCreateIdentity, signDevice, type DeviceIdentity } from './openclaw-device.ts';
 import { contentText, rowsToTurns } from './transcript-util.ts';
@@ -56,6 +57,14 @@ export class GatewayClient {
 
   private open(signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
+      const guard = assertUrlAllowed(this.o.url, { protocols: ['ws:', 'wss:', 'http:', 'https:'] }); // the same guard as every other outbound URL
+      guard.catch((e) => reject(e));
+      guard.then(() => this.openSocket(resolve, reject, signal), () => undefined);
+    });
+  }
+
+  private openSocket(resolve: () => void, reject: (e: Error) => void, signal?: AbortSignal): void {
+    {
       const ws = new WebSocket(this.o.url);
       this.ws = ws; this.subscribed.clear();
       const fail = (e: Error) => { try { ws.close(); } catch { /* already closed */ } reject(e); };
@@ -92,7 +101,7 @@ export class GatewayClient {
         if (f.type === 'res') { const p = this.pending.get(f.id); if (p) { this.pending.delete(f.id); clearTimeout(p.timer); f.ok ? p.resolve(f.payload) : p.reject(new GatewayError(String(f.error?.code ?? 'ERROR'), explain(f.error ?? {}), f.error?.details)); } return; }
         if (f.type === 'event') for (const l of this.listeners) l(String(f.event), f.payload);
       };
-    });
+    }
   }
 
   private dropAll(e: Error) { for (const [id, p] of this.pending) { clearTimeout(p.timer); p.reject(e); this.pending.delete(id); } this.subscribed.clear(); }

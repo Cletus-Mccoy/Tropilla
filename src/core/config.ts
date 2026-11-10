@@ -9,8 +9,10 @@ export type HubConfig = {
   dataDir: string;
   /** Name of the env var holding the access token. Unset = no auth (loopback only). */
   tokenEnv?: string;
-  /** Allowed hosts connectors may call (SSRF guard). Empty = no restriction. */
+  /** Outbound URLs that are always allowed (SSRF guard): hostnames, *.suffix, IPs or IPv4 CIDRs such as 100.64.0.0/10. */
   allowedHosts: string[];
+  /** Allow private, tailnet (100.64/10), loopback and link-local targets. Same as TROPILLA_ALLOW_PRIVATE_URLS=1. Metadata addresses stay blocked. */
+  allowPrivateUrls?: boolean;
   agents: AgentConfig[];
   /** Origins (https://hub.example.com) allowed to make state-changing requests besides the one in the Host header, for proxies that rewrite Host. */
   allowedOrigins?: string[];

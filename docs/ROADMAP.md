@@ -151,6 +151,16 @@ Also in this phase:
 - [ ] Multi-user with per-user keys and connectors (above), so a hosted or team instance does not share one set of secrets.
 - [ ] Final name and domain, signed multi-arch images with an SBOM, a README that reaches a working chat in five minutes.
 
+## Public-release programme (three pillars: security, connectors, multi-user)
+
+All three before announcing. One or more small PRs per step.
+
+- [ ] **A. Security foundation (0.10.x):** [x] 0.10.0 SSRF guard; [ ] 0.10.1 encrypted secret store; [ ] 0.10.2 audit log and Security-tab viewer; [ ] 0.10.3 rate limits and the AUTH.md checklist walk.
+- [ ] **B. Connector plugin interface (0.11.x):** manifest, loader, capability model; built-ins ported; conformance kit and schema form.
+- [ ] **C. Multi-user core (0.12.x):** isolation tests first; Better Auth and trusted-proxy; per-user data; per-user secrets, roles, user management, shared connectors.
+- [ ] **D. New connectors (0.13.x):** runner and ACP; Claude Code direct; Codex direct.
+- [ ] **E. Release hardening (0.14.x):** reconnect banner; container hardening, SBOM, CVE scan; five-minute CI job, SECURITY.md, templates; SECURITY-REVIEW.md and final checklist.
+
 ## Suggested order
 
 0.2 (daily use) → 0.3 (accounts + web config and enableable connectors) → 0.4 (reverse connector) → 0.8 (Hermes and OpenClaw sync) → public release →

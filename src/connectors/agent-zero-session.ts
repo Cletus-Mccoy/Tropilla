@@ -2,6 +2,8 @@
 // Agent Zero web API session: form login (cookie), CSRF token, JSON calls.
 // Kept separate from the connector so tools/capture-a0.ts can reuse it.
 
+import { guardedFetch } from '../core/netguard.ts';
+
 export type A0Options = { baseUrl: string; username: string; password: string };
 
 export class A0Session {
@@ -28,7 +30,7 @@ export class A0Session {
   async login(signal?: AbortSignal): Promise<void> {
     this.cookies.clear();
     const body = new URLSearchParams({ username: this.o.username, password: this.o.password, next: '/' });
-    const res = await fetch(`${this.o.baseUrl}/login?next=/`, {
+    const res = await guardedFetch(`${this.o.baseUrl}/login?next=/`, {
       method: 'POST',
       redirect: 'manual',
       signal,
@@ -37,7 +39,7 @@ export class A0Session {
     });
     this.store(res);
     if (res.status !== 302 || this.cookies.size === 0) throw new Error(`agent-zero login failed (${res.status})`);
-    const t = await fetch(`${this.o.baseUrl}/api/csrf_token`, { signal, headers: { cookie: this.cookieHeader() } });
+    const t = await guardedFetch(`${this.o.baseUrl}/api/csrf_token`, { signal, headers: { cookie: this.cookieHeader() } });
     this.store(t);
     const j = (await t.json()) as { ok?: boolean; token?: string };
     if (!j.token) throw new Error('agent-zero csrf token missing');
@@ -48,7 +50,7 @@ export class A0Session {
   async call(name: string, payload: unknown, signal?: AbortSignal): Promise<any> {
     if (!this.csrf) await this.login(signal);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await fetch(`${this.o.baseUrl}/api/${name}`, {
+      const res = await guardedFetch(`${this.o.baseUrl}/api/${name}`, {
         method: 'POST',
         redirect: 'manual',
         signal,

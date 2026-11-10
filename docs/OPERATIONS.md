@@ -65,6 +65,15 @@ The running version is shown quietly in Settings (and under the sign-in form) an
 - Off by choice: untick **Check for updates** in Settings (saved in the hub; on by default).
 - The source: `updateCheckUrl` in the config. The default is the GitHub Releases "latest" endpoint of the project (`https://api.github.com/repos/cletus-mccoy/tropilla/releases/latest`; until that repository is public the check finds nothing and says nothing). A GitHub Releases answer (`tag_name`, `html_url`, `prerelease`) or a small JSON file you host, `{"version": "1.2.3", "url": "https://.../notes"}`, both work.
 
+## Outbound URLs
+
+The hub refuses to call loopback, private, tailnet (100.64.0.0/10), link-local and cloud-metadata addresses, so a pasted URL cannot be used to reach things behind your firewall. A homelab usually *wants* those targets. Pick one:
+
+- `TROPILLA_ALLOW_PRIVATE_URLS=1` in the environment (or `"allowPrivateUrls": true` in the config): private, tailnet, loopback and link-local targets are allowed. Metadata addresses stay blocked.
+- Or list only what you use: `"allowedHosts": ["100.64.0.0/10", "*.ts.net", "agent.lan", "192.168.1.0/24"]`.
+
+A blocked call fails with a message that names the host, the address class and these two options. At startup the hub logs each configured agent URL that would be refused. Details: [AUTH.md](AUTH.md), "SSRF guard".
+
 ## Wrangler failures
 
 Calls to the Wrangler time out after 30 s (`timeoutMs`) and are retried with an exponential back-off on timeouts, network errors, 429 and 5xx (`retries`, default 2, and `retryBaseMs`, default 500; the server's `Retry-After` is honoured up to 30 s). A wrong key (401/403) or URL (404) is not retried. Every failure is shown in words in the Organize tab (a failed job explains itself and the Preferences block says when automatic sorting is struggling), never as a silent "no suggestion".

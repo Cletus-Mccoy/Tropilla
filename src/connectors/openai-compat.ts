@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import { secret } from '../core/config.ts';
+import { guardedFetch } from '../core/netguard.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { readSse, type SseMessage } from '../core/sse.ts';
 
@@ -38,7 +39,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
         ...(seed ? input.history.map((t) => ({ role: t.role, content: t.text })) : []),
         { role: 'user', content: input.message },
       ];
-      const res = await fetch(`${baseUrl}/chat/completions`, {
+      const res = await guardedFetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
         signal: input.signal,
         headers: {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AgentConfig } from '../core/connector.ts';
+import { guardedFetch } from '../core/netguard.ts';
 
 /** What each built-in connector type can show. Out-of-tree connectors get a generic entry. */
 export const CONNECTOR_INFO: Record<string, { label: string; streams: string[]; note?: string }> = {
@@ -74,7 +75,7 @@ export async function checkAgent(a: AgentConfig): Promise<{ ok: boolean; status?
   if (a.type === 'demo') return { ok: true, ms: 0 }; // runs inside the hub
   if (!target) return { ok: false, ms: 0, error: 'no baseUrl configured' };
   try {
-    const res = await fetch(target, { method: 'GET', signal: AbortSignal.timeout(4000) });
+    const res = await guardedFetch(target, { method: 'GET', signal: AbortSignal.timeout(4000) });
     await res.body?.cancel();
     return { ok: true, status: res.status, ms: Date.now() - started };
   } catch (err) {

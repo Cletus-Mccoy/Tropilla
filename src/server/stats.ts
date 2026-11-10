@@ -18,6 +18,9 @@ export type RunStats = {
 export const DEFAULT_RETENTION_DAYS = 90;
 const DAY = 86_400_000;
 
+export type ActivityKind = 'run_ok' | 'run_failed' | 'run_cancelled' | 'chat_created' | 'chat_moved' | 'agent_unreachable' | 'agent_recovered';
+export type Activity = { id: number; ts: number; kind: ActivityKind; agentId: string | null; threadId: string | null; title: string | null; detail: string };
+
 export class Stats {
   private db: DatabaseSync;
 
@@ -35,6 +38,9 @@ export class Stats {
         prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL, total_tokens INTEGER NOT NULL, latency_ms INTEGER NOT NULL,
         ok INTEGER NOT NULL, thread_id TEXT, estimated INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS manager_usage_ts ON manager_usage (ts);
+      CREATE TABLE IF NOT EXISTS activity (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, agent_id TEXT, thread_id TEXT, detail TEXT NOT NULL DEFAULT '');
+      CREATE INDEX IF NOT EXISTS activity_ts ON activity (ts);
       CREATE TABLE IF NOT EXISTS organize_outcomes (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL);
     `);
   }
@@ -130,16 +136,31 @@ export class Stats {
     });
   }
 
+  /** One line of the activity timeline. `detail` is short facts (a duration, a project name), never message text. */
+  recordActivity(kind: ActivityKind, agentId: string | null, threadId: string | null, detail = '', now = Date.now()): void {
+    this.db.prepare('INSERT INTO activity (ts, kind, agent_id, thread_id, detail) VALUES (?,?,?,?,?)').run(now, kind, agentId, threadId, detail.slice(0, 120));
+  }
+
+  /** Newest first. `before` is the id of the last entry already shown. */
+  activity(o: { agentId?: string; before?: number; limit?: number } = {}): Activity[] {
+    const limit = Math.min(200, Math.max(1, o.limit ?? 50));
+    const rows = this.db.prepare(
+      `SELECT a.id, a.ts, a.kind, a.agent_id AS agentId, a.thread_id AS threadId, a.detail, t.title AS title FROM activity a LEFT JOIN threads t ON t.id = a.thread_id
+       WHERE (? IS NULL OR a.agent_id = ?) AND (? IS NULL OR a.id < ?) ORDER BY a.id DESC LIMIT ?`,
+    ).all(o.agentId ?? null, o.agentId ?? null, o.before ?? null, o.before ?? null, limit) as Record<string, unknown>[];
+    return rows.map((r) => ({ id: Number(r.id), ts: Number(r.ts), kind: r.kind as ActivityKind, agentId: r.agentId === null ? null : String(r.agentId), threadId: r.threadId === null ? null : String(r.threadId), title: r.title === null ? null : String(r.title), detail: String(r.detail) }));
+  }
+
   /** Delete what is older than `days`. Returns the number of rows removed. */
   prune(days: number, now = Date.now()): number {
     const cut = now - days * DAY; let n = 0;
-    for (const t of ['message_stats', 'manager_usage', 'organize_outcomes']) n += Number(this.db.prepare(`DELETE FROM ${t} WHERE ts < ?`).run(cut).changes);
+    for (const t of ['message_stats', 'manager_usage', 'organize_outcomes', 'activity']) n += Number(this.db.prepare(`DELETE FROM ${t} WHERE ts < ?`).run(cut).changes);
     return n;
   }
 
   clear(): number {
     let n = 0;
-    for (const t of ['message_stats', 'manager_usage', 'organize_outcomes']) n += Number(this.db.prepare(`DELETE FROM ${t}`).run().changes);
+    for (const t of ['message_stats', 'manager_usage', 'organize_outcomes', 'activity']) n += Number(this.db.prepare(`DELETE FROM ${t}`).run().changes);
     return n;
   }
 }

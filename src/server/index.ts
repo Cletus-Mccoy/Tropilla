@@ -159,6 +159,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const active = new Map<string, AbortController>(); // threadId -> running run
   const activeRun = new Map<string, string>(); // threadId -> runId of that run
   const runStartedAt = new Map<string, number>();
+  const reachSeen = new Map<string, boolean>(); // agentId -> the last answer of the reachability check, so only a change lands on the timeline
   const auto = new AutoOrganizer(
     store,
     { manager: () => manager, settings: autoSettings, ratePerMin: () => effectiveManager()?.ratePerMin, busy: () => !!jobs.running() || proposing || capReached(), isRunning: (id) => active.has(id) },
@@ -224,6 +225,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           promptTokens: exact && Number.isFinite(usage!.prompt) ? usage!.prompt! : null, completionTokens: exact ? usage!.completion! : outChars ? Math.ceil(outChars / 4) : null,
           estimated: !exact && outChars > 0, toolCalls, status,
         });
+        const secs = Math.max(1, Math.round((Date.now() - t0) / 1000));
+        store.stats.recordActivity(status === 'ok' ? 'run_ok' : status === 'cancelled' ? 'run_cancelled' : 'run_failed', agentId, threadId, `${secs}s`);
       } catch { /* bookkeeping never fails a run */ }
     };
     push({ type: 'RUN_STARTED' });
@@ -388,6 +391,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
       if (req.method === 'GET' && path === '/api/agents') {
         return json(res, 200, cfg.agents.map(agentView));
+      }
+      if (req.method === 'GET' && path === '/api/activity') {
+        const q = url.searchParams, before = q.get('before'), agent = q.get('agent');
+        if (before !== null && !/^\d+$/.test(before)) return json(res, 400, { error: 'before must be an entry id' });
+        return json(res, 200, store.stats.activity({ ...(agent ? { agentId: agent } : {}), ...(before ? { before: Number(before) } : {}), limit: 50 }));
       }
       // Home cards: one row per agent, running first, then by last activity. Numbers and titles only, no message text.
       if (req.method === 'GET' && path === '/api/overview') {
@@ -685,7 +693,10 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (req.method === 'GET' && chk) {
         const agent = cfg.agents.find((a) => a.id === chk[1]);
         if (!agent) return json(res, 404, { error: 'unknown agent' });
-        return json(res, 200, await checkAgent(agent));
+        const result = await checkAgent(agent);
+        const was = reachSeen.get(agent.id), now = !!(result as { ok?: boolean }).ok; reachSeen.set(agent.id, now);
+        if (was !== undefined && was !== now) { try { store.stats.recordActivity(now ? 'agent_recovered' : 'agent_unreachable', agent.id, null, now ? '' : String((result as { error?: string }).error ?? '').replace(/https?:\/\/\S+/g, 'url').slice(0, 80)); } catch { /* bookkeeping only */ } }
+        return json(res, 200, result);
       }
 
       if (req.method === 'POST' && path === '/api/runs') {
@@ -708,6 +719,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           }
           threadId = randomUUID();
           store.createThread(threadId, agentId, message, projectId ?? null);
+          try { store.stats.recordActivity('chat_created', agentId, threadId); } catch { /* bookkeeping only */ }
         }
         const runId = randomUUID();
         emit({ type: 'USER_MESSAGE', text: message, seq: store.nextSeq(threadId), threadId, runId, ts: Date.now() });

@@ -43,3 +43,7 @@ There are no sparklines, trend charts or per-purpose-per-model tables: they answ
 Every Wrangler call is recorded as timestamp, purpose (`suggest-project`, `suggest-title`, `propose-projects`, `test`), model, prompt, output and total tokens, latency, ok or error, the chat id and an `estimated` flag (tokens are exact when the endpoint reports usage, otherwise estimated from characters). Retries count as one call.
 
 **Daily token cap** (Settings → Wrangler, 0 for none): when today's tokens (since local midnight) reach it, **automatic sorting and renaming pause**, the Preferences block says so, and Usage shows it. Things you start yourself (Test connection, Propose projects, a manual Organize run, Suggest title) still work. It resumes tomorrow or when you raise the cap.
+
+## Activity timeline
+
+The `activity` table (0.10.6) feeds the home Timeline: `ts`, `kind` (run finished/failed/stopped, chat created, chat sorted, agent unreachable/reachable), agent, chat and a short `detail` (a duration, a project name, a redacted reachability reason). No message text. It is pruned with the retention setting and cleared with the stats.

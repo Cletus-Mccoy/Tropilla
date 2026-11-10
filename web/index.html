@@ -198,6 +198,11 @@
   .hero { text-align:center; margin:9vh auto 0; max-width:640px; }
   .hero h1 { font-size:26px; letter-spacing:-.02em; margin:0 0 6px; } .hero p { color:var(--mut); margin:0 0 22px; }
   .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:12px; text-align:left; }
+  .homeseg { display:inline-flex; gap:2px; margin-right:auto; } .homeseg .on { background:var(--card); border-color:var(--acc); color:var(--fg); }
+  .timeline { text-align:left; } .tlhead { margin-bottom:8px; } .tlbody h3 { margin:14px 0 4px; font-size:13px; color:var(--mut); font-weight:600; }
+  .tle { display:flex; align-items:center; gap:10px; width:100%; padding:6px 8px; border:0; border-radius:8px; background:transparent; color:var(--fg); text-align:left; font:inherit; font-size:13px; }
+  button.tle { cursor:pointer; } button.tle:hover { background:var(--card); } .tle time { color:var(--mut); width:44px; flex-shrink:0; font-variant-numeric:tabular-nums; } .tle .av { width:22px; height:22px; font-size:11px; margin:0; flex-shrink:0; }
+  .tlv.ok { color:var(--ok); } .tlv.bad { color:var(--bad); } .tlv { flex-shrink:0; } .tlt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
   .homebar { display:flex; justify-content:flex-end; margin:-6px 0 10px; } .boardsw { display:inline-flex; align-items:center; gap:6px; color:var(--mut); font-size:13px; cursor:pointer; }
   .hc { display:flex; flex-direction:column; gap:6px; } .hch { display:flex; align-items:center; gap:10px; } .hch .av { margin:0; } .hch small { display:block; }
   .hcs { display:flex; align-items:center; gap:6px; font-size:13px; } .hc.unreachable .hcs, .hc.failed .hcs { color:var(--bad, #c0392b); } .hcd { width:9px; height:9px; border-radius:50%; flex-shrink:0; background:var(--mut); } .hcd.run { background:var(--ok); animation:pulse 1.1s ease-in-out infinite; } .hcd.bad { background:var(--bad, #c0392b); }
@@ -895,7 +900,9 @@ function newChat(projectId) {
   const hero = el('div', 'hero'); hero.append(logoPic(), el('h1', '', 'What should we work on?'), el('p', '', 'Pick an agent to start a new conversation.'));
   const bar = el('div', 'homebar'), sw = el('label', 'boardsw'), cb = el('input'); cb.type = 'checkbox'; cb.checked = store.get('homeBoard') === '1';
   cb.onchange = () => { store.set('homeBoard', cb.checked ? '1' : '0'); drawHome(); };
-  sw.append(cb, el('span', '', 'Board')); sw.title = 'Group the agents by state: Idle, Running, Needs attention'; bar.append(sw);
+  sw.append(cb, el('span', '', 'Board')); sw.title = 'Group the agents by state: Idle, Running, Needs attention';
+  const seg = el('div', 'homeseg'); for (const [k, t] of [['cards', 'Agents'], ['timeline', 'Timeline']]) { const b = el('button', 'ghost mini' + ((store.get('homeView') || 'cards') === k ? ' on' : ''), t); b.dataset.view = k; b.onclick = () => { store.set('homeView', k); for (const x of seg.children) x.classList.toggle('on', x === b); sw.hidden = k === 'timeline'; drawHome(); }; seg.append(b); }
+  sw.hidden = store.get('homeView') === 'timeline'; bar.append(seg, sw);
   const cards = el('div', 'cards'); cards.id = 'homecards'; hero.append(bar);
   hero.append(cards); $('msgs').append(hero); drawHome(); $('input').focus();
 }
@@ -933,11 +940,39 @@ function paintHome() {
 }
 async function drawHome() {
   const box = $('homecards'); if (!box) return;
+  if (store.get('homeView') === 'timeline') return loadTimeline(false);
   try { const r = await api('/api/overview'); if (r.ok) overview = await r.json(); } catch { /* keep the last picture */ }
   paintHome();
   const stale = overview.filter((o) => !reach[o.agentId] || Date.now() - reach[o.agentId].at > 60000);
   await Promise.all(stale.map(async (o) => { try { const x = await (await api(`/api/connectors/${o.agentId}/check`)).json(); reach[o.agentId] = { ok: !!x.ok, error: x.error, at: Date.now() }; } catch { reach[o.agentId] = { ok: false, error: 'check failed', at: Date.now() }; } }));
   if (stale.length) paintHome();
+}
+// ---- home timeline: what happened across agents, newest first, grouped by day, 50 at a time ----
+const ACT = { run_ok: ['Finished', 'ok'], run_failed: ['Failed', 'bad'], run_cancelled: ['Stopped', ''], chat_created: ['New chat', ''], chat_moved: ['Sorted into', ''], agent_unreachable: ['Unreachable', 'bad'], agent_recovered: ['Reachable again', 'ok'] };
+let tlAgent = '', tlRows = [], tlMore = false;
+async function loadTimeline(more) {
+  const q = new URLSearchParams(); if (tlAgent) q.set('agent', tlAgent); if (more && tlRows.length) q.set('before', String(tlRows[tlRows.length - 1].id));
+  const r = await api('/api/activity?' + q); if (!r.ok) return; const rows = await r.json();
+  tlRows = more ? tlRows.concat(rows) : rows; tlMore = rows.length === 50; paintTimeline();
+}
+function paintTimeline() {
+  const box = $('homecards'); if (!box) return; box.className = 'timeline';
+  const sel = el('select'); sel.setAttribute('aria-label', 'Agent'); sel.append(new Option('All agents', ''), ...agents.map((a) => new Option(a.name, a.id))); sel.value = tlAgent; sel.onchange = () => { tlAgent = sel.value; loadTimeline(false); };
+  const head = el('div', 'tlhead'); head.append(sel);
+  const body = el('div', 'tlbody'); let day = '';
+  if (!tlRows.length) body.append(el('p', 'mut', 'Nothing has happened yet. Runs, new chats, sorting and reachability changes show up here.'));
+  for (const e of tlRows) {
+    const d = new Date(e.ts), dl = d.toDateString() === new Date().toDateString() ? 'Today' : d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+    if (dl !== day) { day = dl; body.append(el('h3', '', dl)); }
+    const [verb, tone] = ACT[e.kind] || [e.kind, ''], row = el(e.threadId ? 'button' : 'div', 'tle');
+    row.append(el('time', '', d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), e.agentId ? avatar(e.agentId) : el('span', 'av'), el('span', 'tlv ' + tone, verb));
+    const det = e.detail && e.kind !== 'chat_created' ? (e.kind.startsWith('run_') ? ` · ${e.detail}` : ` ${e.detail}`) : '';
+    row.append(el('span', 'tlt', (e.title || (e.agentId ? agentName(e.agentId) : '')) + det));
+    if (e.threadId) row.onclick = () => { const th = threadList.find((x) => x.id === e.threadId); if (th) openThread(th); };
+    body.append(row);
+  }
+  box.replaceChildren(head, body);
+  if (tlMore) { const m = el('button', 'ghost', 'Load more'); m.onclick = () => loadTimeline(true); box.append(m); }
 }
 function openThread(t) {
   history.replaceState(null, '', '#t=' + t.id);
@@ -1041,7 +1076,7 @@ async function refreshThreads() {
   if (store.get('seenInit') !== '1') { for (const t of threadList) if (!(t.id in seen)) seen[t.id] = t.lastSeq; store.set('seen', JSON.stringify(seen)); store.set('seenInit', '1'); } // existing chats start as read
   const unread = threadList.filter((t) => ledState(t) === 'unread').length;
   document.title = (unread ? `(${unread}) ` : '') + PRODUCT_NAME;
-  drawThreads(); pollAutoMoves(); syncReview(); if (!threadId) drawHome();
+  drawThreads(); pollAutoMoves(); syncReview(); if (!threadId && store.get('homeView') !== 'timeline') drawHome();
 }
 async function syncReview() { // keeps the sidebar badge current without opening the modal
   if (!mgr.ready) return drawBadge();

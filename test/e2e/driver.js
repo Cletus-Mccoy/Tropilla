@@ -326,6 +326,9 @@
       if (document.querySelectorAll('#homecards .bcol .hc').length !== document.querySelectorAll('#agent option').length) throw new Error('the board lost or duplicated a card');
       const b = document.querySelector('#homecards').getBoundingClientRect(); if (b.right > innerWidth + 1 || b.left < -1) throw new Error('the board goes off screen');
       sw.click(); await waitFor('the cards again', () => !document.querySelector('#homecards.board'));
+      document.querySelector('.homeseg [data-view=timeline]').click(); await waitFor('the timeline', () => !!document.querySelector('#homecards.timeline select'));
+      const tl = document.querySelector('#homecards').getBoundingClientRect(); if (tl.right > innerWidth + 1 || tl.left < -1) throw new Error('the timeline goes off screen');
+      document.querySelector('.homeseg [data-view=cards]').click(); await waitFor('the cards after the timeline', () => document.querySelectorAll('#homecards .hc').length > 0);
     });
     await step('the floating New chat button exists only inside a chat: absent on the new-chat screen, there as soon as the first message is sent, and the composer never moves', async () => {
       $('home').click(); await waitFor('the new-chat screen', () => !!document.querySelector('#msgs .hero') && !location.hash);

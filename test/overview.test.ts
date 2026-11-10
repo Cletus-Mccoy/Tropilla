@@ -79,3 +79,33 @@ test('the home page: cards with state, last activity and today numbers, an optio
   assert.match(html, /nb\.onclick = \(e\) => \{ e\.stopPropagation\(\); startChatWith/, 'the New chat button does not also open the last chat');
   assert.doesNotMatch(html, /cb\.checked = true/, 'off by default');
 });
+
+test('/api/activity: runs and new chats land on the timeline with no message text; newest first; the agent filter and paging work', async () => {
+  const a = await agentServer(10), b = await agentServer(10, true);
+  const h = await hub([
+    { id: 'good', type: 'openai-compat', options: { baseUrl: a.baseUrl, model: 'm' } },
+    { id: 'bad', type: 'openai-compat', options: { baseUrl: b.baseUrl, model: 'm' } },
+  ]);
+  try {
+    await h.call('POST', '/api/runs', { agentId: 'good', message: 'private question text' });
+    await until(async () => (await h.call('GET', '/api/activity')).json.some((e: any) => e.kind === 'run_ok'));
+    await h.call('POST', '/api/runs', { agentId: 'bad', message: 'another' });
+    await until(async () => (await h.call('GET', '/api/activity')).json.some((e: any) => e.kind === 'run_failed'));
+    const all = (await h.call('GET', '/api/activity')).json;
+    assert.deepEqual(all.map((e: any) => e.kind).sort(), ['chat_created', 'chat_created', 'run_failed', 'run_ok']);
+    assert.ok(all[0].id > all[all.length - 1].id, 'newest first');
+    assert.ok(all.every((e: any) => !e.detail.includes('private') && !e.detail.includes('secret reply')), 'details carry no message text');
+    assert.equal(all.find((e: any) => e.kind === 'run_ok').detail.endsWith('s'), true, 'a run entry carries its duration');
+    const only = (await h.call('GET', '/api/activity?agent=bad')).json;
+    assert.ok(only.length === 2 && only.every((e: any) => e.agentId === 'bad'));
+    const page = (await h.call('GET', `/api/activity?before=${all[1].id}`)).json;
+    assert.deepEqual(page.map((e: any) => e.id), all.slice(2).map((e: any) => e.id));
+    assert.equal((await h.call('GET', '/api/activity?before=x')).status, 400);
+  } finally { h.close(); a.close(); b.close(); }
+});
+
+test('the home page has an Agents / Timeline switch; the timeline groups by day, filters by agent and pages', () => {
+  assert.match(html, /\['cards', 'Agents'\], \['timeline', 'Timeline'\]/);
+  assert.match(html, /async function loadTimeline\(more\)[\s\S]*\/api\/activity/);
+  assert.match(html, /Load more/); assert.match(html, /All agents/);
+});

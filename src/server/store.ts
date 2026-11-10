@@ -444,6 +444,7 @@ export class Store {
         .prepare('INSERT INTO auto_moves (ts, thread_id, project_id, project_name, confidence, reason) VALUES (?,?,?,?,?,?)')
         .run(Date.now(), threadId, projectId, p.name, confidence, reason.slice(0, 200));
       this.db.exec('COMMIT');
+      try { this.stats.recordActivity('chat_moved', this.getThread(threadId)?.agentId ?? null, threadId, p.name); } catch { /* bookkeeping only */ }
       return this.getAutoMove(Number(ins.lastInsertRowid));
     } catch (e) {
       this.db.exec('ROLLBACK');

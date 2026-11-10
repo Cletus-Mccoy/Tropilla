@@ -316,6 +316,22 @@
       if (getComputedStyle($('scrim')).display !== 'none') throw new Error('the drawer backdrop shows on a wide screen');
       if ($('side').inert) throw new Error('the persistent sidebar is inert');
     });
+    await step('an agent\'s colour and name can be changed in Settings and show up everywhere; a hard-to-read colour is refused; Reset undoes it', async () => {
+      $('setbtn').click(); await waitFor('Settings', () => visible($('gm'))); $('tabConn').click();
+      await waitFor('the Appearance row', () => document.querySelector('#connlist .appear .swatch'));
+      const row = document.querySelector('#connlist .appear');
+      const purple = row.querySelector('.swatch[aria-label=purple]'); purple.click();
+      await waitFor('the colour to be saved', () => agents[0].color === '#7e22ce');
+      await waitFor('the avatars to repaint', () => [...document.querySelectorAll('#threads .av, #connlist .av-preview')].every((e) => getComputedStyle(e).backgroundColor === 'rgb(126, 34, 206)') && document.querySelector('#threads .av'));
+      const hex = document.querySelector('#connlist .appear .hexin'); hex.value = '#777'; hex.dispatchEvent(new Event('change', { bubbles: true }));
+      await waitFor('the refusal', () => /hard to read/.test(document.querySelector('#connlist .appear .sub').textContent));
+      if (agents[0].color !== '#7e22ce') throw new Error('a refused colour was saved');
+      const name = document.querySelector('#connlist .appear input:not(.hexin)'); name.value = 'Demo buddy'; name.dispatchEvent(new Event('change', { bubbles: true }));
+      await waitFor('the new name in the list', () => [...document.querySelectorAll('#threads .th small')].some((s) => /Demo buddy/.test(s.textContent)));
+      [...document.querySelectorAll('#connlist .appear button')].find((b) => b.textContent === 'Reset').click();
+      await waitFor('the default again', () => !agents[0].custom.color && agents[0].name === 'Demo agent');
+      key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
+    });
     await step('the logo is a home link: a click opens the start state, closes modals and leaves the chat alone', async () => {
       const home = $('home');
       if (home.tagName !== 'A' || home.getAttribute('href') !== '/' || home.getAttribute('aria-label') !== 'Tropilla home') throw new Error('the logo is not an anchor to / labelled Tropilla home');

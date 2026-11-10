@@ -73,6 +73,8 @@
   .tabs [role=tab][aria-selected=true] { color:var(--fg); border-bottom-color:var(--acc); }
   .mbody[hidden], .mfoot[hidden] { display:none; }
   #mgSrc:empty { display:none; }
+  .appear { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding-top:10px; border-top:1px solid var(--line); } .appear > input:not(.hexin) { width:150px; } .appear .hexin { width:84px; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:13px; } .appear .av { width:28px; height:28px; flex:none; }
+  .swatches { display:flex; gap:6px; } .swatch { width:22px; height:22px; padding:0; border-radius:50%; border:2px solid transparent; box-shadow:0 0 0 1px var(--line); cursor:pointer; } .swatch[aria-pressed=true] { box-shadow:0 0 0 2px var(--bg), 0 0 0 4px var(--fg); } .swatch:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
   .verline { display:flex; align-items:center; gap:10px; padding:8px 18px; border-top:1px solid var(--line); font-size:12px; color:var(--mut); } .verline .sp { flex:1; } .verline a { color:var(--acc); } .verline .chk { font-size:12px; gap:6px; } .verline [hidden] { display:none; }
   .verfoot { font-size:11.5px; color:var(--mut); opacity:.8; margin-top:6px; }
   #setbtn { position:relative; } .setdot { position:absolute; top:6px; right:8px; width:8px; height:8px; border-radius:50%; background:var(--acc); } .setdot[hidden] { display:none; }
@@ -507,7 +509,14 @@ const collapsed = new Set((() => { try { return JSON.parse(store.get('collapsed'
 const agentName = (id) => agents.find((a) => a.id === id)?.name || id;
 const ago = (ts) => { const s = Math.max(0, (Date.now() - ts) / 1000); if (s < 60) return 'just now'; if (s < 3600) return `${Math.floor(s / 60)}m ago`; if (s < 86400) return `${Math.floor(s / 3600)}h ago`; if (s < 172800) return 'yesterday'; if (s < 7 * 86400) return `${Math.floor(s / 86400)}d ago`; return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' }); };
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
-const avatar = (id) => { const e = document.createElement('div'); e.className = 'av'; e.style.background = `hsl(${hue(id)} 55% 45%)`; e.textContent = agentName(id).slice(0, 1).toUpperCase(); return e; };
+// An agent's colour: the user's choice, else the config's, else one derived from its id. The letter is white or near-black, whichever reads better.
+const PALETTE = { blue: '#1d4ed8', teal: '#0f766e', green: '#15803d', amber: '#b45309', red: '#b91c1c', purple: '#7e22ce', pink: '#be185d', slate: '#475569' };
+const lin = (c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+const lumOf = (hex) => { const n = parseInt(hex.slice(1), 16); return 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255); };
+const ratio = (a, b) => { const x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const textOn = (hex) => (ratio(hex, '#ffffff') >= ratio(hex, '#111111') ? '#ffffff' : '#111111');
+const colorOf = (id) => agents.find((a) => a.id === id)?.color || `hsl(${hue(id)} 55% 45%)`;
+const avatar = (id) => { const e = document.createElement('div'); e.className = 'av'; const c = colorOf(id); e.style.background = c; if (c[0] === '#') e.style.color = textOn(c); e.textContent = agentName(id).slice(0, 1).toUpperCase(); return e; };
 
 const api = (path, init = {}) => fetch(path, { ...init, credentials: 'same-origin', headers: { 'content-type': 'application/json', ...(init.headers || {}) } });
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -967,7 +976,7 @@ const items = () => [...$('sres').querySelectorAll('.hit')];
 function select(i) { const l = items(); $('sfoot').hidden = !l.length; if (!l.length) return; sel = (i + l.length) % l.length; l.forEach((n, k) => n.classList.toggle('sel', k === sel)); l[sel].scrollIntoView({ block: 'nearest' }); }
 function pick(h) { closeSearch(); setNav(false); openHit(h); }
 function metaRow(agentId, threadId, extra) { // agent chip, relative time of the chat, and an optional extra such as the project
-  const m = el('div', 'meta'), ag = el('span', 'ag'), dot = el('i'); dot.style.background = `hsl(${hue(agentId)} 55% 45%)`; ag.append(dot, agentName(agentId)); m.append(ag);
+  const m = el('div', 'meta'), ag = el('span', 'ag'), dot = el('i'); dot.style.background = colorOf(agentId); ag.append(dot, agentName(agentId)); m.append(ag);
   const t = threadList.find((x) => x.id === threadId); if (t) m.append(el('span', '', ago(t.lastAt || t.createdAt))); if (extra) m.append(el('span', '', extra));
   return m;
 }
@@ -1448,6 +1457,35 @@ document.addEventListener('keydown', (e) => {
   if (!$('pm').hidden) { e.preventDefault(); closeProjects(); } else if (!$('gm').hidden) { e.preventDefault(); closeSettings(); }
 });
 
+/** An agent's colour or name changed: reload the list and repaint everything that shows it (sidebar rows, header, home cards, the picker). */
+async function refreshAgents() {
+  const r = await api('/api/agents'); if (!r.ok) return; agents = await r.json();
+  const keep = $('agent').value; $('agent').replaceChildren(...agents.map((a) => new Option(a.name, a.id))); if (agents.some((a) => a.id === keep)) $('agent').value = keep; syncAgIcon();
+  drawThreads(); if (threadId) $('sub').textContent = agentName(threadAgent);
+  document.querySelectorAll('#msgs .hero .card').forEach((c, i) => { const a = agents[i]; if (!a) return; c.querySelector('.av')?.replaceWith(avatar(a.id)); const b = c.querySelector('b'); if (b) b.textContent = a.name; }); // the home cards, without rebuilding the page (Settings may be open)
+}
+/** The Appearance row of a connector card: a display name, eight accessible colours, a custom hex with its contrast check, and Reset. */
+function appearance(c) {
+  const row = el('div', 'appear'), a = () => agents.find((x) => x.id === c.id) ?? { id: c.id, name: c.name, color: null, defaultColor: null, custom: {} };
+  const name = el('input'); name.maxLength = 40; name.value = a().name; name.placeholder = c.id; name.setAttribute('aria-label', `Display name for ${c.name}`);
+  const sw = el('div', 'swatches'); sw.setAttribute('role', 'group'); sw.setAttribute('aria-label', 'Colour');
+  const hex = el('input', 'hexin'); hex.placeholder = 'custom #hex'; hex.maxLength = 7; hex.setAttribute('aria-label', 'Custom colour (hex)');
+  const msg = el('span', 'sub'), reset = el('button', 'ghost mini', 'Reset');
+  const save = async (body) => { const r = await api(`/api/agents/${c.id}/prefs`, { method: 'PUT', body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); if (!r.ok) { msg.textContent = j.error || 'Could not save'; msg.className = 'sub err'; return; } msg.textContent = 'Saved'; msg.className = 'sub'; await refreshAgents(); draw(); };
+  const draw = () => {
+    const cur = a().color; sw.replaceChildren(...Object.entries(PALETTE).map(([nm, hx]) => { const b = el('button', 'swatch'); b.type = 'button'; b.style.background = hx; b.title = nm; b.setAttribute('aria-label', nm); b.setAttribute('aria-pressed', String(cur === hx)); b.onclick = () => save({ color: nm }); return b; }));
+    hex.value = cur && !Object.values(PALETTE).includes(cur) ? cur : ''; name.value = a().name; reset.hidden = !(a().custom?.color || a().custom?.name);
+    const prev = avatar(c.id); prev.classList.add('av-preview'); row.querySelector('.av-preview')?.replaceWith(prev);
+  };
+  hex.onchange = () => { const v = hex.value.trim(); if (!v) return; const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v); if (!m) { msg.textContent = 'A hex colour such as #0f766e'; msg.className = 'sub err'; return; }
+    const full = '#' + (m[1].length === 3 ? [...m[1]].map((x) => x + x).join('') : m[1]).toLowerCase(), r = Math.max(ratio(full, '#ffffff'), ratio(full, '#111111'));
+    if (r < 4.5) { msg.textContent = `The letter would be hard to read (contrast ${r.toFixed(1)}:1, 4.5:1 needed)`; msg.className = 'sub err'; return; } save({ color: full }); };
+  name.onchange = () => { const v = name.value.trim(); save({ name: v || null }); };
+  reset.onclick = () => save({ color: null, name: null });
+  const first = avatar(c.id); first.classList.add('av-preview');
+  row.append(first, name, sw, hex, reset, msg); draw(); return row;
+}
+
 async function renderConnectors() {
   const list = $('connlist'); list.replaceChildren(el('div', 'sub', 'Loading…'));
   const r = await api('/api/connectors'); list.replaceChildren(); if (!r.ok) return list.append(el('div', 'err', 'Could not load connectors'));
@@ -1460,7 +1498,7 @@ async function renderConnectors() {
     const kv = el('table', 'kv');
     const rows = [['history', c.history === 'none' ? 'agent keeps its own session' : 'hub resends the conversation'], ...Object.entries(c.settings), ...Object.entries(c.credentials).map(([k, v]) => [k, v ? 'set (hidden)' : 'not set'])];
     for (const [k, v] of rows) { const tr = el('tr'); tr.append(el('td', '', k), el('td', '', String(v))); kv.append(tr); }
-    card.append(hd, chips, kv); if (c.note) card.append(el('div', 'sub', c.note)); list.append(card);
+    card.append(hd, chips, kv); if (c.note) card.append(el('div', 'sub', c.note)); card.append(appearance(c)); list.append(card);
     const check = async () => { badge.className = 'badge'; badge.textContent = 'checking…';
       try { const x = await (await api(`/api/connectors/${c.id}/check`)).json();
         badge.className = 'badge ' + (x.ok ? 'ok' : 'bad'); badge.textContent = x.ok ? `reachable · ${x.ms} ms` : `unreachable${x.error ? ' · ' + x.error : ''}`; }

@@ -16,6 +16,7 @@ import { PRODUCT_NAME } from '../core/product.ts';
 import { AutoOrganizer, type AutoOptions } from './auto-organize.ts';
 import { Jobs } from './jobs.ts';
 import { reconcile, turnHash } from './sync.ts';
+import { checkColor } from '../core/color.ts';
 import { UpdateChecker, runningVersion, DEFAULT_UPDATE_URL } from './updates.ts';
 import { Auth, BodyTooLarge, inlineScriptHashes, securityHeaders } from './auth.ts';
 import { Store } from './store.ts';
@@ -142,6 +143,16 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const maxBody = cfg.maxBodyBytes ?? 1_000_000, maxStreams = cfg.maxStreams ?? 100;
   let streams = 0;
   const baseHeaders = securityHeaders();
+  // Per-agent options a user can change (the first slice of "Per-agent options in the UI"): display name and colour now; the record is a plain
+  // object per agent id so a default project or a system prompt can join later. Saved in the settings table, over the config's defaults.
+  type AgentPrefs = { color?: string; name?: string };
+  const readPrefs = (): Record<string, AgentPrefs> => { try { return JSON.parse(store.getSetting('agentPrefs') ?? '{}') as Record<string, AgentPrefs>; } catch { return {}; } };
+  const configColor = (a: { id: string; color?: string }) => { if (a.color === undefined) return undefined; const c = checkColor(a.color); if ('error' in c) throw new Error(`agent ${a.id}: ${c.error}`); return c.hex; };
+  for (const a of cfg.agents) configColor(a); // a bad colour in the config stops the start with a message, not a grey avatar
+  const agentView = (a: { id: string; name?: string; type: string; color?: string }) => {
+    const p = readPrefs()[a.id] ?? {}, base = a.name ?? a.id, def = configColor(a) ?? null;
+    return { id: a.id, name: p.name ?? base, baseName: base, type: a.type, color: p.color ?? def, defaultColor: def, custom: { color: !!p.color, name: !!p.name }, canSync: !!connectors.get(a.id)?.transcript };
+  };
   const ver = runningVersion();
   const upd = new UpdateChecker({ current: ver.version, url: cfg.updateCheckUrl ?? DEFAULT_UPDATE_URL, envOff: /^(off|0|false|no)$/i.test(process.env.TROPILLA_UPDATE_CHECK ?? '') || /^(1|true|yes|on)$/i.test(process.env.TROPILLA_AIRGAPPED ?? ''), configOn: cfg.updateCheck !== false, get: (k) => store.getSetting(k), set: (k, v) => store.setSetting(k, v), ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}) });
   const updFirst = setTimeout(() => void upd.check(), opts.updateDelayMs ?? 60_000); updFirst.unref?.();
@@ -302,7 +313,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
 
       if (req.method === 'GET' && path === '/api/agents') {
-        return json(res, 200, cfg.agents.map((a) => ({ id: a.id, name: a.name ?? a.id, type: a.type, canSync: !!connectors.get(a.id)?.transcript })));
+        return json(res, 200, cfg.agents.map(agentView));
       }
       if (req.method === 'GET' && path === '/api/threads') return json(res, 200, store.listThreads().map((t) => ({ ...t, running: active.has(t.id) })));
       if (req.method === 'GET' && path === '/api/projects') return json(res, 200, store.listProjects());
@@ -371,6 +382,16 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           return json(res, 200, { supported: true, status: imported ? 'imported' : r.status === 'missing' ? 'in-sync' : r.status, imported, batch, hubOnly: r.hubOnly, agentTurns: t.turns.length });
         } catch (err) { return json(res, 502, { error: String((err as Error).message ?? err) }); }
         finally { syncing.delete(id); }
+      }
+      const ap = path.match(/^\/api\/agents\/([\w-]+)\/prefs$/);
+      if (ap && req.method === 'PUT') {
+        const a = cfg.agents.find((x) => x.id === ap[1]); if (!a) return json(res, 404, { error: 'unknown agent' });
+        const body = await readBody(req); const all = readPrefs(), p: AgentPrefs = { ...(all[a.id] ?? {}) };
+        if ('color' in body) { if (body.color === null) delete p.color; else { const c = checkColor(body.color); if ('error' in c) return json(res, 400, { error: c.error }); p.color = c.hex; } }
+        if ('name' in body) { if (body.name === null) delete p.name; else if (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 40) return json(res, 400, { error: 'name must be 1 to 40 characters' }); else p.name = body.name.trim(); }
+        if (Object.keys(p).length) all[a.id] = p; else delete all[a.id];
+        store.setSetting('agentPrefs', Object.keys(all).length ? JSON.stringify(all) : null);
+        return json(res, 200, agentView(a));
       }
       if (path === '/api/update' && req.method === 'GET') return json(res, 200, upd.view());
       if (path === '/api/update' && req.method === 'PUT') {

@@ -46,6 +46,8 @@ export interface Connector {
 export type AgentConfig = {
   id: string;
   name?: string;
+  /** The avatar colour: a palette name or a hex colour; a user's own choice (Settings) overrides it. */
+  color?: string;
   /** Connector type, e.g. "openai-compat". */
   type: string;
   /** "full" resends history every turn; "none" relies on the agent's own session. */

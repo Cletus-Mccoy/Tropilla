@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.9.4
+
+- **Agent colours and names** (the first slice of "Per-agent options in the UI"): `agents[].color` in the config (a palette name or a hex colour, validated: the letter on it must reach 4.5:1 contrast, a bad value stops the start with a message naming the agent) and, in Settings → Connectors, an **Appearance** row per agent: a display name, eight accessible colours, a custom hex with the contrast check, and Reset. A user's choice is saved in the hub's settings and overrides the config default; the avatar, the chat list marker, the home cards, the chat header and the picker all use it (the letter turns dark on a light colour). `PUT /api/agents/:id/prefs` takes `{color, name}` (null resets); the record per agent is open-ended, so a default project and a system prompt can join it later.
+
 ## 0.9.3
 
 - **Version and update check** ([docs/OPERATIONS.md](docs/OPERATIONS.md#updates-and-versions)): Settings and the sign-in screen show "Tropilla 0.9.3 · <build id>" quietly, `GET /api/version` answers the same (the build id comes from `BUILD_COMMIT` and `BUILD_DATE` build arguments baked into the image). The hub asks one public URL (configurable, GitHub Releases by default) for a newer release at most once a day, as a bare GET with no identifying data, caches the answer, fails silently, and never updates anything. A newer release shows one muted line in Settings with a release-notes link and a dot on the Settings button; pre-releases are ignored unless you run one. Off with `TROPILLA_UPDATE_CHECK=off`, `TROPILLA_AIRGAPPED=1`, `updateCheck: false`, or the Settings checkbox.

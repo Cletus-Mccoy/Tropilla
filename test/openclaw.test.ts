@@ -30,6 +30,16 @@ test('handshake: the shared token goes in auth, protocol 4, operator scopes and 
   await assert.rejects(new GatewayClient({ url: 'ws://127.0.0.1:1', timeoutMs: 2000 }).ready(), (e: GatewayError) => /could not reach the OpenClaw gateway/.test(e.message));
 });
 
+test('the client id and mode are checked by the gateway: the default pair is the documented one, options override it, a rejection says what to set', async () => {
+  const gw = await fakeGateway({ clientIds: ['cli'], clientModes: ['cli'] });
+  try {
+    await assert.rejects(new GatewayClient({ url: gw.url }).ready(), (e: GatewayError) => e.code === 'INVALID_REQUEST' && /options\.clientId and options\.clientMode/.test(e.message));
+    assert.deepEqual([gw.connects[0].client.id, gw.connects[0].client.mode], ['gateway-client', 'backend'], 'the default pair');
+    const c = new GatewayClient({ url: gw.url, clientId: 'cli', clientMode: 'cli' }); await c.ready(); c.close();
+    assert.deepEqual([gw.connects[1].client.id, gw.connects[1].client.mode], ['cli', 'cli']);
+  } finally { gw.close(); }
+});
+
 test('a device that needs pairing gets a message that says how to approve it', async () => {
   const gw = await fakeGateway({ requirePairing: true });
   try { await assert.rejects(new GatewayClient({ url: gw.url, token: 't' }).ready(), (e: GatewayError) => e.code === 'PAIRING_REQUIRED' && /openclaw devices approve req-42/.test(e.message) && /try again/.test(e.message)); } finally { gw.close(); }

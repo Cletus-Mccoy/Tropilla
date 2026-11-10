@@ -21,7 +21,7 @@ function* parse(buf: { b: Buffer }): Generator<{ op: number; text: string }> {
 }
 
 export type Row = { role: string; content: unknown; timestamp?: unknown; __openclaw?: { kind?: string; id?: string } };
-export type GatewayOpts = { token?: string; requirePairing?: boolean; scopes?: string[]; pageSize?: number; tools?: boolean };
+export type GatewayOpts = { clientIds?: string[]; clientModes?: string[]; token?: string; requirePairing?: boolean; scopes?: string[]; pageSize?: number; tools?: boolean };
 
 export async function fakeGateway(o: GatewayOpts = {}) {
   const sessions = new Map<string, Row[]>(); const seen: { method: string; params: any }[] = []; const connects: any[] = []; const sockets = new Set<Socket>();
@@ -40,6 +40,7 @@ export async function fakeGateway(o: GatewayOpts = {}) {
       const err = (code: string, message: string, details?: object) => send({ type: 'res', id: f.id, ok: false, error: { code, message, ...(details ? { details } : {}) } });
       if (f.method === 'connect') {
         connects.push(f.params);
+        if (o.clientIds && (!o.clientIds.includes(f.params.client?.id) || !o.clientModes?.includes(f.params.client?.mode))) { err('INVALID_REQUEST', 'invalid connect params: at /client/id: must be equal to one of the allowed values; at /client/mode: must be equal to one of the allowed values'); return socket.end(); }
         if (o.requirePairing) return err('PAIRING_REQUIRED', 'pairing required', { requestId: 'req-42', recommendedNextStep: 'approve it on the gateway' });
         if (o.token && f.params.auth?.token !== o.token) return err('UNAUTHORIZED', 'bad token');
         return res({ type: 'hello-ok', protocol: 4, auth: { role: 'operator', scopes: o.scopes ?? ['operator.read', 'operator.write'] }, policy: { maxPayload: 1 << 20 } });

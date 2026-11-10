@@ -25,7 +25,11 @@ export class GatewayError extends Error {
 }
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
-type ClientOpts = { url: string; token?: string; password?: string; deviceModule?: string; timeoutMs?: number };
+type ClientOpts = { url: string; token?: string; password?: string; deviceModule?: string; timeoutMs?: number; clientId?: string; clientMode?: string };
+
+/** The gateway validates client.id and client.mode against enums. The docs pair "gateway-client" with mode "backend" (a trusted backend client); `options.clientId` / `options.clientMode` override them. */
+export const DEFAULT_CLIENT_ID = 'gateway-client';
+export const DEFAULT_CLIENT_MODE = 'backend';
 
 export class GatewayClient {
   private ws: WebSocket | undefined;
@@ -64,7 +68,7 @@ export class GatewayClient {
             const p = f.payload ?? {};
             const params: Record<string, unknown> = {
               minProtocol: 4, maxProtocol: 4, role: 'operator', scopes: ['operator.read', 'operator.write'], caps: ['tool-events', 'chat-only-assistant-text'],
-              client: { id: 'tropilla', version: '1', platform: process.platform, mode: 'operator' },
+              client: { id: this.o.clientId ?? DEFAULT_CLIENT_ID, version: '1', platform: process.platform, mode: this.o.clientMode ?? DEFAULT_CLIENT_MODE },
               auth: { ...(this.o.token ? { token: this.o.token } : {}), ...(this.o.password ? { password: this.o.password } : {}) },
             };
             if (this.o.deviceModule) {
@@ -107,6 +111,7 @@ export class GatewayClient {
 /** An error from the gateway, in words that say what to do. */
 function explain(e: { code?: string; message?: string; details?: { requestId?: string; recommendedNextStep?: string } }): string {
   if (e.code === 'PAIRING_REQUIRED') return `the OpenClaw gateway needs this device approved first${e.details?.requestId ? `: run "openclaw devices approve ${e.details.requestId}" on the gateway` : ''}${e.details?.recommendedNextStep ? ` (${e.details.recommendedNextStep})` : ''}, then try again`;
+  if (e.code === 'INVALID_REQUEST' && /client\/(id|mode)/.test(e.message ?? '')) return `the OpenClaw gateway refused the client identity (${e.message}): set options.clientId and options.clientMode to values the gateway allows (tools/capture-openclaw.ts tries the candidates)`;
   if (e.code === 'MISSING_SCOPE' || e.code === 'FORBIDDEN') return `the OpenClaw gateway refused: ${e.message ?? 'missing scope'} (the connection needs operator.read and operator.write)`;
   return `the OpenClaw gateway said: ${e.message ?? e.code ?? 'error'}`;
 }
@@ -149,7 +154,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
     if (typeof o.baseUrl === 'string' && o.baseUrl) return makeOpenaiCompat(agent); // the fallback: /v1/chat/completions, final text only, no read-back
     throw new Error(`agent ${agent.id}: set options.url (the gateway WebSocket) or options.baseUrl (the OpenAI-compatible fallback)`);
   }
-  const client = new GatewayClient({ url, token: secret(o, 'token'), password: secret(o, 'password'), ...(typeof o.deviceModule === 'string' ? { deviceModule: o.deviceModule } : {}) });
+  const client = new GatewayClient({ url, token: secret(o, 'token'), password: secret(o, 'password'), ...(typeof o.clientId === 'string' ? { clientId: o.clientId } : {}), ...(typeof o.clientMode === 'string' ? { clientMode: o.clientMode } : {}), ...(typeof o.deviceModule === 'string' ? { deviceModule: o.deviceModule } : {}) });
   const prefix = typeof o.sessionPrefix === 'string' ? o.sessionPrefix : 'hub-';
   const agentId = typeof o.agentId === 'string' ? { agentId: o.agentId } : {};
   const maxMs = Number(o.maxSeconds ?? 900) * 1000;

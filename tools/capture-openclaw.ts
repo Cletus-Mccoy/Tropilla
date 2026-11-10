@@ -44,34 +44,64 @@ async function step(label: string, fn: () => Promise<unknown>) {
   try { const out = await fn(); log(`[${((Date.now() - t0) / 1000).toFixed(1)}s] ${label}`, out === undefined ? '' : JSON.stringify(out)); return out; }
   catch (e) { log(`[${((Date.now() - t0) / 1000).toFixed(1)}s] ${label}: ${why(e)}`); return undefined; }
 }
-/** An error object: the code and message as sent (they are not secrets), the shape of details, and the text of hint-like detail fields. */
-const errorView = (e: any) => ({ code: e?.code, message: typeof e?.message === 'string' ? e.message.slice(0, 300) : undefined, detailsShape: shape(e?.details), hints: Object.fromEntries(Object.entries(e?.details ?? {}).filter(([k, v]) => /step|reason|hint|algorithm|alg|scheme|version|required|missing|scope/i.test(k) && (typeof v === 'string' || Array.isArray(v) || typeof v === 'boolean')).map(([k, v]) => [k, v])) });
+/** An error object, in full: code and message as sent (they name protocol enums and fields, not secrets), the shape of details, and hint-like detail values. */
+const errorView = (e: any) => ({ code: e?.code, message: typeof e?.message === 'string' ? e.message : undefined, detailsShape: shape(e?.details), detailsValues: e?.details && typeof e.details === 'object' ? Object.fromEntries(Object.entries(e.details).filter(([k, v]) => /allowed|enum|expected|step|reason|hint|algorithm|alg|scheme|version|required|missing|scope|values/i.test(k) && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || (Array.isArray(v) && v.every((x) => typeof x === 'string'))))) : undefined });
 
-await step('1. connect the WebSocket and read connect.challenge', () => new Promise((resolve) => {
-  const timer = setTimeout(() => resolve({ timeout: 'no challenge within 10 s (wrong URL, or a proxy that is not passing WebSockets?)' }), 10_000);
-  try {
-    ws = new WebSocket(url);
-    ws.onerror = () => { clearTimeout(timer); resolve({ error: 'WebSocket error: the URL is unreachable or not a gateway' }); };
-    ws.onclose = (e) => log('   socket closed', JSON.stringify({ code: e.code, reason: String(e.reason).slice(0, 120) }));
-    ws.onmessage = (m) => {
-      let f: any; try { f = JSON.parse(String(m.data)); } catch { log('   a non-JSON frame, length', String(m.data).length); return; }
-      if (f.type === 'event' && f.event === 'connect.challenge') { challenge = f; clearTimeout(timer); resolve({ frameShape: shape(f) }); return; }
-      if (f.type === 'res' && waiting.has(f.id)) { waiting.get(f.id)!(f); waiting.delete(f.id); return; }
-      if (f.type === 'event') { seenEvents.push({ event: String(f.event), payload: f.payload }); }
-    };
-  } catch (e) { clearTimeout(timer); resolve({ error: why(e) }); }
-}));
-
-let connected = false;
-if (challenge) {
-  await step('2. connect request (protocol 4, operator, scope operator.read, shared token, no device)', async () => {
-    const r = await request('connect', { minProtocol: 4, maxProtocol: 4, role: 'operator', scopes: ['operator.read'], caps: ['tool-events'], client: { id: 'tropilla-capture', version: '1', platform: process.platform, mode: 'operator' }, auth: { token } }, 20_000);
-    if (r.timeout) return { timeout: 'no response to connect within 20 s' };
-    if (r.ok) { connected = true; return { ok: true, payloadShape: shape(r.payload) }; }
-    const e = errorView(r.error);
-    const pairing = /pair/i.test(`${e.code} ${e.message}`);
-    return { ok: false, pairingRequired: pairing, error: e, note: pairing ? 'device pairing is required: the fields and any algorithm named above are what deviceModule must produce' : undefined };
+/** Open a socket and read the challenge. Resolves with what came back; the socket stays in `ws`. */
+function openSocket(): Promise<{ ok: boolean; note?: string }> {
+  return new Promise((resolve) => {
+    challenge = undefined; seenEvents.length = 0; waiting.clear();
+    const timer = setTimeout(() => resolve({ ok: false, note: 'no challenge within 10 s (wrong URL, or a proxy that is not passing WebSockets?)' }), 10_000);
+    try {
+      ws = new WebSocket(url);
+      ws.onerror = () => { clearTimeout(timer); resolve({ ok: false, note: 'WebSocket error: the URL is unreachable or not a gateway' }); };
+      ws.onclose = (e) => { if (e.code !== 1005 && e.code !== 1000) log('   socket closed', JSON.stringify({ code: e.code, reason: String(e.reason).slice(0, 200) })); };
+      ws.onmessage = (m) => {
+        let f: any; try { f = JSON.parse(String(m.data)); } catch { log('   a non-JSON frame, length', String(m.data).length); return; }
+        if (f.type === 'event' && f.event === 'connect.challenge') { challenge = f; clearTimeout(timer); resolve({ ok: true }); return; }
+        if (f.type === 'res' && waiting.has(f.id)) { waiting.get(f.id)!(f); waiting.delete(f.id); return; }
+        if (f.type === 'event') seenEvents.push({ event: String(f.event), payload: f.payload });
+      };
+    } catch (e) { clearTimeout(timer); resolve({ ok: false, note: why(e) }); }
   });
+}
+
+const connectParams = (id: string, mode: string) => ({ minProtocol: 4, maxProtocol: 4, role: 'operator', scopes: ['operator.read'], caps: ['tool-events'], client: { id, version: '1', platform: process.platform, mode }, auth: { token } });
+
+await step('1. connect the WebSocket and read connect.challenge', async () => { const r = await openSocket(); return r.ok ? { frameShape: shape(challenge) } : r; });
+let connected = false;
+/**
+ * The gateway validates client.id and client.mode against enums (a first live run answered INVALID_REQUEST "must be equal to one of the allowed
+ * values", then closed the socket with 1008). The docs show only examples (id "cli" with mode "operator"; "gateway-client" with "backend"), so this
+ * prints the FULL validation error, then retries the connect request with candidate pairs (about 12, one fresh socket each, never any chat message)
+ * and reports the pair that is accepted.
+ */
+if (challenge) {
+  const tried: string[] = []; let accepted: { id: string; mode: string } | undefined;
+  const candidates: [string, string][] = [['cli', 'cli'], ['gateway-client', 'backend'], ['cli', 'operator'], ['openclaw-control-ui', 'ui'], ['webchat', 'webchat'], ['cli', 'backend'], ['gateway-client', 'cli'], ['gateway-client', 'operator'], ['openclaw-control-ui', 'webchat'], ['cli', 'ui'], ['node-host', 'node'], ['test', 'test']];
+  let first = true;
+  for (let i = 0; i < candidates.length && !accepted; i++) {
+    if (i > 0) { try { ws?.close(); } catch { /* closing */ } await sleep(400); const s = await openSocket(); if (!s.ok) { log('   could not reopen the socket:', s.note); break; } }
+    const [id, mode] = candidates[i]!;
+    const label = first ? `2. connect request (protocol 4, operator, scope operator.read, shared token, no device), client {id: "${id}", mode: "${mode}"}` : `2.${i + 1} retry with client {id: "${id}", mode: "${mode}"}`;
+    first = false;
+    let clientFieldProblem = false;
+    await step(label, async () => {
+      const r = await request('connect', connectParams(id, mode), 20_000);
+      tried.push(`${id}/${mode}`);
+      if (r.timeout) return { timeout: 'no response to connect within 20 s' };
+      if (r.ok) { accepted = { id, mode }; connected = true; return { ok: true, payloadShape: shape(r.payload) }; }
+      const e = errorView(r.error); const pairing = /pair/i.test(`${e.code} ${e.message}`);
+      clientFieldProblem = /client\/(id|mode)/.test(String(e.message ?? ''));
+      // Quoted words in a validation message may be the allowed values themselves.
+      const quoted = [...String(e.message ?? '').matchAll(/["']([a-z][a-z0-9_.-]{1,40})["']/g)].map((m) => m[1]!);
+      if (clientFieldProblem && quoted.length) log('   words quoted in the validation message (possible allowed values):', JSON.stringify(quoted));
+      return { ok: false, pairingRequired: pairing, error: e, note: pairing ? 'device pairing is required: the fields and any algorithm named above are what deviceModule must produce' : undefined };
+    });
+    // Only a complaint about the client fields justifies another pair: pairing, auth or scope problems do not depend on them.
+    if (!accepted && !clientFieldProblem) break;
+  }
+  log(accepted ? `   ACCEPTED client pair: id "${accepted.id}", mode "${accepted.mode}"` : `   no pair was accepted (tried: ${tried.join(', ')})`);
 } else log('2. skipped: no challenge, nothing to connect to');
 
 if (connected) {

@@ -468,9 +468,14 @@ for (const n of document.querySelectorAll('[data-tagline]')) n.textContent = TAG
 const $ = (id) => document.getElementById(id);
 const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
                 set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
-const urlToken = new URLSearchParams(location.search).get('token');
-if (urlToken) { store.set('hubToken', urlToken); history.replaceState(null, '', location.pathname + location.hash); }
-let token = store.get('hubToken');
+// Sign-in (0.9.0): the token logs in once (POST /api/login) and the browser then holds an HttpOnly session cookie; the page never keeps the
+// token. A token left in localStorage by an older version is exchanged for a session once and removed.
+let signedIn = false;
+async function migrateToken() {
+  const legacy = store.get('hubToken'); if (!legacy) return;
+  try { await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: legacy }) }); } catch { /* the login form follows */ }
+  store.set('hubToken', '');
+}
 let threadId = null, agents = [], follower = null, els = {}, threadList = [], runOpen = false;
 let projects = [], dragging = false, threadAgent = null, projRestored = false;
 let seen = (() => { try { return JSON.parse(store.get('seen') || '{}'); } catch { return {}; } })(); // chat id -> last event number you have seen
@@ -484,7 +489,7 @@ const ago = (ts) => { const s = Math.max(0, (Date.now() - ts) / 1000); if (s < 6
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const avatar = (id) => { const e = document.createElement('div'); e.className = 'av'; e.style.background = `hsl(${hue(id)} 55% 45%)`; e.textContent = agentName(id).slice(0, 1).toUpperCase(); return e; };
 
-const api = (path, init = {}) => fetch(path, { ...init, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...(init.headers || {}) } });
+const api = (path, init = {}) => fetch(path, { ...init, credentials: 'same-origin', headers: { 'content-type': 'application/json', ...(init.headers || {}) } });
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 // Auto-scroll keeps the view at the latest message while an answer streams in. It pauses when you scroll up (it never fights you) and
 // resumes when you get back to the bottom or press Go to bottom; the toggle (remembered) turns it off altogether.
@@ -750,7 +755,7 @@ async function follow(id, agentId) {
   els = { agent: agentId };
   try {
     const res = await api(`/api/threads/${id}/events`, { signal: ac.signal });
-    if (res.status === 401) return showLogin('Token rejected');
+    if (res.status === 401) return showLogin('Session ended, sign in again');
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '';
     for (;;) {
@@ -1431,7 +1436,7 @@ async function send() {
   $('input').value = ''; autosize();
   const fresh = !threadId; if (fresh) remember();
   const r = await api('/api/runs', { method: 'POST', body: JSON.stringify({ agentId: fresh ? $('agent').value : threadAgent, threadId, message, projectId: fresh ? ($('proj').value || null) : undefined }) });
-  if (r.status === 401) return showLogin('Token rejected');
+  if (r.status === 401) return showLogin('Session ended, sign in again');
   const out = await r.json();
   if (!r.ok) return $('msgs').append(el('div', 'err', out.error));
   if (fresh) {
@@ -1445,11 +1450,11 @@ function autosize() { const t = $('input'); t.style.height = 'auto'; t.style.hei
 async function boot() {
   if (matchMedia('(max-width:760px)').matches) $('input').placeholder = 'Message the agent…'; // the long hint does not fit a phone
   const r = await api('/api/agents');
-  if (r.status === 401) return showLogin(token ? 'Token rejected' : '');
+  if (r.status === 401) return showLogin(signedIn ? 'Session ended, sign in again' : '');
   agents = await r.json();
   $('agent').replaceChildren(...agents.map((a) => new Option(a.name, a.id)));
   { const la = store.get('lastAgent'); if (la && agents.some((a) => a.id === la)) $('agent').value = la; }
-  $('login').style.display = 'none';
+  signedIn = true; $('login').style.display = 'none';
   await refreshThreads(); loadSettings();
   const h = location.hash;
   const want = h.startsWith('#t=') && threadList.find((t) => t.id === h.slice(3));
@@ -1457,8 +1462,14 @@ async function boot() {
   if (h === '#connectors') { history.replaceState(null, '', location.pathname); openSettings('conn'); }
 }
 
-$('loginform').onsubmit = (e) => { e.preventDefault(); token = $('tokenin').value.trim(); store.set('hubToken', token); $('tokenin').value = ''; boot(); };
-$('logout').onclick = () => { store.set('hubToken', ''); token = ''; follower?.abort(); showLogin(); };
+$('loginform').onsubmit = async (e) => {
+  e.preventDefault(); const given = $('tokenin').value.trim(); $('tokenin').value = '';
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: given }) }).catch(() => undefined);
+  if (r?.ok) return boot();
+  if (r?.status === 429) { const j = await r.json().catch(() => ({})); return showLogin(`Too many attempts. Try again in ${j.retryAfter || 'a few'} seconds.`); }
+  showLogin(r ? 'Token rejected' : 'Could not reach the hub');
+};
+$('logout').onclick = async () => { await api('/api/logout', { method: 'POST' }).catch(() => undefined); signedIn = false; follower?.abort(); showLogin(); };
 $('send').onclick = send;
 $('stop').onclick = () => threadId && api(`/api/threads/${threadId}/cancel`, { method: 'POST' });
 $('nudge').onclick = async () => {
@@ -1503,14 +1514,14 @@ $('new').onclick = () => { remember(); fab(false); newChat($('proj').value || un
   $('rz').onpointerup = (e) => { document.body.classList.remove('rzing'); set(e.clientX, true); };
   $('rz').ondblclick = () => { root.style.removeProperty('--sw'); store.set('sw', ''); void DEF; };
 })();
-setInterval(() => { if (!document.hidden && !dragging && token && $('login').style.display !== 'flex') refreshThreads(); }, 4000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && token) refreshThreads(); });
+setInterval(() => { if (!document.hidden && !dragging && signedIn && $('login').style.display !== 'flex') refreshThreads(); }, 4000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && signedIn) refreshThreads(); });
 $('autohdr').onclick = openOrganize;
 $('move').onchange = async () => { if (!threadId) return; await patchThread(threadId, $('move').value || null); await refreshThreads(); };
 $('menu').onclick = () => document.body.classList.toggle('nav');
 $('input').oninput = autosize;
 $('input').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
-boot();
+migrateToken().then(boot);
 </script>
 </body>
 </html>

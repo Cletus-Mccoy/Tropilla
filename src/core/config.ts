@@ -12,6 +12,11 @@ export type HubConfig = {
   /** Allowed hosts connectors may call (SSRF guard). Empty = no restriction. */
   allowedHosts: string[];
   agents: AgentConfig[];
+  /** Origins (https://hub.example.com) allowed to make state-changing requests besides the one in the Host header, for proxies that rewrite Host. */
+  allowedOrigins?: string[];
+  /** Largest JSON request body in bytes (default 1000000) and the most event streams open at once (default 100). */
+  maxBodyBytes?: number;
+  maxStreams?: number;
   /** Optional LLM the hub itself uses for management tasks (see docs/MANAGEMENT-LLM.md). Absent or enabled:false = off. */
   manager?: ManagerConfig;
 };

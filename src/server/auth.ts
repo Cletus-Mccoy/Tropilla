@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Store } from './store.ts';
+
+/**
+ * Stage 1 of docs/AUTH.md: the single shared token, hardened, with no new dependency.
+ *
+ * - The token logs in once (`POST /api/login`) and the browser then holds an opaque session in an `HttpOnly`, `SameSite=Strict` cookie
+ *   (`Secure` when the request came over HTTPS). Scripts keep sending `Authorization: Bearer <token>`, or a revocable API token.
+ * - The token is never accepted in a URL, except on the page load of `/?token=...`, which logs in, sets the cookie and redirects to `/` (so
+ *   bookmarks made by older versions keep working, and the token does not stay in the address bar).
+ * - Failed logins and failed bearer attempts are counted per client address with an exponential back-off.
+ * - A request that is authenticated by the cookie (an ambient credential) and changes state must come from this origin.
+ */
+export const COOKIE = 'tropilla_session';
+const DAY = 86_400_000;
+export const SESSION_TTL_MS = 30 * DAY;
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const safeEqual = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
+
+export type AuthResult = { ok: true; via: 'none' | 'bearer' | 'api-token' | 'cookie' } | { ok: false; reason: 'missing' | 'invalid' | 'locked'; retryAfter?: number };
+
+export class Auth {
+  readonly required: boolean;
+  private token: string | undefined;
+  private store: Store;
+  private allowedOrigins: string[];
+  private now: () => number;
+  private fails = new Map<string, { n: number; last: number }>();
+  /** Failures before the first delay, and the longest lockout in seconds. */
+  readonly freeAttempts = 5;
+  readonly maxLockSeconds = 300;
+
+  constructor(o: { token?: string; store: Store; allowedOrigins?: string[]; now?: () => number }) {
+    this.token = o.token; this.required = !!o.token; this.store = o.store; this.allowedOrigins = (o.allowedOrigins ?? []).map((x) => x.toLowerCase().replace(/\/$/, '')); this.now = o.now ?? Date.now;
+  }
+
+  /** The client address used for the limiter: the TCP peer; behind a proxy on a private address, the LAST X-Forwarded-For entry (the one our proxy appended). */
+  clientKey(req: IncomingMessage): string {
+    const peer = req.socket.remoteAddress ?? '?';
+    const private_ = /^(::1|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fc|fd|::ffff:(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.))/i.test(peer);
+    const xff = String(req.headers['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    return private_ && xff.length ? xff[xff.length - 1]! : peer;
+  }
+
+  /** Seconds this client must wait, or 0. */
+  lockedFor(key: string): number {
+    const f = this.fails.get(key); if (!f || f.n < this.freeAttempts) return 0;
+    const wait = Math.min(this.maxLockSeconds, 2 ** (f.n - this.freeAttempts)) * 1000 - (this.now() - f.last);
+    return wait > 0 ? Math.ceil(wait / 1000) : 0;
+  }
+  recordFail(key: string) {
+    const f = this.fails.get(key); const stale = f && this.now() - f.last > 15 * 60_000;
+    this.fails.set(key, { n: (stale ? 0 : f?.n ?? 0) + 1, last: this.now() });
+    if (this.fails.size > 5000) for (const [k, v] of this.fails) if (this.now() - v.last > 15 * 60_000) this.fails.delete(k);
+  }
+  recordOk(key: string) { this.fails.delete(key); }
+
+  isToken(given: string): boolean { return !!this.token && !!given && safeEqual(given, this.token); }
+
+  private cookieSession(req: IncomingMessage): string | undefined {
+    const raw = String(req.headers.cookie ?? ''); const m = raw.split(/;\s*/).find((c) => c.startsWith(COOKIE + '='));
+    return m ? decodeURIComponent(m.slice(COOKIE.length + 1)) : undefined;
+  }
+
+  /** Who is this request? Bearer token or API token first (explicit credentials), then the session cookie. A wrong credential counts as a failure. */
+  check(req: IncomingMessage): AuthResult {
+    if (!this.required) return { ok: true, via: 'none' };
+    const key = this.clientKey(req); const wait = this.lockedFor(key);
+    if (wait) return { ok: false, reason: 'locked', retryAfter: wait };
+    const bearer = /^Bearer (.+)$/i.exec(String(req.headers.authorization ?? ''))?.[1];
+    if (bearer) {
+      if (this.isToken(bearer)) { this.recordOk(key); return { ok: true, via: 'bearer' }; }
+      if (this.store.useApiToken(sha(bearer), this.now())) { this.recordOk(key); return { ok: true, via: 'api-token' }; }
+      this.recordFail(key); return { ok: false, reason: 'invalid' };
+    }
+    const sid = this.cookieSession(req);
+    if (sid && this.store.touchAuthSession(sha(sid), this.now(), SESSION_TTL_MS)) return { ok: true, via: 'cookie' };
+    return { ok: false, reason: sid ? 'invalid' : 'missing' };
+  }
+
+  /** A state-changing request that rides on the cookie must come from this origin: the Origin header matches Host (or the allow-list); with no Origin, Sec-Fetch-Site must say same-origin or none. */
+  originOk(req: IncomingMessage): boolean {
+    const origin = req.headers.origin;
+    if (typeof origin === 'string' && origin) {
+      let host: string; try { host = new URL(origin).host.toLowerCase(); } catch { return false; }
+      // Behind a proxy the Host may be rewritten; the browser-facing host is then in X-Forwarded-Host (a page on another site cannot set it: a custom header would need a CORS preflight it cannot pass).
+      const hosts = [String(req.headers.host ?? ''), String(req.headers['x-forwarded-host'] ?? '').split(',')[0]!.trim()].map((x) => x.toLowerCase());
+      return hosts.includes(host) || this.allowedOrigins.includes(origin.toLowerCase().replace(/\/$/, ''));
+    }
+    const site = req.headers['sec-fetch-site'];
+    return site === 'same-origin' || site === 'none';
+  }
+
+  /** Log in with the token: a new session cookie. Returns the Set-Cookie value, or the reason it failed. */
+  login(req: IncomingMessage, given: string): { ok: true; cookie: string } | { ok: false; status: 401 | 429; retryAfter?: number } {
+    const key = this.clientKey(req); const wait = this.lockedFor(key);
+    if (wait) return { ok: false, status: 429, retryAfter: wait };
+    if (!this.isToken(given)) { this.recordFail(key); return { ok: false, status: 401 }; }
+    this.recordOk(key);
+    const id = randomBytes(32).toString('base64url');
+    this.store.createAuthSession(sha(id), this.now(), SESSION_TTL_MS, String(req.headers['user-agent'] ?? '').slice(0, 120));
+    return { ok: true, cookie: this.cookie(req, id, SESSION_TTL_MS / 1000) };
+  }
+  logout(req: IncomingMessage): string {
+    const sid = this.cookieSession(req); if (sid) this.store.deleteAuthSession(sha(sid));
+    return this.cookie(req, '', 0);
+  }
+  private cookie(req: IncomingMessage, value: string, maxAge: number): string {
+    const https = (req.socket as { encrypted?: boolean }).encrypted || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]!.trim() === 'https';
+    return `${COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(maxAge)}${https ? '; Secure' : ''}`;
+  }
+
+  /** A new API token: shown once, stored hashed. */
+  newApiToken(name: string): { id: number; token: string } {
+    const token = 'tpk_' + randomBytes(24).toString('base64url');
+    return { id: this.store.createApiToken(name.slice(0, 60), sha(token), this.now()), token };
+  }
+}
+
+/** Security headers for every response. The CSP lists the hashes of the page's inline scripts (the page is one file), so nothing injected runs. */
+export function securityHeaders(scriptHashes: string[] = []): Record<string, string> {
+  const csp = ["default-src 'self'", `script-src ${scriptHashes.length ? scriptHashes.map((h) => `'sha256-${h}'`).join(' ') : "'self'"}`, "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "connect-src 'self'", "font-src 'self' data:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"].join('; ');
+  return { 'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'permissions-policy': 'camera=(), microphone=(), geolocation=()', 'cross-origin-opener-policy': 'same-origin' };
+}
+
+/** The sha256 (base64) of every inline `<script>` body in a page. */
+export function inlineScriptHashes(html: string): string[] {
+  const out: string[] = [];
+  for (const m of html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)) out.push(createHash('sha256').update(m[1]!).digest('base64'));
+  return out;
+}
+
+export class BodyTooLarge extends Error { constructor() { super('request body too large'); this.name = 'BodyTooLarge'; } }
+export const sendJson = (res: ServerResponse, code: number, body: unknown, extra: Record<string, string | number> = {}) => { res.writeHead(code, { 'content-type': 'application/json', ...extra }); res.end(JSON.stringify(body)); };

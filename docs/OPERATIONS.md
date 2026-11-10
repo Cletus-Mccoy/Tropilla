@@ -39,6 +39,18 @@ To restore, stop the hub, replace `hub.db` in the data directory with the backup
 
 `GET /healthz` (alias `/api/health`) answers without a token as soon as the server is up, so monitors and the container health check can use it. The Compose example declares a health check against it; `docker compose ps` shows `healthy`, and CI's quick start fails if it does not. It says the process is serving, not that agents or the Wrangler are reachable: **Settings → Test connection** and the per-connector check cover those.
 
+## Signing in, proxies and API tokens
+
+The page asks for `TROPILLA_TOKEN` once and then keeps an `HttpOnly` session cookie ([AUTH.md](AUTH.md)). Scripts send `Authorization: Bearer <token>`, or a revocable API token:
+
+```sh
+curl -s -H "Authorization: Bearer $TROPILLA_TOKEN" -H 'content-type: application/json' -d '{"name":"backup script"}' https://hub.example.com/api/tokens   # shown once
+curl -s -H "Authorization: Bearer $TROPILLA_TOKEN" https://hub.example.com/api/tokens                                                              # list, no secrets
+curl -s -X DELETE -H "Authorization: Bearer $TROPILLA_TOKEN" https://hub.example.com/api/tokens/3                                                  # revoke
+```
+
+Behind a reverse proxy: keep `Host` as the browser sent it (or send `X-Forwarded-Host`), set `X-Forwarded-Proto https` so the cookie is `Secure`, and have the proxy append the client address to `X-Forwarded-For` (the failed-login limiter uses the last entry when the peer is a private address). A rewritten `Host` without `X-Forwarded-Host` makes logins answer 403 "cross-origin request refused"; `allowedOrigins` in the config lists extra public origins. Too many wrong tokens answer 429 with `Retry-After`. `maxBodyBytes` (default 1000000) and `maxStreams` (default 100) are config keys.
+
 ## Wrangler failures
 
 Calls to the Wrangler time out after 30 s (`timeoutMs`) and are retried with an exponential back-off on timeouts, network errors, 429 and 5xx (`retries`, default 2, and `retryBaseMs`, default 500; the server's `Retry-After` is honoured up to 30 s). A wrong key (401/403) or URL (404) is not retried. Every failure is shown in words in the Organize tab (a failed job explains itself and the Preferences block says when automatic sorting is struggling), never as a silent "no suggestion".

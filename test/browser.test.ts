@@ -50,8 +50,9 @@ async function runBrowser(o: { width: number; height: number; hash?: string; min
     const ac = new AbortController();
     res.on('close', () => ac.abort());
     try {
-      const up = await fetch(`http://127.0.0.1:${hubPort}${req.url}`, { method: req.method, headers: { ...req.headers, host: `127.0.0.1:${hubPort}` } as unknown as Record<string, string>, body: body.length ? (body as unknown as BodyInit) : undefined, signal: ac.signal });
+      const up = await fetch(`http://127.0.0.1:${hubPort}${req.url}`, { method: req.method, headers: { ...req.headers, 'x-forwarded-host': String(req.headers.host ?? '') } as unknown as Record<string, string>, body: body.length ? (body as unknown as BodyInit) : undefined, signal: ac.signal });
       const headers = Object.fromEntries(up.headers);
+      if (headers['content-security-policy']) headers['content-security-policy'] = headers['content-security-policy'].replace('script-src ', "script-src 'self' "); // the test's own driver script; the page's inline script is still held to its hash
       if ((headers['content-type'] ?? '').startsWith('text/html')) {
         const html = (await up.text()).replace('</body>', '<script src="/__e2e.js"></script></body>');
         delete headers['content-length'];

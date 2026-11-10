@@ -55,7 +55,22 @@ What the numbers say:
 
 ## Stages and concrete steps
 
-### Stage 1: harden the token mode (small, no dependency)
+### Stage 1: harden the token mode (small, no dependency) — **built in 0.9.0**
+
+What shipped, and the one deliberate difference from the plan below:
+
+- **Login and cookie:** `POST /api/login {token}` checks the same `TROPILLA_TOKEN` and sets an opaque session in a `tropilla_session` cookie (`HttpOnly`, `SameSite=Strict`, `Path=/`, 30 days sliding, `Secure` when the request came over HTTPS or `X-Forwarded-Proto: https`). Only a SHA-256 hash of the session id is stored (table `auth_sessions` in `hub.db`; the separate `auth.db` is for the stage 3 library). `POST /api/logout` ends it on the server. `GET /api/session` says whether the caller is signed in. The page no longer keeps the token anywhere.
+- **No tokens in URLs:** the API refuses `?token=` (and says so). The one exception is the page load `/?token=...`, so bookmarks made by older versions still work: it exchanges the token for the cookie, redirects to `/` and logs a warning. A token an older page left in `localStorage` is exchanged for a session once and removed.
+- **Scripts:** `Authorization: Bearer <token>` is unchanged. **Revocable API tokens** (`POST /api/tokens {name}` returns a `tpk_...` token once; `GET /api/tokens` lists them without the secret; `DELETE /api/tokens/:id` revokes): stored hashed, usable as a Bearer, unable to manage tokens themselves.
+- **Failed attempts:** per client address, five free tries, then a lockout that doubles each time it ends (1 s, 2 s, ... capped at 5 minutes) with `Retry-After`; it blocks the right token too while it lasts. The address is the TCP peer; behind a proxy on a private address it is the **last** `X-Forwarded-For` entry (the one the proxy added), never an entry a client could choose. No token is ever logged.
+- **CSRF:** a state-changing request authenticated by the cookie must come from this origin: `Origin` must match `Host` (or `X-Forwarded-Host`, or an entry of `allowedOrigins` in the config), and with no `Origin` the browser's `Sec-Fetch-Site` must be `same-origin` or `none`. A Bearer header is not an ambient credential and is exempt.
+- **Headers:** a Content-Security-Policy that allows the page's one inline script by its SHA-256 hash and nothing else (`script-src 'sha256-...'`, no `unsafe-inline` for scripts), `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, a restrictive `Permissions-Policy`, and `Cache-Control: no-store` on API answers. Styles still allow inline `style` attributes.
+- **Limits:** JSON bodies larger than `maxBodyBytes` (default 1 MB) get 413 whether declared or streamed, broken JSON gets 400, and at most `maxStreams` (default 100) event streams are open at once (503 after that).
+- **Not in this stage:** the SSRF guard (still to do), accounts, roles and per-user data (stages 2 and 3).
+
+**Migration:** nothing to change. `TROPILLA_TOKEN` (or the config's `tokenEnv`) is the same variable, the same token logs in, and scripts keep sending it as a Bearer header. Behind a reverse proxy, pass `Host` through unchanged (Caddy and nginx's `proxy_set_header Host $host` do); if your proxy rewrites `Host`, send `X-Forwarded-Host` or list the public origin in `allowedOrigins`, otherwise the login and every cookie-authenticated write answer 403 "cross-origin request refused".
+
+The plan as written, for reference:
 
 - **Drop `?token=`.** Authentication by header, or by an `HttpOnly`, `Secure` (when HTTPS), `SameSite=Strict` cookie set by a login `POST`; the page stops using `localStorage` for the token. Keep a one-release grace period with a loud log line.
 - **Rate-limit failed attempts** per client address (exponential delay, a short lockout), and log them without the token.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -16,6 +16,7 @@ import { PRODUCT_NAME } from '../core/product.ts';
 import { AutoOrganizer, type AutoOptions } from './auto-organize.ts';
 import { Jobs } from './jobs.ts';
 import { reconcile, turnHash } from './sync.ts';
+import { Auth, BodyTooLarge, inlineScriptHashes, securityHeaders } from './auth.ts';
 import { Store } from './store.ts';
 
 /** A proposed project needs at least this many chats: two is a coincidence. */
@@ -135,13 +136,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   );
   auto.sync(); // the backlog is looked at on start when automatic sorting was left on
 
-  const authorized = (req: IncomingMessage): boolean => {
-    if (!token) return true;
-    const given = (req.headers.authorization ?? '').replace(/^Bearer /, '') || new URL(req.url!, 'http://x').searchParams.get('token') || '';
-    const a = Buffer.from(given);
-    const b = Buffer.from(token);
-    return a.length === b.length && timingSafeEqual(a, b);
-  };
+  // Authentication (docs/AUTH.md, stage 1): the same shared token (TROPILLA_TOKEN), now behind a login that sets an HttpOnly SameSite cookie.
+  const auth = new Auth({ token, store, allowedOrigins: cfg.allowedOrigins });
+  const maxBody = cfg.maxBodyBytes ?? 1_000_000, maxStreams = cfg.maxStreams ?? 100;
+  let streams = 0;
+  const baseHeaders = securityHeaders();
 
   const emit = (e: AnyStoredEvent) => {
     store.append(e);
@@ -207,11 +206,14 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     res.end(JSON.stringify(body));
   };
   const readBody = async (req: IncomingMessage) => {
-    let s = '';
+    if (Number(req.headers['content-length'] ?? 0) > maxBody) throw new BodyTooLarge();
+    const chunks: Buffer[] = []; let size = 0;
     for await (const c of req) {
-      s += c;
-      if (s.length > 1_000_000) throw new Error('body too large');
+      size += (c as Buffer).length;
+      if (size > maxBody) throw new BodyTooLarge();
+      chunks.push(c as Buffer);
     }
+    const s = Buffer.concat(chunks).toString('utf8');
     return s ? JSON.parse(s) : {};
   };
 
@@ -220,10 +222,39 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       const url = new URL(req.url!, 'http://x');
       const path = url.pathname;
 
+      for (const [k, v] of Object.entries(baseHeaders)) res.setHeader(k, v);
+      if (path.startsWith('/api/')) res.setHeader('cache-control', 'no-store');
+
       if (path === '/healthz' || path === '/api/health') return json(res, 200, { ok: true }); // both answer without a token (the second is for monitors that expect an /api path)
       if (path === '/' || path === '/index.html') {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        return res.end(readFileSync(join(WEB_DIR, 'index.html')));
+        // A bookmark from before 0.9.0 (/?token=...) still logs in: the token is exchanged for the cookie and the address is cleaned. This is the only place a token in a URL is read.
+        const qt = url.searchParams.get('token');
+        if (qt && auth.required && req.method === 'GET') {
+          const r = auth.login(req, qt);
+          if (r.ok) { console.warn('login with ?token= in the URL (deprecated: it ends up in logs and history); the page logs in and drops it'); res.writeHead(303, { location: '/', 'set-cookie': r.cookie, 'cache-control': 'no-store' }); return res.end(); }
+        }
+        const html = readFileSync(join(WEB_DIR, 'index.html'), 'utf8');
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-security-policy': securityHeaders(inlineScriptHashes(html))['content-security-policy']! });
+        return res.end(html);
+      }
+      // Session endpoints: public by design (they are how a browser gets or drops its session).
+      if (path === '/api/login' && req.method === 'POST') {
+        if (req.headers.origin && !auth.originOk(req)) return json(res, 403, { error: 'cross-origin request refused' });
+        const { token: given } = await readBody(req);
+        if (!auth.required) return json(res, 200, { ok: true });
+        const r = auth.login(req, typeof given === 'string' ? given.trim() : '');
+        if (!r.ok) return r.status === 429 ? (res.setHeader('retry-after', String(r.retryAfter)), json(res, 429, { error: 'too many failed attempts', retryAfter: r.retryAfter })) : json(res, 401, { error: 'invalid token' });
+        res.setHeader('set-cookie', r.cookie);
+        return json(res, 200, { ok: true });
+      }
+      if (path === '/api/logout' && req.method === 'POST') {
+        if (req.headers.origin && !auth.originOk(req)) return json(res, 403, { error: 'cross-origin request refused' });
+        res.setHeader('set-cookie', auth.logout(req));
+        return json(res, 200, { ok: true });
+      }
+      if (path === '/api/session' && req.method === 'GET') {
+        const c = auth.check(req);
+        return json(res, 200, { required: auth.required, authenticated: c.ok });
       }
       // Icons and logos: always revalidated (ETag + no-cache), so a release shows its new icon at once instead of a day later.
       // A 304 costs one small request. Logo and icon images come from web/assets, flat names only (lowercase letters, digits
@@ -242,7 +273,27 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         res.writeHead(200, { ...headers, 'content-length': body.length });
         return res.end(req.method === 'HEAD' ? undefined : body);
       }
-      if (!authorized(req)) return json(res, 401, { error: 'unauthorized' });
+      const who = auth.check(req);
+      if (!who.ok) {
+        if (who.reason === 'locked') { res.setHeader('retry-after', String(who.retryAfter)); return json(res, 429, { error: 'too many failed attempts', retryAfter: who.retryAfter }); }
+        return json(res, 401, { error: url.searchParams.has('token') ? 'a token in the URL is not accepted: log in, or send an Authorization: Bearer header' : 'unauthorized' });
+      }
+      if (who.via === 'cookie' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? 'GET') && !auth.originOk(req)) return json(res, 403, { error: 'cross-origin request refused' });
+
+      // API tokens for scripts: revocable, shown once, stored hashed. Managing them needs the shared token or a browser session, never another API token.
+      if (path === '/api/tokens' || /^\/api\/tokens\/\d+$/.test(path)) {
+        if (!auth.required) return json(res, 400, { error: 'API tokens need an authenticated hub: set the token in the environment first' });
+        if (who.via === 'api-token') return json(res, 403, { error: 'an API token cannot manage API tokens' });
+        if (path === '/api/tokens' && req.method === 'GET') return json(res, 200, { tokens: store.listApiTokens() });
+        if (path === '/api/tokens' && req.method === 'POST') {
+          const { name } = await readBody(req);
+          if (typeof name !== 'string' || !name.trim() || name.length > 60) return json(res, 400, { error: 'name must be 1 to 60 characters' });
+          const t = auth.newApiToken(name.trim());
+          return json(res, 201, { id: t.id, name: name.trim(), token: t.token, note: 'shown once: store it now' });
+        }
+        const d = path.match(/^\/api\/tokens\/(\d+)$/);
+        if (d && req.method === 'DELETE') return store.revokeApiToken(Number(d[1]), Date.now()) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'unknown or already revoked token' });
+      }
 
       if (req.method === 'GET' && path === '/api/agents') {
         return json(res, 200, cfg.agents.map((a) => ({ id: a.id, name: a.name ?? a.id, type: a.type, canSync: !!connectors.get(a.id)?.transcript })));
@@ -539,6 +590,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         }
         if (m[2] === 'events' && req.method === 'GET') {
           const after = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0) || 0;
+          if (streams >= maxStreams) { res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '5' }); return res.end(JSON.stringify({ error: 'too many open streams' })); }
+          streams++;
           res.writeHead(200, {
             'content-type': 'text/event-stream',
             'cache-control': 'no-cache, no-transform',
@@ -556,6 +609,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           for (const e of store.events(threadId, after)) send(e);
           const beat = setInterval(() => res.write(': hb\n\n'), 15_000);
           req.on('close', () => {
+            streams--;
             clearInterval(beat);
             bus.off(threadId, onEvent);
           });
@@ -564,6 +618,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
       json(res, 404, { error: 'not found' });
     } catch (err) {
+      if (err instanceof BodyTooLarge) { if (!res.headersSent) { res.setHeader('connection', 'close'); json(res, 413, { error: `the request body is larger than ${maxBody} bytes` }); } return; }
+      if (err instanceof SyntaxError) return json(res, 400, { error: 'the request body is not valid JSON' });
       json(res, 500, { error: String((err as Error).message ?? err) });
     }
   });

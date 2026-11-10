@@ -2,6 +2,11 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.9.0
+
+- **Authentication stage 1** ([docs/AUTH.md](docs/AUTH.md)): the same `TROPILLA_TOKEN`, hardened and with no new dependency. The page signs in once (`POST /api/login`) and holds an `HttpOnly`, `SameSite=Strict` session cookie instead of the token; `?token=` is refused on the API (an old `/?token=` bookmark still logs in once and is cleaned from the address); failed attempts back off per client with `Retry-After`; cookie-authenticated writes must come from this origin (CSRF); security headers including a CSP held to the hash of the page's script; request body (1 MB) and open-stream (100) limits; revocable API tokens (`/api/tokens`).
+- **Migration:** nothing to change: the same variable and token, scripts keep the Bearer header, and a token left in an old browser is exchanged for a session once. Behind a proxy that rewrites `Host`, send `X-Forwarded-Host` or set `allowedOrigins`.
+
 ## 0.8.7
 
 - **OpenClaw device pairing, built from the OpenClaw sources:** the connector sends an Ed25519 device identity (key file mode 600, created on first use; the id is the SHA-256 of the raw public key; the signature covers the documented v3 payload) so the gateway can grant read scopes. A gateway accepts the shared token alone but grants no scopes, so the first connect now ends in `PAIRING_REQUIRED` with the exact command to approve it (`openclaw devices approve <requestId>`, run by the owner; the hub never approves anything). A scope refusal says the same. `options.device: false` and `options.deviceModule` are the overrides.

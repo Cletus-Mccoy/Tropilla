@@ -115,6 +115,11 @@ export class Store {
       CREATE TABLE IF NOT EXISTS sync_batches (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, ts INTEGER NOT NULL, count INTEGER NOT NULL, undone_at INTEGER);
       CREATE TABLE IF NOT EXISTS sync_ignored (thread_id TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (thread_id, hash));
     `);
+    // Auth stage 1 (0.9.0): browser sessions (only a hash of the session id is stored) and revocable API tokens (hash only, shown once).
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS auth_sessions (id_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires_at INTEGER NOT NULL, ua TEXT);
+      CREATE TABLE IF NOT EXISTS api_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_used INTEGER, revoked_at INTEGER);
+    `);
     this.stats = new Stats(this.db);
     this.searchEnabled = this.initSearch();
     if (this.searchEnabled) this.backfillSearch();
@@ -457,6 +462,38 @@ export class Store {
     this.db.prepare('UPDATE threads SET project_id=NULL, project_source=NULL, auto_dismissed=1 WHERE id=?').run(m.threadId);
     this.db.prepare('UPDATE auto_moves SET undone_at=? WHERE id=?').run(Date.now(), id);
     return { ok: true, move: this.getAutoMove(id)! };
+  }
+
+  // ---- auth: sessions and API tokens ----
+
+  createAuthSession(idHash: string, now: number, ttlMs: number, ua: string): void {
+    this.db.prepare('DELETE FROM auth_sessions WHERE expires_at < ?').run(now);
+    this.db.prepare('INSERT INTO auth_sessions (id_hash, created_at, last_seen, expires_at, ua) VALUES (?,?,?,?,?)').run(idHash, now, now, now + ttlMs, ua);
+  }
+  /** Is this session valid? Slides the expiry forward (at most once a day, to avoid a write per request). */
+  touchAuthSession(idHash: string, now: number, ttlMs: number): boolean {
+    const r = this.db.prepare('SELECT last_seen, expires_at FROM auth_sessions WHERE id_hash=?').get(idHash) as { last_seen: number; expires_at: number } | undefined;
+    if (!r || r.expires_at < now) return false;
+    if (now - r.last_seen > 86_400_000) this.db.prepare('UPDATE auth_sessions SET last_seen=?, expires_at=? WHERE id_hash=?').run(now, now + ttlMs, idHash);
+    return true;
+  }
+  deleteAuthSession(idHash: string): void { this.db.prepare('DELETE FROM auth_sessions WHERE id_hash=?').run(idHash); }
+  authSessionCount(): number { return Number((this.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get() as { n: number }).n); }
+
+  createApiToken(name: string, hash: string, now: number): number {
+    return Number(this.db.prepare('INSERT INTO api_tokens (name, hash, created_at) VALUES (?,?,?)').run(name, hash, now).lastInsertRowid);
+  }
+  /** True for a live (not revoked) token; records when it was last used. */
+  useApiToken(hash: string, now: number): boolean {
+    const r = this.db.prepare('SELECT id FROM api_tokens WHERE hash=? AND revoked_at IS NULL').get(hash) as { id: number } | undefined;
+    if (r) this.db.prepare('UPDATE api_tokens SET last_used=? WHERE id=?').run(now, r.id);
+    return !!r;
+  }
+  listApiTokens(): { id: number; name: string; createdAt: number; lastUsed: number | null; revokedAt: number | null }[] {
+    return this.db.prepare('SELECT id, name, created_at AS createdAt, last_used AS lastUsed, revoked_at AS revokedAt FROM api_tokens ORDER BY id DESC').all() as never;
+  }
+  revokeApiToken(id: number, now: number): boolean {
+    return Number(this.db.prepare('UPDATE api_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL').run(now, id).changes) === 1;
   }
 
   // ---- organize jobs ----

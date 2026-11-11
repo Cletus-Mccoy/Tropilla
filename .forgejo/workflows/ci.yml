@@ -16,9 +16,9 @@ jobs:
       - name: Checkout from the forge
         run: |
           set -euo pipefail
-          git clone -q "http://x-access-token:${{ github.token }}@${FORGE_URL#http://}/${{ github.repository }}.git" /work
+          git clone -q --depth 1 "http://x-access-token:${{ github.token }}@${FORGE_URL#http://}/${{ github.repository }}.git" /work
           cd /work
-          git fetch -q origin "${{ github.ref }}"
+          git fetch -q --depth 1 origin "${{ github.ref }}"
           git checkout -q FETCH_HEAD
 
       - name: Install
@@ -39,7 +39,10 @@ jobs:
       - name: Chromium for the browser test (best effort)
         run: |
           if command -v chromium >/dev/null || command -v chromium-browser >/dev/null || command -v google-chrome >/dev/null; then echo "a browser is already installed"; exit 0; fi
-          if [ "$(id -u)" = "0" ] && command -v apt-get >/dev/null; then (apt-get update -qq && apt-get install -y -qq chromium) >/dev/null 2>&1 || echo "could not install chromium"; else echo "no root or no apt: the browser test will be skipped"; fi
+          if [ "$(id -u)" = "0" ] && command -v apt-get >/dev/null; then # deb.debian.org (a CDN) downloads at about 100 KB/s from this runner, which made this step take half an hour; the Dutch mirror gives
+          # several MB/s. The timeout keeps a slow mirror from stalling the whole run: without a browser the test skips itself (loudly).
+          sed -i 's#deb.debian.org#ftp.nl.debian.org#g' /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
+          (timeout 300 sh -c 'apt-get update -qq && apt-get install -y -qq chromium') >/dev/null 2>&1 || echo "could not install chromium in time"; else echo "no root or no apt: the browser test will be skipped"; fi
 
       - name: Test (includes the browser test when a browser is available)
         run: cd /work && npm test

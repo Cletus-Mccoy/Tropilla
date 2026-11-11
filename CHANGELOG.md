@@ -2,6 +2,20 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.13.1
+
+- **First live runs of the three command-line agents (2026-11-11, through a LiteLLM gateway, Tropilla 0.13.0, runner in its own container).**
+  Qwen Code and OpenCode on a local vLLM chat model (Qwen): a one-word answer, a real shell tool call whose output came back into the chat, a
+  second turn that resumed the session, and Stop (the run ends as cancelled and the process group is gone). Codex reached the gateway and ran
+  through the runner, but its tool calling is **not verified**: against the local vLLM model every request failed with `Unexpected message role`
+  (Codex sends its instructions as a `developer` message and that model's chat template refuses the role), and against free OpenRouter models the
+  free tier answered 429 most of the time. Details in [docs/RUNNER.md](docs/RUNNER.md).
+- **Fixed: Qwen Code's answer appeared twice.** This Qwen Code sends no message id at `message_start`, so the whole assistant message that follows the
+  stream was taken for a new message. A stream seen since the last whole message now counts, whatever the id says.
+- **Fixed: blank bubbles.** A message that is only blank lines is no longer a message, and the blank lines models put in front of an answer
+  are dropped (all three agents).
+- Usage arrives as one `usage` event per run: these agents carry a large fixed prompt (about 12,700 and 14,300 prompt tokens for a one-word answer and a shell call).
+
 ## 0.13.0
 
 - **Codex, Qwen Code and OpenCode as agents, through a separate runner (`type: "cli"`).** The hub still spawns nothing: a small sidecar, the **Tropilla runner** (`src/runner`, `Dockerfile.runner`, zero dependencies, behind the compose `runner` profile, so it is off unless you start it), starts the agent for a run and streams its output back over an authenticated HTTP call. The hub's new `cli` connector turns each agent's own JSON events into the chat: text, a card per tool call with its output, reasoning, exact usage. See [docs/RUNNER.md](docs/RUNNER.md).

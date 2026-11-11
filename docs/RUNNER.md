@@ -87,6 +87,21 @@ Things the captures taught, which the code handles:
 - **OpenCode** with an unreachable gateway prints nothing at all and retries; the runner's idle limit is what ends it, and the connector says so.
 - **Not tested with a live model:** real tool-calling quality of free or small models through a real gateway. That needs your gateway; see "What works with which model".
 
+## Live results (2026-11-11)
+
+Run through a LiteLLM gateway with the hub and the runner in separate containers (Tropilla 0.13.0), a local vLLM chat model (`chat`) and free OpenRouter models (`free-chat`):
+
+| Agent | One-word answer | Shell tool call | Second turn (resume) | Stop |
+| --- | --- | --- | --- | --- |
+| Qwen Code 0.27.2 | works (about 32 s, 12,700 prompt tokens) | works (`run_shell_command`, output in the chat) | works | works |
+| OpenCode 1.19.5 | works (about 44 s) | works (`bash`, output in the chat) | works (about 9 s) | works |
+| Codex 0.167.1 | works on `free-chat` (about 3 s), when the free tier answers | not verified | not verified | not verified |
+
+- **Codex needs a gateway model that accepts the `developer` role.** Codex sends its instructions as a `developer` message. A local model served by vLLM with the Qwen chat template answers `400 Unexpected message role`, so every run fails at once. Use a model whose provider takes the OpenAI roles, or give the model's chat template a mapping from `developer` to `system`. The connector cannot change what Codex sends.
+- **Free models are limited by their provider:** the free OpenRouter tier answered `429 Too Many Requests` most of the time, which Codex retries and then gives up on ("exceeded retry limit"). That is the provider's quota, not the runner.
+- **These agents carry a big fixed prompt:** about 12,700 prompt tokens for a one-word answer (Qwen Code) and 14,300 for a shell call (OpenCode). On a model with a small context or a slow prefill the first answer takes tens of seconds.
+- Usage appears as one `usage` event per run (prompt and completion tokens).
+
 ## Not built yet
 
 ACP (one connector for many agents), Claude Code as a CLI agent (Claude works today through the Messages API connector with your own key), approvals, per-user containers (every user shares the runner's one container and one workspace volume, separated by directory only), egress filtering, and starting the agent in a user-chosen repository.

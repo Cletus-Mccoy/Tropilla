@@ -49,8 +49,9 @@ class Base {
     this.usage = u;
   }
   /** A whole message at once (the CLI does not stream it). */
-  protected whole(text: string): HubEventBody[] {
-    if (!text) return [];
+  protected whole(raw: string): HubEventBody[] {
+    const text = raw.replace(/^\s*\n/, ''); // the model's leading blank lines are noise, and a whitespace-only message is not a message
+    if (!text.trim()) return [];
     const id = this.id('m');
     return [{ type: 'TEXT_MESSAGE_START', messageId: id, role: 'assistant' }, { type: 'TEXT_MESSAGE_CONTENT', messageId: id, delta: text }, { type: 'TEXT_MESSAGE_END', messageId: id }];
   }
@@ -145,8 +146,9 @@ class CodexParser extends Base implements Parser {
 // message that was never streamed (an error text, a short answer) is taken whole.
 class QwenParser extends Base implements Parser {
   private streamed = new Set<string>();
+  private sawStream = false; // some versions send no message id at message_start: a stream seen since the last assistant message counts
   private cur?: string; // the message id of the stream in progress
-  private blocks = new Map<number, { kind: 'text' | 'tool' | 'thinking'; id: string }>();
+  private blocks = new Map<number, { kind: 'text' | 'tool' | 'thinking'; id: string; started?: boolean }>();
   constructor(runId: string) { super(runId, 'cli:qwen-code'); }
   feed(line: string): HubEventBody[] {
     let d: any; try { d = JSON.parse(line); } catch { return this.raw(line); }
@@ -155,7 +157,7 @@ class QwenParser extends Base implements Parser {
       case 'stream_event': return this.stream(d.event ?? {});
       case 'assistant': {
         const m = d.message ?? {};
-        if (this.streamed.has(str(m.id))) return [];
+        if (this.streamed.has(str(m.id)) || this.sawStream) { this.sawStream = false; return []; } // the whole message again: it was streamed already
         const out: HubEventBody[] = [];
         for (const b of Array.isArray(m.content) ? m.content : []) {
           if (b?.type === 'text' && str(b.text) && !/^\[API Error:/.test(str(b.text))) out.push(...this.whole(str(b.text)));
@@ -182,12 +184,25 @@ class QwenParser extends Base implements Parser {
       default: return [];
     }
   }
+  /** Streamed text: the message opens at the first non-blank text, without the model's leading blank lines. */
+  private textChunk(blk: { id: string; started?: boolean }, key: string, text: string): HubEventBody[] {
+    if (!blk.started) {
+      const t = text.replace(/^\s+/, '');
+      if (!t) return [];
+      blk.started = true; this.openText.set(key, blk.id);
+      return [{ type: 'TEXT_MESSAGE_START', messageId: blk.id, role: 'assistant' }, { type: 'TEXT_MESSAGE_CONTENT', messageId: blk.id, delta: t }];
+    }
+    return text ? [{ type: 'TEXT_MESSAGE_CONTENT', messageId: blk.id, delta: text }] : [];
+  }
   private stream(e: any): HubEventBody[] {
     switch (e?.type) {
-      case 'message_start': this.cur = str(e.message?.id); if (this.cur) this.streamed.add(this.cur); this.blocks.clear(); return [];
+      case 'message_start': this.cur = str(e.message?.id); if (this.cur) this.streamed.add(this.cur); this.sawStream = true; this.blocks.clear(); return [];
       case 'content_block_start': {
         const b = e.content_block ?? {}; const idx = Number(e.index);
-        if (b.type === 'text') { const id = this.id('m'); this.blocks.set(idx, { kind: 'text', id }); this.openText.set(String(idx), id); return [{ type: 'TEXT_MESSAGE_START', messageId: id, role: 'assistant' }, ...(str(b.text) ? [{ type: 'TEXT_MESSAGE_CONTENT' as const, messageId: id, delta: str(b.text) }] : [])]; }
+        if (b.type === 'text') { // the message starts at its first non-blank text (a blank block is not a message)
+          const id = this.id('m'); const blk = { kind: 'text' as const, id, started: false }; this.blocks.set(idx, blk);
+          return this.textChunk(blk, String(idx), str(b.text));
+        }
         if (b.type === 'tool_use') { this.blocks.set(idx, { kind: 'tool', id: str(b.id) }); return this.toolStart(str(b.id), str(b.name)); }
         if (b.type === 'thinking') { this.blocks.set(idx, { kind: 'thinking', id: this.id('r') }); return []; }
         return [];
@@ -195,7 +210,7 @@ class QwenParser extends Base implements Parser {
       case 'content_block_delta': {
         const blk = this.blocks.get(Number(e.index)); const dl = e.delta ?? {};
         if (!blk) return [];
-        if (dl.type === 'text_delta' && blk.kind === 'text') return [{ type: 'TEXT_MESSAGE_CONTENT', messageId: blk.id, delta: str(dl.text) }];
+        if (dl.type === 'text_delta' && blk.kind === 'text') return this.textChunk(blk, String(e.index), str(dl.text));
         if (dl.type === 'thinking_delta' && blk.kind === 'thinking') return [{ type: 'REASONING_CONTENT', messageId: blk.id, delta: str(dl.thinking) }];
         if (dl.type === 'input_json_delta' && blk.kind === 'tool' && str(dl.partial_json)) return [{ type: 'TOOL_CALL_ARGS', toolCallId: blk.id, delta: str(dl.partial_json) }];
         return [];
@@ -203,7 +218,7 @@ class QwenParser extends Base implements Parser {
       case 'content_block_stop': {
         const idx = Number(e.index); const blk = this.blocks.get(idx);
         if (!blk) return [];
-        if (blk.kind === 'text') { this.openText.delete(String(idx)); return [{ type: 'TEXT_MESSAGE_END', messageId: blk.id }]; }
+        if (blk.kind === 'text') { this.openText.delete(String(idx)); return blk.started ? [{ type: 'TEXT_MESSAGE_END', messageId: blk.id }] : []; }
         if (blk.kind === 'tool') return this.toolEnd(blk.id);
         return [];
       }

@@ -126,3 +126,50 @@ test('a line that is not JSON goes out as RAW (nothing the agent said is lost); 
 });
 
 test('an unknown preset is refused', () => assert.throws(() => createParser('nope', 'r'), /unknown preset/));
+
+// A live run on 2026-11-11 (Qwen Code against a vLLM model) showed the answer twice: this Qwen Code sends no message id at message_start, so the
+// whole assistant message that follows the stream was taken for a new message. Models also start their answers with blank lines.
+function feedAll(preset: string, objs: unknown[]) {
+  const p = createParser(preset, 'run1');
+  const ev: HubEventBody[] = [];
+  for (const o of objs) ev.push(...p.feed(JSON.stringify(o)));
+  ev.push(...p.end());
+  return ev;
+}
+const messages = (ev: HubEventBody[]) => ev.filter((e) => e.type === 'TEXT_MESSAGE_START').length;
+
+test('qwen code: a streamed answer is shown once even when message_start carries no id, and its leading blank lines are dropped', () => {
+  const ev = feedAll('qwen-code', [
+    { type: 'stream_event', event: { type: 'message_start', message: {} } },
+    { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
+    { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '\n\n' } } },
+    { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } } },
+    { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } },
+    { type: 'stream_event', event: { type: 'message_stop' } },
+    { type: 'assistant', message: { id: 'abc', content: [{ type: 'text', text: '\n\nok' }] } },
+    { type: 'result', is_error: false, usage: { input_tokens: 10, output_tokens: 2 } },
+  ]);
+  assert.equal(messages(ev), 1);
+  assert.equal(text(ev), 'ok');
+  assert.deepEqual(types(ev).filter((t) => t.startsWith('TEXT_')), ['TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END']);
+});
+
+test('qwen code: two streamed messages with no ids are each shown once, and a block that only holds blank lines is not a message', () => {
+  const stream = (t: string) => [
+    { type: 'stream_event', event: { type: 'message_start', message: {} } },
+    { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
+    { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: t } } },
+    { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } },
+    { type: 'assistant', message: { id: `m-${t.length}`, content: [{ type: 'text', text: t }] } },
+  ];
+  const ev = feedAll('qwen-code', [...stream('first'), ...stream('\n\n'), ...stream('second')]);
+  assert.equal(messages(ev), 2);
+  assert.equal(text(ev), 'firstsecond');
+});
+
+test('opencode: a text part that is only blank lines is not a message, and the others lose their leading blank lines', () => {
+  const part = (id: string, t: string) => ({ type: 'text', sessionID: 's', part: { id, type: 'text', text: t } });
+  const ev = feedAll('opencode', [part('p1', '\n\n'), part('p2', '\n\nIt printed hello')]);
+  assert.equal(messages(ev), 1);
+  assert.equal(text(ev), 'It printed hello');
+});

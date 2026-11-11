@@ -59,13 +59,15 @@ The hub can use a small LLM, the Wrangler (also called the management LLM), for 
 | `openai-compat` | any OpenAI-style `/chat/completions` stream (text, reasoning, structured client-side tool calls) |
 | `hermes` | Hermes Agent API server: adds live tool progress (`hermes.tool.progress`) on top of `openai-compat` |
 | `agent-zero` | Agent Zero web API (login, `message_async` + `poll`): reasoning, headlines, terminal/tool calls with output, answer |
+| `openclaw` | OpenClaw gateway over its WebSocket (with a `url`): live tool calls and results, usage, and what was typed in OpenClaw itself read back; without a `url` it falls back to `openai-compat` |
+| `claude` | Claude through the Anthropic Messages API with **your own API key** (not a Claude subscription login): streaming text, extended thinking, Anthropic's web search as tool cards, exact token counts; the hub resends the conversation each turn. Tools that run commands or edit files are not part of it (see [docs/CONNECTORS-DESIGN.md](docs/CONNECTORS-DESIGN.md)) |
 
 What each agent really streams (measured 2026-11-08, same "check the date with a tool" prompt):
 Hermes natively: reasoning tokens, tool start/finish, answer. Agent Zero polled: reasoning, tool args and output, answer.
 OpenClaw's OpenAI endpoint: final text only after the run (its tools run server-side and are not reported), so it works with `openai-compat` but shows no tool detail; richer progress needs its websocket protocol (device pairing), not built yet.
 Through A2A (LiteLLM gateway) none of the three show more than submitted/working/completed plus the final text.
 
-Planned: OpenClaw websocket, generic A2A, OpenHands, goose (ACP). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/WRITING-A-CONNECTOR.md](docs/WRITING-A-CONNECTOR.md).
+Planned: Codex and Claude Code as command-line agents, ACP (goose and others), generic A2A, OpenHands. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/WRITING-A-CONNECTOR.md](docs/WRITING-A-CONNECTOR.md).
 
 ## Design goals
 

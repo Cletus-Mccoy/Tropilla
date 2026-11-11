@@ -27,6 +27,10 @@
     "openclaw (OpenClaw's OpenAI endpoint through openai-compat: final text only)": {
       "id": "openclaw", "name": "OpenClaw", "type": "openai-compat",
       "options": { "baseUrl": "http://openclaw.example.com:18789/v1", "model": "openclaw/default", "apiKeyEnv": "OPENCLAW_GATEWAY_TOKEN" }
+    },
+    "claude (Claude through the Anthropic API with your own API key: text, thinking, web search, exact token counts)": {
+      "id": "claude", "name": "Claude", "type": "claude",
+      "options": { "apiKeyEnv": "ANTHROPIC_API_KEY", "model": "claude-sonnet-5-5" }
     }
   },
 

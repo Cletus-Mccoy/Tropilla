@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -127,6 +127,27 @@ test('openclaw (WebSocket) conforms: a normal run, a cancelled run, a refused to
     { name: 'the address is wrong and carries the token in its query string', expect: 'fail', setup: async () => ({ connector: make(`ws://127.0.0.1:1/ws?token=${token}`) }) },
   ];
   await check('openclaw', token, [token, password], scenarios, [DATA], make('ws://127.0.0.1:1'));
+});
+
+test('claude conforms: the documented stream, a search with tool cards, an API error and an in-stream error that echo the request, a dropped stream, a silent API cancelled', async () => {
+  const key = canary('anthropic');
+  const fx = (name: string) => readFileSync(new URL(`../fixtures/${name}.sse`, import.meta.url), 'utf8');
+  const make = (url: string, o: Record<string, unknown> = {}): Connector => builtinConnectors.claude!({ id: 'conf-cl', type: 'claude', options: { apiKey: key, baseUrl: url, maxRetries: 0, webSearch: true, ...o } } as AgentConfig);
+  const withBackend = (handler: Handler) => async () => { const b = await backend(handler); return { connector: make(b.url), teardown: b.close }; };
+  const sseOf = (body: string): Handler => (_q, res) => { sse(res); res.end(body); };
+  const scenarios: Scenario[] = [
+    { name: 'the documented plain stream', expect: 'finish', setup: withBackend(sseOf(fx('claude-plain'))) },
+    { name: 'thinking, a web search the API runs, citations', expect: 'finish', setup: withBackend(sseOf(fx('claude-search'))) },
+    { name: 'a turn cut off at the token limit', expect: 'finish', setup: withBackend(sseOf(fx('claude-max-tokens'))) },
+    { name: 'the API refuses and echoes the request (key header included)', expect: 'fail', setup: withBackend((q, res, b) => { res.writeHead(401, { 'content-type': 'application/json' }); res.end(echo(q, b)); }) },
+    { name: 'the API refuses with an error whose message quotes the key', expect: 'fail', setup: withBackend((q, res) => { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: `bad request from ${q.headers['x-api-key']}` } })); }) },
+    { name: 'an error inside the stream, echoing the request', expect: 'fail', setup: withBackend((q, res, b) => { sse(res); res.write(`event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'api_error', message: echo(q, b) } })}\n\n`); res.end(); }) },
+    { name: 'the stream drops before the end', expect: 'fail', setup: withBackend(sseOf(fx('claude-plain').split('event: message_delta')[0]!)) },
+    { name: 'silent API (pings only), cancelled', expect: 'cancel', cancelAfterEvents: 0, setup: withBackend((_q, res) => { sse(res); res.write('event: ping\ndata: {"type": "ping"}\n\n'); }) },
+    { name: 'cancelled before the API answers at all', expect: 'cancel', setup: withBackend(() => undefined) },
+    { name: 'nothing listens', expect: 'fail', setup: async () => ({ connector: make('http://127.0.0.1:1') }) },
+  ];
+  await check('claude', key, [key], scenarios, [DATA], make('http://127.0.0.1:1'));
 });
 
 test('the demo agent conforms: a normal answer, a table, and a long answer cancelled mid-way', async () => {

@@ -163,7 +163,7 @@ test('built-in capability declarations match what each connector object really i
   assert.deepEqual(Object.keys(BUILTIN_CAPABILITIES).sort(), Object.keys(builtinConnectors).sort(), 'every built-in declares capabilities, and only built-ins do');
   const opts: Record<string, Record<string, unknown>> = {
     'openai-compat': { baseUrl: 'http://127.0.0.1:1/v1', model: 'm' }, hermes: { baseUrl: 'http://127.0.0.1:1', session: true }, 'agent-zero': { baseUrl: 'http://127.0.0.1:1', username: 'u', password: 'p' },
-    openclaw: { url: 'ws://127.0.0.1:1', baseUrl: 'http://127.0.0.1:1/v1', tokenEnv: 'X_UNSET' }, demo: {},
+    openclaw: { url: 'ws://127.0.0.1:1', baseUrl: 'http://127.0.0.1:1/v1', tokenEnv: 'X_UNSET' }, claude: { apiKey: 'sk-ant-test-0000' }, demo: {},
   };
   for (const [type, caps] of Object.entries(BUILTIN_CAPABILITIES)) {
     const c = builtinConnectors[type]!({ id: `t-${type}`, type, options: opts[type] ?? {} }) as unknown as Record<string, unknown>;

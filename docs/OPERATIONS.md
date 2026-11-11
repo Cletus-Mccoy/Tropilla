@@ -106,6 +106,10 @@ Keys you enter in the web UI (the Wrangler key, a connector's `apiKey`, `token`,
 
 `TROPILLA_CONNECTORS_DIR` (or `"connectorsDir"` in `config.json`) names a directory of out-of-tree connectors, each `<dir>/<name>/connector.json` plus its module. In Docker, mount it read-only (`- ./connectors:/connectors:ro`) and set the variable to `/connectors`. They load when the hub starts; restart to pick up a change. A connector runs inside the hub process with the hub's permissions, so load only code you have read. One that cannot load (bad manifest, another connector API version, a module that throws, a taken id) is listed under Settings → Connectors → *Connectors that did not load* and in the log, and the rest load. Each agent's private state is kept in `<data dir>/connector-state/` (mode 0600): it is part of the data to back up. How to write one: [WRITING-A-CONNECTOR.md](WRITING-A-CONNECTOR.md).
 
+## Claude (the Anthropic API)
+
+Add an agent of type `claude` (an example is in `config.example.json`) and give it **your own API key** from the Anthropic Console: set `ANTHROPIC_API_KEY` in `.env` and name it with `"apiKeyEnv": "ANTHROPIC_API_KEY"`, or open Settings → Connectors → Settings on its card and set the key there (stored encrypted). The conversation (every turn, resent each time) is sent to Anthropic, so use a key whose terms and data handling you accept. A Claude subscription login does not work here and is never stored. Pick the model, the longest answer, extended thinking and web search in the same form. Web search is run by Anthropic and may be billed separately. Set a spending limit in the Anthropic Console: the hub counts tokens (Usage tab) but computes no cost. To check it end to end: `npm run capture:claude -- check "Say hi in three words" --max-tokens 64` records one real request (a few cents) into `fixtures/`.
+
 ## Outbound URLs
 
 The hub refuses to call loopback, private, tailnet (100.64.0.0/10), link-local and cloud-metadata addresses, so a pasted URL cannot be used to reach things behind your firewall. A homelab usually *wants* those targets. Pick one:

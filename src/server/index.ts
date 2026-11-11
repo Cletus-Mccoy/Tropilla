@@ -87,6 +87,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     for (const f of new Set([...secretFieldsOf(a), ...AGENT_SECRET_FIELDS])) { const v = secrets.tryGet(`agent.${a.id}.${f}`); if (v !== undefined) { o[f] = v; delete o[`${f}Env`]; } }
     return { ...a, options: o };
   };
+  /** The model name the stats record for an agent: the option in force (a page edit counts), or the connector's default. */
+  const modelOf = (a: HubConfig['agents'][number]): string | null => { const m = agentOptions(a).options.model, d = schemaOf(a)?.properties.model?.default; return typeof m === 'string' && m ? m : typeof d === 'string' ? d : null; };
   /** Where a credential of an agent comes from, for the form: never its value. */
   const secretState = (a: HubConfig['agents'][number], f: string): SecretState => {
     const stored = secrets.has(`agent.${a.id}.${f}`), o = a.options ?? {}, envName = typeof o[`${f}Env`] === 'string' ? (o[`${f}Env`] as string) : undefined;
@@ -250,7 +252,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const outChars = [...chars.values()].reduce((n, v) => n + v, 0);
         const exact = usage && Number.isFinite(usage.completion);
         store.stats.recordRun({
-          runId, threadId, agentId, ts: t0, model: typeof agent.options?.model === 'string' ? agent.options.model : null, durationMs: Date.now() - t0, ttftMs: ttft, outChars,
+          runId, threadId, agentId, ts: t0, model: modelOf(agent), durationMs: Date.now() - t0, ttftMs: ttft, outChars,
           promptTokens: exact && Number.isFinite(usage!.prompt) ? usage!.prompt! : null, completionTokens: exact ? usage!.completion! : outChars ? Math.ceil(outChars / 4) : null,
           estimated: !exact && outChars > 0, toolCalls, status,
         });

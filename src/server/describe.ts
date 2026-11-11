@@ -19,6 +19,11 @@ export const CONNECTOR_INFO: Record<string, { label: string; streams: string[]; 
     streams: ['text', 'tool calls and results', 'usage if the gateway sends it'],
     note: 'Without a WebSocket url it falls back to the OpenAI-compatible route (final text only). With one, what was typed in OpenClaw itself is read back into the chat.',
   },
+  claude: {
+    label: 'Claude (Anthropic API)',
+    streams: ['text', 'thinking (if turned on)', 'web search (if turned on)', 'exact usage'],
+    note: 'Uses your own Anthropic API key. The hub resends the conversation every turn. Tools that run commands or edit files are not part of this connector.',
+  },
   demo: {
     label: 'Built-in demo agent',
     streams: ['text', 'reasoning', 'tool calls', 'tables and code'],
@@ -37,6 +42,7 @@ export const BUILTIN_CAPABILITIES: Record<string, Capability[]> = {
   hermes: ['stream', 'reasoning', 'tools', 'usage', 'sessions', 'readback'],
   'agent-zero': ['stream', 'reasoning', 'tools', 'stop', 'nudge', 'sessions', 'readback', 'history-agent'],
   openclaw: ['stream', 'tools', 'usage', 'stop', 'sessions', 'readback'],
+  claude: ['stream', 'reasoning', 'tools', 'usage', 'history-hub'],
   demo: ['stream', 'reasoning', 'tools', 'stop', 'nudge', 'history-hub'],
 };
 
@@ -96,7 +102,7 @@ export function describeAgent(a: AgentConfig, loaded: Record<string, ConnectorMa
 export async function checkAgent(a: AgentConfig): Promise<{ ok: boolean; status?: number; ms: number; error?: string }> {
   // A WebSocket connector (OpenClaw with options.url) has no baseUrl: check its gateway address over plain HTTP, where any answer
   // (even 426 Upgrade Required or 404) means the gateway is up. This is independent of the gateway's own model credentials.
-  const target = safeUrl(a.options?.baseUrl)
+  const target = safeUrl(a.options?.baseUrl ?? (a.type === 'claude' ? 'https://api.anthropic.com' : undefined))
     ?? (a.type === 'openclaw' ? safeUrl(a.options?.url)?.replace(/^ws(s?):/, 'http$1:') : undefined);
   const started = Date.now();
   if (a.type === 'demo') return { ok: true, ms: 0 }; // runs inside the hub

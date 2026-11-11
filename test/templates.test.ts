@@ -29,18 +29,18 @@ test('the compose example reads .env, so every variable in it reaches the contai
 test('every connector type has an example in config.example.json, and each one builds', () => {
   const examples = Object.entries(example._agentExamples as Record<string, AgentConfig>);
   const types = examples.map(([, a]) => a.type);
-  assert.deepEqual([...new Set(types)].sort(), ['agent-zero', 'hermes', 'openai-compat'], 'openai-compat (also for LiteLLM) and OpenClaw, hermes, agent-zero');
+  assert.deepEqual([...new Set(types)].sort(), ['agent-zero', 'claude', 'hermes', 'openai-compat'], 'openai-compat (also for LiteLLM) and OpenClaw, hermes, agent-zero, claude');
   assert.ok(examples.some(([k]) => /LiteLLM/.test(k)) && examples.some(([k]) => /OpenClaw/i.test(k)));
   assert.equal(example.agents[0].type, 'demo');
   const keys = [...env.matchAll(/^([A-Z_]+)=/gm)].map((m) => m[1]);
-  process.env.OPENAI_COMPAT_API_KEY = process.env.HERMES_API_KEY = process.env.AGENT_ZERO_PASSWORD = process.env.OPENCLAW_GATEWAY_TOKEN = 'x';
+  process.env.OPENAI_COMPAT_API_KEY = process.env.HERMES_API_KEY = process.env.AGENT_ZERO_PASSWORD = process.env.OPENCLAW_GATEWAY_TOKEN = process.env.ANTHROPIC_API_KEY = 'x';
   try {
     for (const [, a] of examples) {
       assert.ok(builtinConnectors[a.type], a.type);
       assert.doesNotThrow(() => builtinConnectors[a.type]!(a), `${a.id} builds`);
       for (const [k, v] of Object.entries(a.options)) if (k.endsWith('Env')) assert.ok(keys.includes(String(v)), `${a.id}: ${v} is in .env.example`);
     }
-  } finally { for (const k of ['OPENAI_COMPAT_API_KEY', 'HERMES_API_KEY', 'AGENT_ZERO_PASSWORD', 'OPENCLAW_GATEWAY_TOKEN']) delete process.env[k]; }
+  } finally { for (const k of ['OPENAI_COMPAT_API_KEY', 'HERMES_API_KEY', 'AGENT_ZERO_PASSWORD', 'OPENCLAW_GATEWAY_TOKEN', 'ANTHROPIC_API_KEY']) delete process.env[k]; }
 });
 
 test('config.example.json has three management LLM examples (gateway, cloud, local Ollama) and says Settings can do it too', () => {

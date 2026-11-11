@@ -47,3 +47,7 @@ Every Wrangler call is recorded as timestamp, purpose (`suggest-project`, `sugge
 ## Activity timeline
 
 The `activity` table (0.10.6) feeds the home Timeline: `ts`, `kind` (run finished/failed/stopped, chat created, chat sorted, agent unreachable/reachable), agent, chat and a short `detail` (a duration, a project name, a redacted reachability reason). No message text. It is pruned with the retention setting and cleared with the stats.
+
+## Claude (0.12.0)
+
+The `claude` connector reports exact usage: prompt tokens are the request's input tokens plus the cache-read and cache-creation tokens, completion tokens are the output (for a turn the API paused and the connector continued, every request's tokens add up). No dollar cost is stored: the API reports none, and a price table would go stale. The model recorded with a run is the one in force when it started.

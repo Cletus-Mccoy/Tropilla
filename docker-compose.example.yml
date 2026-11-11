@@ -27,5 +27,32 @@ services:
       retries: 3
       start_period: 10s
 
+  # Command-line agents (Codex, Qwen Code, OpenCode): off unless you ask for it with `docker compose --profile runner up -d --build`.
+  # The hub starts nothing itself; this sidecar does, with only the workspace volume writable. Read docs/RUNNER.md first: the agents run
+  # shell commands, so give it a model gateway key of its own with a spending limit, and keep it off the internet-facing network.
+  runner:
+    profiles: ["runner"]
+    build:
+      context: .
+      dockerfile: Dockerfile.runner
+    environment:
+      RUNNER_TOKEN: ${RUNNER_TOKEN:-}  # set it in .env (16+ characters, the same value as the agent's runnerToken); the runner refuses to start without it. (A required-variable check would fail `docker compose up` for everyone, profile or not.)
+      RUNNER_ALLOWED_BASE_URLS: ${RUNNER_ALLOWED_BASE_URLS:-}   # the model gateway the agents may talk to, for example http://litellm:4000/
+      RUNNER_MAX_CONCURRENT: "2"
+    # no ports: only the hub reaches it, over the compose network, at http://runner:8790
+    volumes:
+      - runner-workspaces:/workspaces
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 2g
+    cpus: 2
+
 volumes:
   hub-data:
+  runner-workspaces:

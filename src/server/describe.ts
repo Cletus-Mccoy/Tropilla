@@ -24,6 +24,11 @@ export const CONNECTOR_INFO: Record<string, { label: string; streams: string[]; 
     streams: ['text', 'thinking (if turned on)', 'web search (if turned on)', 'exact usage'],
     note: 'Uses your own Anthropic API key. The hub resends the conversation every turn. Tools that run commands or edit files are not part of this connector.',
   },
+  cli: {
+    label: 'Command-line agent (Codex, Qwen Code, OpenCode) through the runner',
+    streams: ['text', 'tool calls and their output', 'reasoning (if the agent sends it)', 'usage'],
+    note: 'Runs in the separate Tropilla runner sidecar (docs/RUNNER.md), never in the hub. Works with any model behind your OpenAI-compatible gateway; commands run inside the runner container.',
+  },
   demo: {
     label: 'Built-in demo agent',
     streams: ['text', 'reasoning', 'tool calls', 'tables and code'],
@@ -43,6 +48,7 @@ export const BUILTIN_CAPABILITIES: Record<string, Capability[]> = {
   'agent-zero': ['stream', 'reasoning', 'tools', 'stop', 'nudge', 'sessions', 'readback', 'history-agent'],
   openclaw: ['stream', 'tools', 'usage', 'stop', 'sessions', 'readback'],
   claude: ['stream', 'reasoning', 'tools', 'usage', 'history-hub'],
+  cli: ['stream', 'reasoning', 'tools', 'stop', 'usage', 'history-hub'],
   demo: ['stream', 'reasoning', 'tools', 'stop', 'nudge', 'history-hub'],
 };
 
@@ -103,10 +109,11 @@ export async function checkAgent(a: AgentConfig): Promise<{ ok: boolean; status?
   // A WebSocket connector (OpenClaw with options.url) has no baseUrl: check its gateway address over plain HTTP, where any answer
   // (even 426 Upgrade Required or 404) means the gateway is up. This is independent of the gateway's own model credentials.
   const target = safeUrl(a.options?.baseUrl ?? (a.type === 'claude' ? 'https://api.anthropic.com' : undefined))
-    ?? (a.type === 'openclaw' ? safeUrl(a.options?.url)?.replace(/^ws(s?):/, 'http$1:') : undefined);
+    ?? (a.type === 'openclaw' ? safeUrl(a.options?.url)?.replace(/^ws(s?):/, 'http$1:') : undefined)
+    ?? (a.type === 'cli' && safeUrl(a.options?.runnerUrl) ? `${safeUrl(a.options?.runnerUrl)}/healthz` : undefined); // the runner's own health address
   const started = Date.now();
   if (a.type === 'demo') return { ok: true, ms: 0 }; // runs inside the hub
-  if (!target) return { ok: false, ms: 0, error: a.type === 'openclaw' ? 'no url or baseUrl configured' : 'no baseUrl configured' };
+  if (!target) return { ok: false, ms: 0, error: a.type === 'openclaw' ? 'no url or baseUrl configured' : a.type === 'cli' ? 'no runnerUrl configured' : 'no baseUrl configured' };
   try {
     const res = await guardedFetch(target, { method: 'GET', signal: AbortSignal.timeout(4000) });
     await res.body?.cancel();

@@ -2,6 +2,7 @@
 import type { ConnectorFactory } from '../core/connector.ts';
 import { agentZero } from './agent-zero.ts';
 import { claude } from './claude.ts';
+import { cli } from './cli.ts';
 import { demo } from './demo.ts';
 import { hermes } from './hermes.ts';
 import { openaiCompat } from './openai-compat.ts';
@@ -17,5 +18,6 @@ export const builtinConnectors: Record<string, ConnectorFactory> = {
   'agent-zero': agentZero,
   openclaw,
   claude,
+  cli,
   demo,
 };

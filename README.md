@@ -61,13 +61,14 @@ The hub can use a small LLM, the Wrangler (also called the management LLM), for 
 | `agent-zero` | Agent Zero web API (login, `message_async` + `poll`): reasoning, headlines, terminal/tool calls with output, answer |
 | `openclaw` | OpenClaw gateway over its WebSocket (with a `url`): live tool calls and results, usage, and what was typed in OpenClaw itself read back; without a `url` it falls back to `openai-compat` |
 | `claude` | Claude through the Anthropic Messages API with **your own API key** (not a Claude subscription login): streaming text, extended thinking, Anthropic's web search as tool cards, exact token counts; the hub resends the conversation each turn. Tools that run commands or edit files are not part of it (see [docs/CONNECTORS-DESIGN.md](docs/CONNECTORS-DESIGN.md)) |
+| `cli` | **Codex, Qwen Code and OpenCode** as command-line agents, started by the separate runner sidecar (the hub spawns nothing; off unless you start it), with any OpenAI-compatible gateway behind them: tool calls with their output, text, usage, per-chat sessions. See [docs/RUNNER.md](docs/RUNNER.md) |
 
 What each agent really streams (measured 2026-11-08, same "check the date with a tool" prompt):
 Hermes natively: reasoning tokens, tool start/finish, answer. Agent Zero polled: reasoning, tool args and output, answer.
 OpenClaw's OpenAI endpoint: final text only after the run (its tools run server-side and are not reported), so it works with `openai-compat` but shows no tool detail; richer progress needs its websocket protocol (device pairing), not built yet.
 Through A2A (LiteLLM gateway) none of the three show more than submitted/working/completed plus the final text.
 
-Planned: Codex and Claude Code as command-line agents, ACP (goose and others), generic A2A, OpenHands. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/WRITING-A-CONNECTOR.md](docs/WRITING-A-CONNECTOR.md).
+Planned: Claude Code as a command-line agent, ACP (goose and others), generic A2A, OpenHands. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/WRITING-A-CONNECTOR.md](docs/WRITING-A-CONNECTOR.md).
 
 ## Design goals
 

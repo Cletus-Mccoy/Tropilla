@@ -1,0 +1,96 @@
+# The runner: command-line agents without running them in the hub
+
+Status: **built in 0.13.0** (Codex, Qwen Code and OpenCode as presets; **off unless you start it**). Design background: [CONNECTORS-DESIGN.md](CONNECTORS-DESIGN.md), section 8.
+
+The hub never starts a process. A command-line coding agent reads files, writes files and runs shell commands, so it runs in a separate **runner** container, and the hub talks to that over an authenticated HTTP call. Remove the runner and the hub loses nothing but those agents.
+
+```
+browser ── hub (read-only container, no CLIs) ── HTTP + token ──> runner (own container, only /workspaces writable)
+                                                                    └─ codex | qwen | opencode  ──>  your model gateway (OpenAI-compatible)
+```
+
+## What works with which model
+
+All three agents talk to **any OpenAI-compatible gateway** (a LiteLLM proxy, vLLM, OpenRouter), so you can test and use them **without a vendor subscription**: point `gatewayUrl` at your gateway and `model` at a model it serves. Nothing in the hub or the runner calls OpenAI, Alibaba or anyone else; what you are billed for is whatever sits behind your gateway.
+
+| Agent | Preset | What the gateway must offer | Session resume | Output the hub reads |
+| --- | --- | --- | --- | --- |
+| Codex CLI | `codex` | **`/v1/responses`** (Codex dropped `wire_api = "chat"`; a gateway without the Responses API does not work) | `codex exec resume <thread>` | `codex exec --json`: tool calls with output, whole messages, token usage |
+| Qwen Code | `qwen-code` | `/v1/chat/completions` with streaming and tool calls | `--resume <session>` | `--output-format stream-json --include-partial-messages`: streamed text, tool calls and results, usage |
+| OpenCode | `opencode` | `/v1/chat/completions` (through its bundled OpenAI-compatible provider; no network at run time) | `-s <session>` | `run --format json`: tool parts with input and output, whole text parts, tokens |
+
+How well an agent works depends on the model: coding agents lean hard on tool calling, and small or free models often call tools badly, loop, or ignore the tool format. The connector shows exactly what the agent did, so you can see that. Try the agent you want against the model you want before relying on it.
+
+## The flow of one run
+
+1. The hub's `cli` connector sends `POST /v1/runs` with a **preset name**, the prompt, the model, the gateway URL and the gateway key, and who the run is for (`workspace.user`, `workspace.project`). **It never sends a command or arguments.**
+2. The runner checks the token and the request, makes the working directory `/workspaces/<user>/<project>` (names are limited to letters, digits, `.`, `-`, `_`; no slashes, no leading dot), builds the argument list itself and starts the CLI **without a shell**, in its own process group.
+3. It streams what the CLI prints as NDJSON frames (`out` and `err` lines, then `exit` with the reason), and the hub turns the CLI's own JSON events into the chat: text, a card per tool call with its output, usage.
+4. Stop (or closing the connection) kills the **whole process group**, including anything the agent started.
+
+The agent keeps a session per chat where the CLI supports it: the runner keeps each CLI's home (its config and its session store) in the volume at `/workspaces/.state/<user>/<project>/<preset>`, outside the working directory, and the connector passes the session id back on the next turn. If the hub restarts it forgets the ids (they are kept in memory), and the next turn starts a fresh agent session with the earlier turns put in front of the message.
+
+## What the runner enforces
+
+- **Token:** everything but `/healthz` needs `Authorization: Bearer <RUNNER_TOKEN>`; it refuses to start with a token shorter than 16 characters.
+- **No arbitrary commands:** only the presets listed in `RUNNER_PRESETS` (default: all three), only with argument lists the runner builds.
+- **Environment allow-list:** the CLI gets `PATH`, `HOME` (its state directory), `TMPDIR` (a per-run directory), `LANG`, `TERM`, `NO_COLOR`, `CI`, the preset's own settings and the gateway key for that run. **Nothing else of the runner's environment**, in particular not `RUNNER_TOKEN`. The key is never written to disk (OpenCode's config refers to it as `{env:...}`).
+- **Gateway allow-list:** with `RUNNER_ALLOWED_BASE_URLS` set (comma-separated prefixes), a run may only point the agent at those endpoints.
+- **Limits:** `RUNNER_MAX_SECONDS` per run (900), `RUNNER_IDLE_SECONDS` without any output (180: an agent waiting on an unreachable gateway is silent), `RUNNER_MAX_OUTPUT_BYTES` (8 MiB), a line length cap, `RUNNER_MAX_CONCURRENT` runs (2; the next gets 429). The compose file adds a process, memory and CPU limit.
+- **Secrets stay out of what is relayed:** the gateway key is blanked from every line the runner passes back, and the connector blanks it again (and the runner token) from every error.
+- **Cleanup:** the per-run temp directory is deleted, and anything left in the process group is killed, when the run ends.
+
+What it does **not** do, so you know: the agents run shell commands as the `runner` user inside the container with network access (to reach the gateway). A runaway or hostile model can read everything in the workspace volume, use the container's network, and spend your gateway key. So: give the runner its own gateway key with a spending limit, keep it off networks that hold things you care about, and put only code you can afford to lose in the workspaces. Egress filtering to the gateway only is up to your network setup (the compose file does not do it).
+
+## Permissions
+
+The agent option `permissions` (`options.permissions` in the config) is one setting across agents:
+
+| Value | Meaning |
+| --- | --- |
+| `readonly` | the agent may read the workspace, not change it and not run commands (Codex `read-only`, Qwen Code `plan`, OpenCode `deny` for shell and edits) |
+| `workspace` (default) | it may edit files and run commands. Codex adds its own `workspace-write` sandbox; Qwen Code runs in `yolo` mode and OpenCode allows shell and edits, because **in headless mode they cannot ask**, so the container is the boundary |
+| `full` | like `workspace`, with Codex's own sandbox switched off (for container setups that cannot start it) |
+
+There are no approval prompts yet: a headless agent cannot ask, and none of the three emits an approval event in the modes used here. If a future version does, the connector declares the `approvals` capability and the chat will show the prompt.
+
+## Setting it up
+
+1. Start the runner next to the hub: `docker compose --profile runner up -d --build` with `RUNNER_TOKEN` (and ideally `RUNNER_ALLOWED_BASE_URLS`) in `.env` (see `docker-compose.example.yml`). It publishes no port; the hub reaches it at `http://runner:8790`.
+2. Add an agent in `config.json`:
+
+```json
+{
+  "id": "codex", "name": "Codex", "type": "cli",
+  "options": {
+    "runnerUrl": "http://runner:8790", "runnerTokenEnv": "RUNNER_TOKEN",
+    "preset": "codex", "model": "chat",
+    "gatewayUrl": "http://litellm:4000/v1", "apiKeyEnv": "GATEWAY_KEY",
+    "project": "default", "options": { "permissions": "workspace" }
+  }
+}
+```
+
+   The same fields are in Settings → Connectors → Settings, with the two secrets write-only.
+3. Send it a message such as "create hello.txt with the word hi and show me it". The tool cards show the commands and their output.
+
+`GET /api/connectors` shows the agent, and the check that the agent is reachable calls the runner's `/healthz`.
+
+## Verified against
+
+The presets and parsers were written against real captures, not documentation: **Codex 0.167.1**, **Qwen Code 0.27.2** and **OpenCode 1.19.5**, each run headless against a mock OpenAI-compatible gateway that answered one shell tool call and then text (the mock speaks both `/v1/responses` and `/v1/chat/completions`). The captured streams are `fixtures/cli-*.jsonl` (paths and ids replaced), including a dead-gateway run for Codex and Qwen Code. Pinned versions are in `Dockerfile.runner`; these CLIs change fast, so a version bump means re-running a capture and the parser tests.
+
+Things the captures taught, which the code handles:
+
+- **Codex** with an unreachable gateway prints `Reconnecting...` errors forever; the connector counts them and cancels the run with a clear message after four. Codex also prints a harmless notice that it has no metadata for a non-OpenAI model name; it shows as activity, not as an error.
+- **Qwen Code** reports a connection failure as an assistant message starting `[API Error:` plus a final result with `is_error`; the message is not shown as an answer and the result becomes the error. Its positional prompt does not survive `--`, so the prompt goes as `--prompt=...`.
+- **OpenCode** with an unreachable gateway prints nothing at all and retries; the runner's idle limit is what ends it, and the connector says so.
+- **Not tested with a live model:** real tool-calling quality of free or small models through a real gateway. That needs your gateway; see "What works with which model".
+
+## Not built yet
+
+ACP (one connector for many agents), Claude Code as a CLI agent (Claude works today through the Messages API connector with your own key), approvals, per-user containers (every user shares the runner's one container and one workspace volume, separated by directory only), egress filtering, and starting the agent in a user-chosen repository.
+
+## Licences
+
+The runner code is Apache-2.0 like the rest of the repository and has no dependencies. `Dockerfile.runner` installs three third-party programs into the image: **Codex CLI** (Apache-2.0), **Qwen Code** (Apache-2.0, per its LICENSE file) and **OpenCode** (MIT), plus git, ripgrep and bubblewrap from Debian (their own licences). They are not part of the hub image or of this repository's dependency report. Using Codex with your own gateway does not use OpenAI's service; check each vendor's terms for anything you point them at.

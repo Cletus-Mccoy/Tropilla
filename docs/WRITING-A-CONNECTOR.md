@@ -142,3 +142,7 @@ export default async function ({ canary }) {
 
 
 A module listed in the config's `plugins` that exports `connectors: Record<string, ConnectorFactory>` still works (a factory is `(agent) => Connector`, with the options read through `secret()` in `src/core/config.ts`). Such a connector has no manifest, so it declares no capabilities and no schema; prefer the directory route.
+
+## 7. A connector that needs a process
+
+A connector that would start a program (a CLI agent) must not do it in the hub process: the hub image is read-only and has none of them, and a model-driven shell is not something to run next to your data. Use the runner sidecar instead (`src/runner`, [RUNNER.md](RUNNER.md)): the built-in `cli` connector is the example. It sends a preset name, never a command, reads the runner's NDJSON frames, parses the agent's own JSON events, and cancels by closing the connection. A new CLI agent is a new preset in `src/runner/presets.ts` and a parser in `src/connectors/cli-parsers.ts`, with a captured stream in `fixtures/` and the conformance run in `test/cli-connector.test.ts`.

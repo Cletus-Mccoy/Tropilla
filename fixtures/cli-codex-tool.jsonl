@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"01a1cac5-8b1f-76a0-bbaf-f446dcb1e91f"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `free-chat` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/bash -lc 'echo spike-ok'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/bash -lc 'echo spike-ok'","aggregated_output":"spike-ok\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"The command printed spike-ok."}}
+{"type":"turn.completed","usage":{"input_tokens":222,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":44,"reasoning_output_tokens":0}}

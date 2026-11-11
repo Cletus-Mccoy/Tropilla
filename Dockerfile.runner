@@ -1,0 +1,50 @@
+# The Tropilla runner: the sidecar that starts command-line coding agents (Codex, Qwen Code, OpenCode) for the hub (docs/RUNNER.md).
+# The hub image has none of them and spawns nothing; this image holds them and the small runner service in front of them.
+# Not built or started by the default compose file (it is behind the "runner" profile).
+FROM node:22-bookworm-slim
+
+LABEL org.opencontainers.image.title="tropilla-runner" \
+      org.opencontainers.image.description="Sandboxed sidecar that runs Codex, Qwen Code and OpenCode for Tropilla" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
+# renovate: datasource=npm depName=@openai/codex
+ARG CODEX_VERSION=0.167.1
+# renovate: datasource=npm depName=@qwen-code/qwen-code
+ARG QWEN_CODE_VERSION=0.27.2
+# renovate: datasource=npm depName=opencode-ai
+ARG OPENCODE_VERSION=1.19.5
+
+# What the agents expect to find when they work on a project: git and ripgrep. (bubblewrap lets Codex start its own workspace-write
+# sandbox where the container allows user namespaces; where it does not, set permissions: full on the agent: the container is the boundary.)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ripgrep ca-certificates bubblewrap \
+ && rm -rf /var/lib/apt/lists/*
+
+# The CLIs are installed with their install scripts on purpose (OpenCode links its native binary there), pinned to the versions the presets
+# were checked against. Nothing is installed at run time: the container needs no registry access.
+RUN npm install -g --omit=dev --no-audit --no-fund \
+      @openai/codex@${CODEX_VERSION} @qwen-code/qwen-code@${QWEN_CODE_VERSION} opencode-ai@${OPENCODE_VERSION} \
+ && npm cache clean --force \
+ && codex --version && qwen --version && opencode --version
+
+WORKDIR /app
+ENV NODE_ENV=production
+COPY package.json ./
+COPY src/runner ./src/runner
+
+# One unprivileged user; its workspaces (and the agents' homes below /workspaces/.state) are the only place it writes besides /tmp.
+RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin runner \
+ && mkdir -p /workspaces /tmp/runner && chown runner:runner /workspaces /tmp/runner
+USER runner
+ENV RUNNER_HOST=0.0.0.0 \
+    RUNNER_PORT=8790 \
+    RUNNER_WORKSPACES=/workspaces \
+    RUNNER_TMP=/tmp/runner
+VOLUME ["/workspaces"]
+EXPOSE 8790
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
+  CMD node -e "fetch('http://127.0.0.1:8790/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+
+# RUNNER_TOKEN (16 characters or more) is required: the runner refuses to start without it.
+CMD ["node", "src/runner/server.ts"]

@@ -12,6 +12,10 @@ on:
 jobs:
   ci:
     runs-on: node24
+    # Node 24 plus Chromium, built once inside the runner's dind (prepared by whoever runs the runner), so no
+    # browser is downloaded per run. The image is local to the dind; if it is missing the Chromium step below still installs one.
+    container:
+      image: tropilla-ci:latest
     steps:
       - name: Checkout from the forge
         run: |

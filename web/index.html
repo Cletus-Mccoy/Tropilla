@@ -206,7 +206,7 @@
   .hero h1 { font-size:26px; letter-spacing:-.02em; margin:0 0 6px; } .hero p { color:var(--mut); margin:0 0 22px; }
   .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:12px; text-align:left; }
   .homeseg { display:inline-flex; gap:2px; margin-right:auto; } .homeseg .on { background:var(--card); border-color:var(--acc); color:var(--fg); }
-  .timeline { text-align:left; } .tlhead { margin-bottom:8px; } .tlbody h3 { margin:14px 0 4px; font-size:13px; color:var(--mut); font-weight:600; }
+  .timeline { text-align:left; } .tlhead { margin-bottom:8px; } .tlsel { max-width:320px; } .tlbody h3 { margin:14px 0 4px; font-size:13px; color:var(--mut); font-weight:600; }
   .tle { display:flex; align-items:center; gap:10px; width:100%; padding:6px 8px; border:0; border-radius:8px; background:transparent; color:var(--fg); text-align:left; font:inherit; font-size:13px; }
   button.tle { cursor:pointer; } button.tle:hover { background:var(--card); } .tle time { color:var(--mut); width:44px; flex-shrink:0; font-variant-numeric:tabular-nums; } .tle .av { width:22px; height:22px; font-size:11px; margin:0; flex-shrink:0; }
   .tlv.ok { color:var(--ok); } .tlv.bad { color:var(--bad); } .tlv { flex-shrink:0; } .tlt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
@@ -934,7 +934,7 @@ let overview = [], reach = {}; // reach[agentId] = { ok, error, at }: the existi
 const dur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`; };
 const homeState = (o) => reach[o.agentId] && reach[o.agentId].ok === false ? 'unreachable' : o.state; // idle | running | failed | unreachable
 function startChatWith(id) { $('agent').value = id; syncAgIcon(); $('input').focus(); }
-function homeCard(o) {
+function homeCard(o, compact) {
   const a = agents.find((x) => x.id === o.agentId); if (!a) return null;
   const st = homeState(o), c = el('div', 'card hc ' + st); c.dataset.agent = a.id;
   const head = el('div', 'hch'); head.append(avatar(a.id)); const nm = el('div', 'hcname'); const nb0 = el('b', '', a.name); nb0.title = a.name; nm.append(nb0, el('small', '', a.type)); head.append(nm); c.append(head);
@@ -942,20 +942,23 @@ function homeCard(o) {
   const label = st === 'running' ? `Running${o.runningSince ? ' · ' + dur(Date.now() - o.runningSince) : ''}` : st === 'unreachable' ? 'Unreachable' : st === 'failed' ? 'Last run failed' : 'Idle';
   sl.append(el('span', '', label)); if (st === 'unreachable' && reach[a.id].error) sl.title = reach[a.id].error; c.append(sl);
   const t = st === 'running' ? o.runningThread : o.lastThread;
-  if (t) {
+  const stats = o.repliesToday ? `${o.repliesToday} ${o.repliesToday === 1 ? 'reply' : 'replies'} today${o.tokens ? ` · ${o.estimated ? '~' : ''}${fmtNum(o.tokens)} tokens` : ''}` : '';
+  if (compact) { // Board: avatar, name, connector, state only; the chat preview and today's numbers stay in the tooltip
+    c.classList.add('compact'); c.title = [t ? `${st === 'running' ? 'Now' : o.lastAt ? ago(o.lastAt) : 'Last'}: ${t.title}` : 'No chats yet', stats].filter(Boolean).join('\n');
+  } else if (t) {
     // The last activity is its own link to that chat; the rest of the card starts a NEW chat with this agent (the whole card is one invisible button).
     const l = el('button', 'hcl link', st === 'running' ? t.title : `${o.lastAt ? ago(o.lastAt) + ' · ' : ''}${t.title}`); l.type = 'button'; l.title = `Open this chat: ${t.title}`;
     l.onclick = (e) => { e.stopPropagation(); const th = threadList.find((x) => x.id === t.id); if (th) openThread(th); else startChatWith(a.id); };
     c.append(l);
   } else c.append(el('div', 'hcl mut', 'No chats yet'));
-  if (o.repliesToday) c.append(el('div', 'hcn', `${o.repliesToday} ${o.repliesToday === 1 ? 'reply' : 'replies'} today${o.tokens ? ` · ${o.estimated ? '~' : ''}${fmtNum(o.tokens)} tokens` : ''}`));
+  if (stats && !compact) c.append(el('div', 'hcn', stats));
   const pick = el('button', 'hcpick'); pick.type = 'button'; pick.title = `Start a new chat with ${a.name}`; pick.setAttribute('aria-label', `New chat with ${a.name}`);
   pick.onclick = () => startChatWith(a.id); c.prepend(pick);
   return c;
 }
 function paintHome() {
   const box = $('homecards'); if (!box) return;
-  const cards = overview.map(homeCard).filter(Boolean);
+  const board = homeViewNow() === 'board', cards = overview.map((o) => homeCard(o, board)).filter(Boolean);
   if (homeViewNow() !== 'board') { box.className = 'cards'; box.replaceChildren(...cards); return; }
   box.className = 'board';
   const cols = [['idle', 'Idle'], ['running', 'Running'], ['attn', 'Needs attention']].map(([k, title]) => {
@@ -984,7 +987,8 @@ async function loadTimeline(more) {
 function paintTimeline() {
   const box = $('homecards'); if (!box) return; box.className = 'timeline';
   const sel = el('select'); sel.setAttribute('aria-label', 'Agent'); sel.append(new Option('All agents', ''), ...agents.map((a) => new Option(a.name, a.id))); sel.value = tlAgent; sel.onchange = () => { tlAgent = sel.value; loadTimeline(false); };
-  const head = el('div', 'tlhead'); head.append(sel);
+  const wrap = el('label', 'sel tlsel'), ic = el('span', 'selicon'); ic.innerHTML = '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><circle cx="10" cy="7" r="3"/><path d="M4 16c.6-3 3-4.5 6-4.5s5.4 1.5 6 4.5"/></svg>'; wrap.append(ic, sel);
+  const head = el('div', 'tlhead'); head.append(wrap);
   const body = el('div', 'tlbody'); let day = '';
   if (!tlRows.length) body.append(el('p', 'mut', 'Nothing has happened yet. Runs, new chats, sorting and reachability changes show up here.'));
   for (const e of tlRows) {

@@ -117,3 +117,11 @@ test('the home page has an Agents | Board | Timeline switch; the timeline groups
   assert.match(html, /async function loadTimeline\(more\)[\s\S]*\/api\/activity/);
   assert.match(html, /Load more/); assert.match(html, /All agents/);
 });
+
+test('the Board cards are compact (no chat preview, no replies/tokens line; both in the tooltip) and the Timeline filter uses the project picker style', () => {
+  assert.match(html, /function homeCard\(o, compact\)/);
+  assert.match(html, /if \(compact\) \{[\s\S]*c\.title = /);
+  assert.match(html, /if \(stats && !compact\) c\.append\(el\('div', 'hcn', stats\)\)/);
+  assert.match(html, /overview\.map\(\(o\) => homeCard\(o, board\)\)/);
+  assert.match(html, /el\('label', 'sel tlsel'\)/);
+});

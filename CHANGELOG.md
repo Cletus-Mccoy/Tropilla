@@ -2,6 +2,14 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.13.3
+
+- **Changed: Board cards are compact.** A card on the Board tab now shows the avatar, name, connector and state only (a running card still
+  shows its elapsed time). The last-chat preview and the replies/tokens line are gone from the Board; they are in the card's tooltip, and the
+  Agents tab cards are unchanged.
+- **Changed: the Timeline's agent filter looks like the project picker** in the chat input (same field, icon and chevron) instead of a bare
+  system select.
+
 ## 0.13.2
 
 - **Fixed (for real): Qwen Code's answer appeared twice.** The 0.13.1 fix was built on a guess. The live stream (captured 2026-11-11 against a vLLM

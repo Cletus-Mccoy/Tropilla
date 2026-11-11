@@ -91,6 +91,28 @@
         await waitFor('the run to finish', finished);
         if (!visible($('send'))) throw new Error('Send is not back after the run');
       });
+      await step('a credential is write-only: Replace asks for it, the value is never put on the page, Remove asks twice', async () => {
+        const SECRET = 'typed-secret-value-4455';
+        $('setbtn').click(); await waitFor('the Settings modal', () => visible($('gm')));
+        $('tabConn').click(); await waitFor('the connector card', () => text($('connlist')).includes('Demo agent'));
+        const card = [...document.querySelectorAll('#connlist .cn')].find((c) => c.textContent.includes('Demo agent'));
+        [...card.querySelectorAll('.hd button')].find((b) => b.textContent === 'Settings').click();
+        await waitFor('the settings form', () => card.querySelector('form.sform .srow'));
+        const row = () => [...card.querySelectorAll('form.sform .srow')].find((r) => r.textContent.startsWith('Password'));
+        await waitFor('the password row to say where it comes from', () => row() && /environment variable E2E_A0/.test(row().textContent));
+        if (card.querySelector('form.sform input[type=password]:not([hidden])') && !card.querySelector('form.sform .sline[hidden]')) throw new Error('a password field is open before Replace');
+        [...row().querySelectorAll('button')].find((b) => b.textContent === 'Replace').click();
+        const inp = row().querySelector('input[type=password]');
+        if (!inp || inp.autocomplete !== 'new-password') throw new Error('Replace did not offer a password field with autocomplete=new-password');
+        inp.value = SECRET;
+        [...row().querySelectorAll('button')].find((b) => b.textContent === 'Save').click();
+        await waitFor('the credential to be stored', () => row() && /stored encrypted/.test(row().textContent) && /Password saved/.test(card.querySelector('form.sform [role=status]').textContent));
+        if (document.documentElement.innerHTML.includes(SECRET) || [...document.querySelectorAll('input')].some((i) => i.value.includes(SECRET))) throw new Error('the typed credential is still on the page');
+        const rm = [...row().querySelectorAll('button')].find((b) => b.textContent === 'Remove');
+        rm.click(); await waitFor('the second prompt', () => rm.textContent === 'Really remove?');
+        rm.click(); await waitFor('the credential to be removed', () => row() && /environment variable E2E_A0/.test(row().textContent));
+        key(document, 'Escape'); await waitFor('the modal to close', () => !visible($('gm')));
+      });
       return;
     }
     if (scenario === 'layout') { // a narrow viewport: only the composer-row layout
@@ -513,6 +535,36 @@
       await waitFor('the Settings modal', () => visible($('gm')));
       $('tabConn').click(); // Settings remembers the tab it was on
       await waitFor('the demo connector card', () => text($('connlist')).includes('Demo agent') && text($('connlist')).includes('reachable'));
+      key(document, 'Escape');
+      await waitFor('the modal to close', () => !visible($('gm')));
+    });
+    await step('edits a connector from its settings form: save, refusal, reset', async () => {
+      $('setbtn').click();
+      await waitFor('the Settings modal', () => visible($('gm')));
+      $('tabConn').click();
+      await waitFor('the demo connector card', () => text($('connlist')).includes('Demo agent'));
+      const card = [...document.querySelectorAll('#connlist .cn')].find((c) => c.textContent.includes('Demo agent'));
+      const toggle = [...card.querySelectorAll('.hd button')].find((b) => b.textContent === 'Settings');
+      toggle.click();
+      await waitFor('the settings form', () => card.querySelector('form.sform .srow input[type=number]'));
+      if (toggle.getAttribute('aria-expanded') !== 'true') throw new Error('the Settings button does not say it is expanded');
+      const input = card.querySelector('form.sform input[type=number]');
+      const label = card.querySelector(`label[for="${input.id}"]`);
+      if (!label) throw new Error('the field has no label');
+      if (card.querySelector('form.sform input[type=password]')) throw new Error('a password field is on the page before anyone asks to set a credential');
+      input.value = '-4'; input.dispatchEvent(new Event('input', { bubbles: true }));
+      [...card.querySelectorAll('form.sform button')].find((b) => b.textContent === 'Save settings').click();
+      await waitFor('the refusal under the field', () => /between 0/.test(card.querySelector('form.sform .serr').textContent) || [...card.querySelectorAll('.serr')].some((e) => /between 0/.test(e.textContent)));
+      input.value = '7';
+      [...card.querySelectorAll('form.sform button')].find((b) => b.textContent === 'Save settings').click();
+      await waitFor('Saved', () => /Saved/.test(card.querySelector('form.sform [role=status]').textContent));
+      await waitFor('the table to show the new value', () => [...card.querySelectorAll('table.kv tr')].some((tr) => tr.children[0].textContent === 'delayMs' && tr.children[1].textContent === '7'));
+      const reset = [...card.querySelectorAll('form.sform button')].find((b) => b.textContent === 'Reset');
+      if (!reset) throw new Error('no Reset after a saved edit');
+      reset.click();
+      await waitFor('the reset', () => /reset/i.test(card.querySelector('form.sform [role=status]').textContent) && ![...card.querySelectorAll('form.sform button')].some((b) => b.textContent === 'Reset'));
+      toggle.click();
+      await waitFor('the form to close', () => !card.querySelector('form.sform'));
       key(document, 'Escape');
       await waitFor('the modal to close', () => !visible($('gm')));
     });

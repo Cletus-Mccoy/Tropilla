@@ -80,6 +80,12 @@
   .tkrow { display:flex; gap:8px; align-items:center; } .tkrow code { flex:1; min-width:0; overflow-wrap:anywhere; padding:8px 10px; border-radius:8px; background:var(--card); border:1px solid var(--line); font-size:13px; user-select:all; } .tkshown .ghost { align-self:flex-start; }
   .tkitem { display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid var(--line); } .tkitem:first-child { border-top:0; } .tkitem .tx { min-width:0; flex:1; } .tkitem .tx b { display:block; color:var(--fg); font-weight:600; font-size:14px; } .tkitem .tx small { display:block; color:var(--mut); font-size:12.5px; } .tkitem .act { display:flex; gap:6px; align-items:center; flex-shrink:0; } .tkitem.expired { opacity:.7; } .autotag.warn { color:var(--bad); border-color:var(--bad); }
   .mghead { display:flex; align-items:baseline; justify-content:space-between; gap:10px; } .saved { opacity:0; transition:opacity .5s; color:var(--ok); white-space:nowrap; } .saved.on { opacity:1; transition:none; }
+  .sform { display:flex; flex-direction:column; gap:12px; padding-top:12px; margin-top:6px; border-top:1px solid var(--line); } .sform[hidden] { display:none; }
+  .srow { display:grid; grid-template-columns:minmax(120px, 34%) 1fr; gap:4px 12px; align-items:start; } .srow > label, .srow > .slabel { font-size:13px; color:var(--mut); padding-top:7px; } .srow .sctl { display:flex; flex-direction:column; gap:4px; min-width:0; }
+  .srow .sline { display:flex; flex-wrap:wrap; gap:6px; align-items:center; } .srow input:not([type=checkbox]), .srow select { flex:1 1 200px; min-width:0; } .srow input[type=checkbox] { width:16px; height:16px; padding:0; accent-color:var(--acc); margin-top:8px; }
+  .srow .shelp { font-size:12px; color:var(--mut); } .srow .ssrc { font-size:12px; color:var(--mut); } .srow .serr { font-size:12px; color:var(--bad); }
+  .sform .sbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; } .sform .sother { font-size:12px; color:var(--mut); }
+  @media (max-width:560px) { .srow { grid-template-columns:1fr; } .srow > label, .srow > .slabel { padding-top:0; } }
   .appear { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding-top:10px; border-top:1px solid var(--line); } .appear > input:not(.hexin) { width:150px; } .appear .hexin { width:84px; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:13px; } .appear .av { width:28px; height:28px; flex:none; }
   .swatches { display:flex; gap:6px; } .swatch { width:22px; height:22px; padding:0; border-radius:50%; border:2px solid transparent; box-shadow:0 0 0 1px var(--line); cursor:pointer; } .swatch[aria-pressed=true] { box-shadow:0 0 0 2px var(--bg), 0 0 0 4px var(--fg); } .swatch:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
   .verline { display:flex; align-items:center; gap:10px; padding:8px 18px; border-top:1px solid var(--line); font-size:12px; color:var(--mut); } .verline .sp { flex:1; } .verline a { color:var(--acc); } .verline .chk { font-size:12px; gap:6px; } .verline [hidden] { display:none; }
@@ -1413,7 +1419,7 @@ async function drawSecurity() {
   $('tkList').replaceChildren(...(tokens.length ? tokens.map(tokenRow) : [el('div', 'sub', 'No API tokens yet.')]));
 }
 // ---- Audit log: who did what, when (short facts, never values); newest first, filtered by group, 50 at a time ----
-const AUDIT_LABEL = { login_ok: 'Signed in', login_failed: 'Sign-in failed', login_locked: 'Locked out after failed attempts', auth_failed: 'Credential refused', rate_limited: 'Too many requests (rate limit)', logout: 'Signed out', token_created: 'API token created', token_revoked: 'API token revoked', secret_set: 'Secret saved', secret_cleared: 'Secret removed', settings_changed: 'Settings changed', agent_prefs_changed: 'Agent name or color changed', stats_cleared: 'Usage numbers cleared', stats_retention_changed: 'Retention changed', update_check_changed: 'Update check changed', run_reset: 'Stuck run reset' };
+const AUDIT_LABEL = { login_ok: 'Signed in', login_failed: 'Sign-in failed', login_locked: 'Locked out after failed attempts', auth_failed: 'Credential refused', rate_limited: 'Too many requests (rate limit)', logout: 'Signed out', token_created: 'API token created', token_revoked: 'API token revoked', secret_set: 'Secret saved', secret_cleared: 'Secret removed', settings_changed: 'Settings changed', agent_settings_changed: 'Agent settings changed', agent_prefs_changed: 'Agent name or color changed', stats_cleared: 'Usage numbers cleared', stats_retention_changed: 'Retention changed', update_check_changed: 'Update check changed', run_reset: 'Stuck run reset' };
 const AUDIT_BAD = new Set(['login_failed', 'login_locked', 'auth_failed', 'rate_limited']);
 let auditLast = 0;
 async function drawAudit(fresh) {
@@ -1748,6 +1754,81 @@ function appearance(c) {
   row.append(first, name, sw, hex, reset, msg); draw(); return row;
 }
 
+/** Which connector cards have their settings form open, so a redraw keeps them open. */
+const connOpen = new Set();
+/**
+ * The settings form of one connector, drawn from its config schema (GET /api/agents/:id/settings). A credential is write-only: the form shows whether
+ * it is set, from where and a masked hint, and offers Replace and Remove; the value you type goes to the secret store and is cleared from the page at
+ * once. Other options are saved together (only the ones you changed); Reset removes your edit so config.json's value or the default applies again.
+ */
+async function settingsForm(c, onSaved) {
+  const form = el('form', 'sform'); form.noValidate = true; form.setAttribute('aria-label', `Settings of ${c.name}`);
+  form.addEventListener('submit', (e) => e.preventDefault());
+  const SRC = { saved: 'saved here', config: 'from config.json', default: 'default', none: 'not set' };
+  async function draw(note) {
+    const r = await api(`/api/agents/${c.id}/settings`); const v = await r.json().catch(() => ({}));
+    form.replaceChildren();
+    if (!r.ok) return form.append(el('div', 'err', v.error || 'Could not load the settings'));
+    if (!v.schema) { form.append(el('div', 'sub', 'This connector has no settings schema, so its options are edited in config.json.')); return; }
+    const inputs = new Map(), status = el('span', 'sub'); status.setAttribute('role', 'status');
+    status.textContent = note || '';
+    const errs = new Map();
+    const put = async (path, method, body) => { const r2 = await api(path, { method, body: body === undefined ? undefined : JSON.stringify(body) }); return { r: r2, j: await r2.json().catch(() => ({})) }; };
+    for (const f of v.fields) {
+      const row = el('div', 'srow'), id = `s-${c.id}-${f.name}`, ctl = el('div', 'sctl'), line = el('div', 'sline'), err = el('div', 'serr'); err.setAttribute('role', 'alert'); errs.set(f.name, err);
+      const label = el(f.secret ? 'div' : 'label', f.secret ? 'slabel' : '', f.label + (f.required ? ' *' : '')); if (!f.secret) label.htmlFor = id; row.append(label);
+      const helpId = `${id}-h`; let help = f.help || '';
+      if (f.secret) {
+        // a credential has no input until Replace is pressed, so its label is plain text
+        const state = f.set ? (f.source === 'stored' ? `Set, stored encrypted${f.hint ? ' · ' + f.hint : ''}` : f.source === 'env' ? `Set from the environment variable ${f.envName}` : 'Set in config.json (set it here to store it encrypted instead)') : 'Not set';
+        const st = el('span', '', state), replace = el('button', 'ghost mini', f.set ? 'Replace' : 'Set'), remove = el('button', 'ghost mini', 'Remove');
+        replace.type = remove.type = 'button'; remove.hidden = f.source !== 'stored'; replace.setAttribute('aria-label', `${f.set ? 'Replace' : 'Set'} ${f.label}`); remove.setAttribute('aria-label', `Remove the stored ${f.label}`);
+        const entry = el('div', 'sline'); entry.hidden = true;
+        const inp = el('input'); inp.type = 'password'; inp.autocomplete = 'new-password'; inp.spellcheck = false; inp.maxLength = 4096; inp.setAttribute('aria-label', `New ${f.label}`);
+        const ok = el('button', 'primary mini', 'Save'), cancel = el('button', 'ghost mini', 'Cancel'); ok.type = cancel.type = 'button';
+        cancel.onclick = () => { inp.value = ''; entry.hidden = true; replace.hidden = false; };
+        replace.onclick = () => { entry.hidden = false; replace.hidden = true; inp.focus(); };
+        ok.onclick = async () => { const val = inp.value; if (!val) { err.textContent = `Type the new ${f.label.toLowerCase()} first`; return; } inp.value = '';
+          const { r: r2, j } = await put(`/api/agents/${c.id}/secrets/${f.name}`, 'PUT', { value: val }); if (!r2.ok) { err.textContent = j.error || 'Could not save'; entry.hidden = false; return; } onSaved(); await draw(`${f.label} saved`); };
+        let armed; // Remove asks twice, inline: the agent stops working until a new credential is set
+        remove.onclick = async () => {
+          if (!armed) { remove.textContent = 'Really remove?'; err.textContent = 'The agent stops working until a new one is set. Press again to remove.'; armed = setTimeout(() => { armed = undefined; remove.textContent = 'Remove'; err.textContent = ''; }, 5000); return; }
+          clearTimeout(armed); const { r: r2, j } = await put(`/api/agents/${c.id}/secrets/${f.name}`, 'DELETE'); if (!r2.ok) { err.textContent = j.error || 'Could not remove'; return; } onSaved(); await draw(`${f.label} removed`); };
+        entry.append(inp, ok, cancel); line.append(st, replace, remove); ctl.append(line, entry);
+        if (f.scope === 'user') help = (help ? help + ' ' : '') + 'Each user will set their own once there are accounts.';
+      } else {
+        let inp;
+        if (f.type === 'boolean') { inp = el('input'); inp.type = 'checkbox'; inp.checked = f.value === true; }
+        else if (f.enum) { inp = el('select'); for (const o of f.enum) inp.append(new Option(String(o), String(o))); inp.value = String(f.value ?? ''); }
+        else { inp = el('input'); inp.type = f.type === 'number' ? 'number' : 'text'; if (f.type === 'number') inp.min = '0'; inp.autocomplete = 'off'; inp.spellcheck = false;
+          inp.value = f.type === 'array' ? (f.value || []).join(', ') : f.value == null ? '' : String(f.value); if (/url$/i.test(f.name)) inp.inputMode = 'url'; if (f.default !== undefined) inp.placeholder = String(f.default); }
+        inp.id = id; inp.setAttribute('aria-describedby', helpId); inputs.set(f.name, { inp, f, initial: f.type === 'boolean' ? f.value === true : inp.value });
+        const reset = el('button', 'ghost mini', f.source === 'saved' ? 'Reset' : ''); reset.type = 'button'; reset.hidden = f.source !== 'saved'; reset.title = 'Remove your edit: config.json or the default applies again'; reset.setAttribute('aria-label', `Reset ${f.label}`);
+        reset.onclick = async () => { const { r: r2, j } = await put(`/api/agents/${c.id}/settings`, 'PUT', { options: { [f.name]: null } }); if (!r2.ok) { err.textContent = j.error || 'Could not reset'; return; } onSaved(); await draw(`${f.label} reset`); };
+        line.append(inp, el('span', 'ssrc', SRC[f.source] || ''), reset); ctl.append(line);
+        if (f.maskedUrl) help = (help ? help + ' ' : '') + 'The address in use carries credentials or a query string, which are not shown here; saving replaces the whole address.';
+      }
+      const h = el('div', 'shelp', help); h.id = helpId; if (help) ctl.append(h);
+      ctl.append(err); row.append(ctl); form.append(row);
+    }
+    if (v.other.length) form.append(el('div', 'sother', `Also set in config.json, edited there: ${v.other.join(', ')}`));
+    const bar = el('div', 'sbar'), save = el('button', 'primary', 'Save settings'); save.type = 'button';
+    const value = ({ inp, f }) => f.type === 'boolean' ? inp.checked : f.type === 'number' ? (inp.value.trim() === '' ? null : Number(inp.value)) : f.type === 'array' ? inp.value.split(',').map((x) => x.trim()).filter(Boolean) : inp.value;
+    save.onclick = async () => {
+      for (const e of errs.values()) e.textContent = '';
+      const options = {}; for (const [name, it] of inputs) { const cur = it.f.type === 'boolean' ? it.inp.checked : it.inp.value; if (cur !== it.initial) options[name] = value(it); }
+      if (!Object.keys(options).length) { status.textContent = 'Nothing changed'; return; }
+      save.disabled = true; status.textContent = 'Saving…';
+      const { r: r2, j } = await put(`/api/agents/${c.id}/settings`, 'PUT', { options }); save.disabled = false;
+      if (!r2.ok) { status.textContent = ''; const fe = j.errors || {}; let first; for (const [n, m] of Object.entries(fe)) { const e = errs.get(n); if (e) { e.textContent = m === 'required' ? 'This setting is required' : m; first ??= inputs.get(n)?.inp; } else status.textContent = m; } if (!Object.keys(fe).length) status.textContent = j.error || 'Could not save'; first?.focus(); return; }
+      onSaved(); await draw('Saved');
+    };
+    bar.append(save, status); form.append(bar);
+  }
+  await draw();
+  return form;
+}
+
 async function renderConnectors() {
   const list = $('connlist'); list.replaceChildren(el('div', 'sub', 'Loading…'));
   const r = await api('/api/connectors'); list.replaceChildren(); if (!r.ok) return list.append(el('div', 'err', 'Could not load connectors'));
@@ -1760,17 +1841,24 @@ async function renderConnectors() {
   for (const c of await r.json()) {
     const card = el('div', 'cn'); const hd = el('div', 'hd'); const t = el('div');
     t.append(el('h3', '', c.name), el('div', 'sub', `${c.label} · id ${c.id} · type ${c.type}`));
-    const badge = el('span', 'badge', 'checking…'); const re = el('button', 'ghost', 'Check'); const sp = el('div', 'sp'); sp.append(badge, ' ', re);
+    const badge = el('span', 'badge', 'checking…'); const re = el('button', 'ghost', 'Check'); const ed = el('button', 'ghost', 'Settings'); ed.type = 'button'; ed.setAttribute('aria-expanded', 'false'); ed.setAttribute('aria-label', `Edit the settings of ${c.name}`); const sp = el('div', 'sp'); sp.append(badge, ' ', re, ' ', ed);
     hd.append(avatar(c.id), t, sp);
     const chips = el('div', 'chips'); for (const s of c.streams) chips.append(el('span', 'chip', s));
     const kv = el('table', 'kv');
-    const rows = [['history', c.history === 'none' ? 'agent keeps its own session' : 'hub resends the conversation'], ...Object.entries(c.settings), ...Object.entries(c.credentials).map(([k, v]) => [k, v ? 'set (hidden)' : 'not set'])];
-    for (const [k, v] of rows) {
-      const tr = el('tr'), val = el('td', '', String(v)); tr.append(el('td', '', k), val); kv.append(tr);
-      if (k === 'history' && c.note) { const i = el('span', 'info', 'ⓘ'); i.tabIndex = 0; i.title = c.note; i.setAttribute('aria-label', c.note); val.append(' ', i); } // the explanation lives on the row it belongs to, not as a loose sentence under the card
-    }
-    const ap = el('tr', 'aprow'), apv = el('td'); apv.append(appearance(c)); ap.append(el('td', '', 'Appearance'), apv); kv.append(ap); // the same label column as the settings
-    card.append(hd, chips, kv); list.append(card);
+    const ap = el('tr', 'aprow'), apv = el('td'); apv.append(appearance(c)); ap.append(el('td', '', 'Appearance'), apv); // the same label column as the settings
+    const fillKv = (c) => { // c: the connector as the API describes it now (it shadows the one the card was drawn with, so a save can redraw the table)
+      const rows = [['history', c.history === 'none' ? 'agent keeps its own session' : 'hub resends the conversation'], ...Object.entries(c.settings), ...Object.entries(c.credentials).map(([k, v]) => [k, v ? 'set (hidden)' : 'not set'])];
+      kv.replaceChildren();
+      for (const [k, v] of rows) {
+        const tr = el('tr'), val = el('td', '', String(v)); tr.append(el('td', '', k), val); kv.append(tr);
+        if (k === 'history' && c.note) { const i = el('span', 'info', 'ⓘ'); i.tabIndex = 0; i.title = c.note; i.setAttribute('aria-label', c.note); val.append(' ', i); } // the explanation lives on the row it belongs to, not as a loose sentence under the card
+      }
+      kv.append(ap);
+    };
+    fillKv(c);
+    const panel = el('div'); card.append(hd, chips, kv, panel); list.append(card);
+    const toggle = async (open) => { if (open) { connOpen.add(c.id); ed.setAttribute('aria-expanded', 'true'); ed.textContent = 'Close settings'; panel.replaceChildren(el('div', 'sub', 'Loading…')); panel.replaceChildren(await settingsForm(c, async () => { try { const all = await (await api('/api/connectors')).json(); const cur = all.find((x) => x.id === c.id); if (cur) fillKv(cur); } catch { /* the table refreshes on the next open */ } check(); })); } else { connOpen.delete(c.id); ed.setAttribute('aria-expanded', 'false'); ed.textContent = 'Settings'; panel.replaceChildren(); } };
+    ed.onclick = () => toggle(!connOpen.has(c.id)); if (connOpen.has(c.id)) toggle(true);
     const check = async () => { badge.className = 'badge'; badge.textContent = 'checking…';
       try { const x = await (await api(`/api/connectors/${c.id}/check`)).json();
         badge.className = 'badge ' + (x.ok ? 'ok' : 'bad'); badge.textContent = x.ok ? `reachable · ${x.ms} ms` : `unreachable${x.error ? ' · ' + x.error : ''}`; }

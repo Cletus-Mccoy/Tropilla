@@ -10,7 +10,7 @@ import { Store } from '../src/server/store.ts';
 const TOKEN = 'audit-test-fixture-value';
 const SECRET_VALUE = 'sk-must-never-be-logged-0123456789';
 async function hub() {
-  const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [{ id: 'd', type: 'demo', options: {} }] };
+  const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [{ id: 'd', type: 'openai-compat', options: { baseUrl: 'http://127.0.0.1:9/v1', model: 'm' } }] };
   const store = new Store(':memory:');
   const { server } = await createHub(cfg, { store, token: TOKEN });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { ConfigSchema } from '../core/connector-api.ts';
+
+/**
+ * The options each built-in connector reads, in the same schema an out-of-tree connector puts in its `connector.json`. The Settings form is
+ * drawn from these (labels, help, enums, which fields are credentials), and the server checks a saved option against them. A field that
+ * a connector reads but this does not list (for example the `headers` object of openai-compat) stays editable in config.json only.
+ * Keep it in step with the "options:" comment at the top of each connector.
+ */
+const url = (label: string, help: string) => ({ type: 'string' as const, 'x-label': label, 'x-help': help });
+
+export const BUILTIN_SCHEMAS: Record<string, ConfigSchema> = {
+  'openai-compat': {
+    type: 'object', required: ['baseUrl'],
+    properties: {
+      baseUrl: url('Base URL', 'The OpenAI-compatible endpoint including /v1, for example http://host:8000/v1.'),
+      model: { type: 'string', 'x-label': 'Model', 'x-help': 'The model name sent with each request. Defaults to the agent id.' },
+      apiKey: { type: 'string', 'x-secret': true, 'x-label': 'API key', 'x-help': 'Sent as a Bearer token. Stored encrypted when set here.' },
+      streamUsage: { type: 'boolean', 'x-label': 'Ask for exact token usage', 'x-help': 'Adds stream_options to the request. Turn it on only if the server accepts it; the usage numbers are then exact instead of estimated.' },
+    },
+  },
+  hermes: {
+    type: 'object', required: ['baseUrl'],
+    properties: {
+      baseUrl: url('Base URL', 'The Hermes API server, for example http://host:8642/v1.'),
+      model: { type: 'string', 'x-label': 'Model', 'x-help': 'Usually hermes-agent.' },
+      apiKey: { type: 'string', 'x-secret': true, 'x-label': 'API key', 'x-help': 'The API server key. Stored encrypted when set here.' },
+      session: { type: 'boolean', 'x-label': 'Hermes keeps its own session', 'x-help': 'On: only the new message is sent and what was typed elsewhere is read back into the chat. Needs the agent set to history: none.' },
+      pageSize: { type: 'number', 'x-label': 'Read-back page size', 'x-help': 'Messages per page when reading a session back (1 to 1000).' },
+    },
+  },
+  'agent-zero': {
+    type: 'object', required: ['baseUrl', 'username', 'password'],
+    properties: {
+      baseUrl: url('Base URL', 'Agent Zero web address, for example http://host:50080.'),
+      username: { type: 'string', 'x-secret': true, 'x-label': 'Username', 'x-help': 'The web UI login. Stored encrypted when set here.' },
+      password: { type: 'string', 'x-secret': true, 'x-label': 'Password', 'x-help': 'The web UI password. Stored encrypted when set here.' },
+      pollMs: { type: 'number', 'x-label': 'Poll interval (ms)', 'x-help': 'How often the log is read while a run is open. Default 700.', default: 700 },
+      maxSeconds: { type: 'number', 'x-label': 'Longest run (seconds)', 'x-help': 'A run open longer than this is ended. Default 900.', default: 900 },
+      idleSeconds: { type: 'number', 'x-label': 'Idle before closing (seconds)', 'x-help': 'Agent Zero idle this long without a finish marker closes the run. Default 3.', default: 3 },
+      notTakenSeconds: { type: 'number', 'x-label': 'Message not taken after (seconds)', 'x-help': 'Agent Zero idle and showing no new message this long means it did not take the message. Default 8.', default: 8 },
+    },
+  },
+  openclaw: {
+    type: 'object',
+    properties: {
+      url: url('Gateway WebSocket', 'ws://host:port of the OpenClaw gateway. Leave empty to use the OpenAI-compatible fallback below (final text only).'),
+      baseUrl: url('OpenAI-compatible fallback URL', 'Used only when no gateway WebSocket is set.'),
+      model: { type: 'string', 'x-label': 'Model (fallback)', 'x-help': 'The model name for the fallback route.' },
+      token: { type: 'string', 'x-secret': true, 'x-label': 'Gateway token', 'x-help': 'The gateway shared token. Stored encrypted when set here.' },
+      password: { type: 'string', 'x-secret': true, 'x-label': 'Gateway password', 'x-help': 'Instead of a token. Stored encrypted when set here.' },
+      apiKey: { type: 'string', 'x-secret': true, 'x-label': 'API key (fallback)', 'x-help': 'Bearer token for the fallback route.' },
+      agentId: { type: 'string', 'x-label': 'OpenClaw agent', 'x-help': 'Which OpenClaw agent answers, for example main.' },
+      sessionPrefix: { type: 'string', 'x-label': 'Session prefix', 'x-help': 'Hub chats become sessions named prefix + chat id. Default hub-.', default: 'hub-' },
+      maxSeconds: { type: 'number', 'x-label': 'Longest run (seconds)', 'x-help': 'Default 900.', default: 900 },
+      finalGraceMs: { type: 'number', 'x-label': 'Wait for the final reply (ms)', 'x-help': 'A run whose lifecycle ended but sent no final chat event is closed with its terminal reply after this long. Default 8000.', default: 8000 },
+      device: { type: 'boolean', 'x-label': 'Send a device identity', 'x-help': 'On by default: the gateway grants read access only to a paired device (openclaw devices approve).', default: true },
+      clientId: { type: 'string', 'x-label': 'Client id', 'x-help': 'The identity the gateway checks against its list. Default cli.' },
+      clientMode: { type: 'string', 'x-label': 'Client mode', 'x-help': 'Default cli.' },
+    },
+  },
+  demo: {
+    type: 'object',
+    properties: {
+      delayMs: { type: 'number', 'x-label': 'Delay between chunks (ms)', 'x-help': 'How fast the canned answers stream. Default 18.', default: 18 },
+    },
+  },
+};

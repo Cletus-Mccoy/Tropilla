@@ -1,6 +1,6 @@
 # Connectors: a modular design, per-user keys, and CLI agents
 
-Status: **steps 1 and 2 of 10 built (0.11.0, 0.11.1)** (the manifest, the context, the directory loader, capability declarations for the built-ins, the conformance kit with the canary-secret check, which found and fixed three secret leaks in the built-ins; the schema-driven Settings form, the secret precedence rules, per-user isolation and the CLI agents are still proposals). **Guide for writing a connector: [WRITING-A-CONNECTOR.md](WRITING-A-CONNECTOR.md).** It is the design behind two roadmap items: *Multi-user with per-user keys and connectors* and *Modular connectors* ([ROADMAP.md](ROADMAP.md)). It builds on [AUTH.md](AUTH.md) (stages 2 and 3) and on what the built-in connectors already do ([SYNC.md](SYNC.md), [STATS.md](STATS.md)).
+Status: **steps 1 to 3 of 10 built (0.11.0 to 0.11.2)** (the manifest, the context, the directory loader, capability declarations for the built-ins, the conformance kit with the canary-secret check, which found and fixed three secret leaks in the built-ins; the schema-driven Settings form with write-only credentials, the secret precedence rules, per-user isolation and the CLI agents are still proposals). **Guide for writing a connector: [WRITING-A-CONNECTOR.md](WRITING-A-CONNECTOR.md).** It is the design behind two roadmap items: *Multi-user with per-user keys and connectors* and *Modular connectors* ([ROADMAP.md](ROADMAP.md)). It builds on [AUTH.md](AUTH.md) (stages 2 and 3) and on what the built-in connectors already do ([SYNC.md](SYNC.md), [STATS.md](STATS.md)).
 
 ## 1. Where we are
 
@@ -123,7 +123,7 @@ Each is a connector like any other: manifest, schema (command, model, permission
 | --- | --- | --- | --- |
 | 1 | Manifest, `ConnectorContext` (secrets, log, state), loader for a mounted directory, `apiVersion` check; port the four built-ins onto it | none | 4 to 5 days |
 | 2 | Conformance kit and the canary-secret check; the four built-ins pass (built, 0.11.1) | 1 | 2 to 3 days |
-| 3 | Config schema validation on the server and the Settings form rendered from it (secret fields write-only, masked hint) | 1 | 3 days |
+| 3 | Config schema validation on the server and the Settings form rendered from it (secret fields write-only, masked hint) (built, 0.11.2) | 1 | 3 days |
 | 4 | Secret store: encryption at rest, the precedence rules, env and secrets-file sources, locked fields, rotation | AUTH stages 2 to 3 (users), 3 | 4 to 5 days |
 | 5 | Per-user isolation of agents, chats, projects, stats and Wrangler usage; admin and user roles; team connectors; the audit log | AUTH stage 3 (the isolation matrix is its first step) | 5 to 7 days |
 | 6 | The runner for CLI agents: container or bwrap, workspace volumes, env allowlist, limits, process-tree kill | 1 | 4 to 5 days |

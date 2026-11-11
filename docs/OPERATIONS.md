@@ -57,7 +57,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TROPILLA_TOKEN" https://hub.example
 
 ## The audit log
 
-Settings → Security shows the audit log: who did what and when. It records sign-ins (successful, failed, locked out), refused credentials, API token create and revoke, secrets saved or removed, Wrangler and update-check settings, agent name and color changes, Clear usage, and a stuck-run reset.
+Settings → Security shows the audit log: who did what and when. It records sign-ins (successful, failed, locked out), refused credentials, API token create and revoke, secrets saved or removed, Wrangler and update-check settings, agent name and color changes, agent settings changes (the field names, never a value), Clear usage, and a stuck-run reset.
 
 - **What a row holds:** a time, what happened, how the request was authenticated (`token`, `session`, `api-token`, or `open` when the hub has no token), the client address (the same one the login limiter uses: behind a proxy on a private address, the last `X-Forwarded-For` entry), and a short fact such as `d apiKey` or `ci script, read-only, 30 days`. **Never** a secret, a token, a key, a URL or message text.
 - **Failures fold:** repeated failed sign-ins from one client inside a minute are one row with a count.
@@ -82,6 +82,15 @@ The running version is shown quietly in Settings (and under the sign-in form) an
 - Off for good: `TROPILLA_UPDATE_CHECK=off` in the environment, `TROPILLA_AIRGAPPED=1` (also off), or `"updateCheck": false` in the config. The Settings checkbox then shows as locked.
 - Off by choice: untick **Check for updates** in Settings (saved in the hub; on by default).
 - The source: `updateCheckUrl` in the config. The default is the GitHub Releases "latest" endpoint of the project (`https://api.github.com/repos/cletus-mccoy/tropilla/releases/latest`; until that repository is public the check finds nothing and says nothing). A GitHub Releases answer (`tag_name`, `html_url`, `prerelease`) or a small JSON file you host, `{"version": "1.2.3", "url": "https://.../notes"}`, both work.
+
+## Editing an agent from the page
+
+Settings → Connectors → *Settings* on an agent's card edits its options from a form drawn from the connector's schema (`GET /api/connector-types` lists the schemas; `GET` and `PUT /api/agents/<id>/settings` are the API). Two kinds of field:
+
+- **Options** (addresses, model names, limits) are saved in the database as an overlay on `config.json`, which the hub never rewrites; the connector is rebuilt at once. *Reset* on a field, or `null` through the API, removes the edit so the file's value or the default applies again. Back up the data directory and the edits come with it; to move an edit into the file, copy the value across and reset it. An address is checked the way a run checks it (the cloud-metadata range is refused when you save).
+- **Credentials** (API keys, tokens, passwords) are write-only: the form shows whether one is set and where from (stored encrypted, an environment variable, the config file), never the value. Typing one stores it in the encrypted store (see *Secrets*); *Remove* falls back to the environment variable or the config file.
+
+Options the connector's schema does not list stay in `config.json`. Every change is one audit row naming the fields.
 
 ## Secrets
 

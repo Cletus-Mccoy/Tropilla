@@ -139,7 +139,7 @@ test('a connector from a directory runs through the hub: options, secret, user, 
     const t = await (await fetch(`${base}/api/connector-types`)).json() as any;
     assert.equal(t.apiVersion, 1);
     assert.ok(t.types.some((x: any) => x.id === 'hermes' && x.builtin && x.capabilities.includes('readback')));
-    assert.deepEqual(t.types.find((x: any) => x.id === 'echo'), { id: 'echo', name: 'Echo', version: '1.0.0', builtin: false, capabilities: ['stream', 'history-hub'] });
+    assert.deepEqual(t.types.find((x: any) => x.id === 'echo'), { id: 'echo', name: 'Echo', version: '1.0.0', builtin: false, capabilities: ['stream', 'history-hub'], config: schema }, 'the manifest\'s schema comes with it, for the Settings form');
     assert.equal(t.failures.length, 1); assert.equal(t.failures[0].dir, 'broken'); assert.match(t.failures[0].error, /not valid JSON/);
     assert.ok(!JSON.stringify(t).includes(dir), 'the failure shows the folder name, not the path on disk');
     const a = (await (await fetch(`${base}/api/connectors`)).json() as any[])[0];

@@ -8,7 +8,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtinConnectors } from '../connectors/index.ts';
 import { isLoopback, loadConfig, resolveToken, type HubConfig, type ManagerConfig } from '../core/config.ts';
-import { CONNECTOR_API_VERSION, loadConnectorDir, type ConnectorManifest, type LoadFailure } from '../core/connector-api.ts';
+import { CONNECTOR_API_VERSION, loadConnectorDir, type ConfigSchema, type ConnectorManifest, type LoadFailure } from '../core/connector-api.ts';
+import { checkValue, describeFields, missingRequired, otherOptions, secretNames, type SecretState } from '../core/agent-settings.ts';
+import { BUILTIN_SCHEMAS } from '../connectors/schemas.ts';
 import type { Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
 import { makeManager, managerKey, type Manager } from '../core/manager.ts';
@@ -72,11 +74,24 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   // A key typed into the Wrangler form before secrets were encrypted would sit in the settings as plain text: move it.
   try { const m = JSON.parse(store.getSetting('manager') ?? 'null'); if (m && typeof m.apiKey === 'string') { if (m.apiKey) secrets.set('manager.apiKey', m.apiKey); delete m.apiKey; store.setSetting('manager', JSON.stringify(m)); } } catch { /* not JSON: leave it */ }
   for (const a of cfg.agents) for (const [k, v] of Object.entries(a.options ?? {})) if (AGENT_SECRET_FIELDS.includes(k) && typeof v === 'string' && v) console.warn(`[tropilla] agent ${a.id}: ${k} is a literal in the config file; use ${k}Env, or set it in the UI so it is stored encrypted.`);
-  /** The agent's options with any UI-set secret laid over the config ones. */
+  /** The config schema of an agent's connector type: a built-in's, or the one in an out-of-tree connector's manifest. Undefined for a connector with none (the older plugin route). */
+  const schemaOf = (a: HubConfig['agents'][number]): ConfigSchema | undefined => loadedManifests[a.type]?.config ?? BUILTIN_SCHEMAS[a.type];
+  /** The credential fields of an agent: the ones its schema marks `x-secret`; without a schema, the usual names. */
+  const secretFieldsOf = (a: HubConfig['agents'][number]): string[] => { const sc = schemaOf(a); return sc ? secretNames(sc) : AGENT_SECRET_FIELDS; };
+  /** Options edited from the page, saved as an overlay on the config file's: `{ agentId: { field: value } }`. */
+  const readOverlay = (): Record<string, Record<string, unknown>> => { try { const j = JSON.parse(store.getSetting('agentOptions') ?? '{}'); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } };
+  const writeOverlay = (all: Record<string, Record<string, unknown>>) => { for (const k of Object.keys(all)) if (!Object.keys(all[k]!).length) delete all[k]; store.setSetting('agentOptions', Object.keys(all).length ? JSON.stringify(all) : null); };
+  /** The agent's options: the config file's, the page's saved edits over them, and any UI-set secret over those. */
   const agentOptions = (a: HubConfig['agents'][number]) => {
-    const o: Record<string, unknown> = { ...a.options };
-    for (const f of AGENT_SECRET_FIELDS) { const v = secrets.tryGet(`agent.${a.id}.${f}`); if (v !== undefined) { o[f] = v; delete o[`${f}Env`]; } }
+    const o: Record<string, unknown> = { ...a.options, ...(readOverlay()[a.id] ?? {}) };
+    for (const f of new Set([...secretFieldsOf(a), ...AGENT_SECRET_FIELDS])) { const v = secrets.tryGet(`agent.${a.id}.${f}`); if (v !== undefined) { o[f] = v; delete o[`${f}Env`]; } }
     return { ...a, options: o };
+  };
+  /** Where a credential of an agent comes from, for the form: never its value. */
+  const secretState = (a: HubConfig['agents'][number], f: string): SecretState => {
+    const stored = secrets.has(`agent.${a.id}.${f}`), o = a.options ?? {}, envName = typeof o[`${f}Env`] === 'string' ? (o[`${f}Env`] as string) : undefined;
+    const set = stored || typeof o[f] === 'string' && !!o[f] || (!!envName && !!process.env[envName]);
+    return { set, source: stored ? 'stored' : envName ? 'env' : typeof o[f] === 'string' && o[f] ? 'config' : 'none', hint: secrets.hint(`agent.${a.id}.${f}`) ?? null, ...(envName && !stored ? { envName } : {}) };
   };
   const connectors = new Map<string, Connector>();
   for (const a of cfg.agents) {
@@ -532,12 +547,9 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const a = cfg.agents.find((x) => x.id === asec[1]); if (!a) return json(res, 404, { error: 'unknown agent' });
         const field = asec[2];
         if (!field && req.method === 'GET') { // names and masked hints only; a value never leaves the hub
-          return json(res, 200, { fields: AGENT_SECRET_FIELDS.map((f) => {
-            const stored = secrets.has(`agent.${a.id}.${f}`), o = a.options ?? {};
-            return { field: f, set: stored || typeof o[f] === 'string' || (typeof o[`${f}Env`] === 'string' && !!process.env[o[`${f}Env`] as string]), source: stored ? 'stored' : typeof o[`${f}Env`] === 'string' ? 'env' : typeof o[f] === 'string' ? 'config' : 'none', hint: secrets.hint(`agent.${a.id}.${f}`) ?? null };
-          }) });
+          return json(res, 200, { fields: secretFieldsOf(a).map((f) => ({ field: f, ...secretState(a, f) })) });
         }
-        if (field && AGENT_SECRET_FIELDS.includes(field) && (req.method === 'PUT' || req.method === 'DELETE')) {
+        if (field && secretFieldsOf(a).includes(field) && (req.method === 'PUT' || req.method === 'DELETE')) {
           if (req.method === 'PUT') {
             const { value } = await readBody(req);
             if (typeof value !== 'string' || !value || value.length > 4096) return json(res, 400, { error: 'value must be a non-empty string of at most 4096 characters' });
@@ -548,6 +560,36 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           return json(res, 200, { field, set: secrets.has(`agent.${a.id}.${field}`), hint: secrets.hint(`agent.${a.id}.${field}`) ?? null });
         }
         return json(res, 404, { error: 'not found' });
+      }
+      const aset = path.match(/^\/api\/agents\/([\w-]+)\/settings$/);
+      if (aset && (req.method === 'GET' || req.method === 'PUT')) {
+        const a = cfg.agents.find((x) => x.id === aset[1]); if (!a) return json(res, 404, { error: 'unknown agent' });
+        const schema = schemaOf(a);
+        if (!schema) return json(res, 200, { agentId: a.id, type: a.type, schema: false, fields: [], other: Object.keys(a.options ?? {}).sort() }); // the older plugin route: no schema, nothing to draw
+        const view = () => ({ agentId: a.id, type: a.type, schema: true, fields: describeFields(schema, a.options ?? {}, readOverlay()[a.id] ?? {}, (f) => secretState(a, f)), other: otherOptions(schema, a.options ?? {}) });
+        if (req.method === 'GET') return json(res, 200, view());
+        const body = await readBody(req);
+        const changes = body?.options;
+        if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) return json(res, 400, { error: 'options must be an object with at least one field' });
+        const next: Record<string, unknown> = {}, errors: Record<string, string> = {};
+        for (const [name, v] of Object.entries(changes as Record<string, unknown>)) {
+          const f = Object.hasOwn(schema.properties, name) ? schema.properties[name] : undefined; // own fields only: "constructor" is not a setting
+          if (!f) { errors[name] = `"${name}" is not a setting of this connector`; continue; }
+          const c = await checkValue(name, f, v);
+          if (!c.ok) errors[name] = c.error; else next[name] = c.value;
+        }
+        if (Object.keys(errors).length) return json(res, 400, { error: Object.values(errors)[0], errors });
+        const all = readOverlay(), before = { ...(all[a.id] ?? {}) }, mine = { ...before };
+        for (const [k, v] of Object.entries(next)) { if (v === null) delete mine[k]; else mine[k] = v; }
+        const effective = { ...(a.options ?? {}), ...mine };
+        const missing = missingRequired(schema, effective, (f) => secretState(a, f).set);
+        if (missing.length) return json(res, 400, { error: `${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} required`, errors: Object.fromEntries(missing.map((m) => [m, 'required'])) });
+        all[a.id] = mine; writeOverlay(all);
+        const make = factories[a.type]!, old = connectors.get(a.id);
+        try { connectors.set(a.id, make(agentOptions(a))); old?.close?.(); } // the connector is rebuilt with the new options now; one that refuses them leaves everything as it was
+        catch (e) { all[a.id] = before; writeOverlay(all); return json(res, 400, { error: redact(String((e as Error).message ?? e)) }); }
+        audit('agent_settings_changed', req, who, `${a.id}: ${Object.keys(next).join(', ')}`); // names only: a value may be an address with credentials
+        return json(res, 200, view());
       }
       const ap = path.match(/^\/api\/agents\/([\w-]+)\/prefs$/);
       if (ap && req.method === 'PUT') {
@@ -738,12 +780,12 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (req.method === 'GET' && path === '/api/connector-types') return json(res, 200, {
         apiVersion: CONNECTOR_API_VERSION,
         types: [
-          ...Object.keys(BUILTIN_CAPABILITIES).map((id) => ({ id, name: CONNECTOR_INFO[id]?.label ?? id, builtin: true, capabilities: BUILTIN_CAPABILITIES[id] })),
-          ...Object.values(loadedManifests).map((m) => ({ id: m.id, name: m.name, version: m.version, builtin: false, capabilities: m.capabilities })),
+          ...Object.keys(BUILTIN_CAPABILITIES).map((id) => ({ id, name: CONNECTOR_INFO[id]?.label ?? id, builtin: true, capabilities: BUILTIN_CAPABILITIES[id], ...(BUILTIN_SCHEMAS[id] ? { config: BUILTIN_SCHEMAS[id] } : {}) })),
+          ...Object.values(loadedManifests).map((m) => ({ id: m.id, name: m.name, version: m.version, builtin: false, capabilities: m.capabilities, ...(m.config ? { config: m.config } : {}) })),
         ],
         failures: connectorFailures.map((f) => ({ id: f.id, dir: f.dir.split(/[\\/]/).slice(-1)[0], error: f.error })), // the folder name, not the path
       });
-      if (req.method === 'GET' && path === '/api/connectors') return json(res, 200, cfg.agents.map((a) => describeAgent(a, loadedManifests)));
+      if (req.method === 'GET' && path === '/api/connectors') return json(res, 200, cfg.agents.map((a) => describeAgent(agentOptions(a), loadedManifests))); // the options in force: the config file's, the page's edits over them, a stored credential counted as set (describeAgent only ever reports that, never the value)
       const chk = path.match(/^\/api\/connectors\/([\w-]+)\/check$/);
       if (req.method === 'GET' && chk) {
         const agent = cfg.agents.find((a) => a.id === chk[1]);

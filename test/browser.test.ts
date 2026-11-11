@@ -102,4 +102,4 @@ async function runBrowser(o: { width: number; height: number; hash?: string; min
 const skip = !chrome && !required ? 'no Chrome or Chromium (set CHROME_BIN)' : false;
 test('browser: sign in, chat with the demo agent, switch, search, projects, scroll controls, stop, settings', { skip, timeout: 240_000 }, () => runBrowser({ width: 1280, height: 900, minSteps: 12, delayMs: 8 }));
 test('browser: on a phone-sized window the New chat button is level with the composer and nothing overlaps', { skip, timeout: 150_000 }, () => runBrowser({ width: 500, height: 800, hash: 'scenario=layout', minSteps: 2 }));
-test('browser: a chat whose run was left open by a restart is closed on opening and Send is enabled while the agent is idle', { skip, timeout: 150_000 }, () => runBrowser({ width: 1100, height: 800, hash: 'scenario=stuck', minSteps: 3, stuck: true }));
+test('browser: a chat whose run was left open by a restart is closed on opening and Send is enabled while the agent is idle', { skip, timeout: 150_000 }, () => runBrowser({ width: 1100, height: 800, hash: 'scenario=stuck', minSteps: 4, stuck: true }));

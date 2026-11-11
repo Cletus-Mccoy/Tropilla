@@ -86,6 +86,10 @@ export default {
 
 `run` receives `userId` too: the user the run is for (`owner` until there are accounts). Pass it to `ctx.secret`, so per-user keys will work with no change to your connector.
 
+### The Settings form comes from your schema
+
+Settings → Connectors → *Settings* draws one control per field of the `config` schema, so a connector with a schema needs no UI code: `x-label` and `x-help` become the label and the help text, `enum` becomes a choice, `default` the placeholder and the value shown when nothing is set, `required` the asterisk and a refusal to save an empty value. A field with `x-secret` is a **credential** and is write-only: the form shows whether it is set and where from, never the value; the value you type goes to the encrypted store and your connector reads it with `ctx.secret(name)`. A credential can have any name (`accessKey`, `token`), as long as the schema declares it `x-secret`. Edits to the other fields are saved as an overlay on `config.json` (which the hub never rewrites) and the connector is created again with the new `ctx.options`: **throw from `create` with a plain sentence when an option combination is not supported** and the form shows it and keeps the old settings. Options your schema does not list stay in `config.json`.
+
 ## 4. Rules
 
 - Do not emit `RUN_STARTED` / `RUN_FINISHED`; throw to fail (the hub emits `RUN_ERROR`).

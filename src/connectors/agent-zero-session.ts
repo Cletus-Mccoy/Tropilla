@@ -3,6 +3,7 @@
 // Kept separate from the connector so tools/capture-a0.ts can reuse it.
 
 import { guardedFetch } from '../core/netguard.ts';
+import { scrub } from '../core/redact.ts';
 
 export type A0Options = { baseUrl: string; username: string; password: string };
 
@@ -13,6 +14,11 @@ export class A0Session {
 
   constructor(o: A0Options) {
     this.o = o;
+  }
+
+  /** Text that may be shown: the login, the session cookies and the CSRF token (which an upstream error can echo back) are blanked out. */
+  private clean(text: string): string {
+    return scrub(text, [this.o.username, this.o.password, this.csrf, ...this.cookies.values()]);
   }
 
   private cookieHeader(): string {
@@ -61,7 +67,7 @@ export class A0Session {
         await this.login(signal);
         continue;
       }
-      if (!res.ok) throw new Error(`agent-zero ${name}: ${res.status} ${(await res.text()).slice(0, 200)}`);
+      if (!res.ok) throw new Error(this.clean(`agent-zero ${name}: ${res.status} ${(await res.text()).slice(0, 200)}`));
       return res.json();
     }
     throw new Error(`agent-zero ${name}: session could not be re-established`);

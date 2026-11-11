@@ -3,6 +3,7 @@ import { secret } from '../core/config.ts';
 import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { assertUrlAllowed } from '../core/netguard.ts';
+import { safeUrlText, scrub } from '../core/redact.ts';
 import { makeOpenaiCompat } from './openai-compat.ts';
 import { loadOrCreateIdentity, signDevice, type DeviceIdentity } from './openclaw-device.ts';
 import { contentText, rowsToTurns } from './transcript-util.ts';
@@ -72,7 +73,7 @@ export class GatewayClient {
       const fail = (e: Error) => { try { ws.close(); } catch { /* already closed */ } reject(e); };
       const timeout = setTimeout(() => fail(new GatewayError('TIMEOUT', 'the OpenClaw gateway did not complete the handshake in time')), this.o.timeoutMs ?? 15_000);
       signal?.addEventListener('abort', () => fail(new Error('cancelled')), { once: true });
-      ws.onerror = () => fail(new GatewayError('UNREACHABLE', `could not reach the OpenClaw gateway at ${this.o.url}: check the URL and that it is running`));
+      ws.onerror = () => fail(new GatewayError('UNREACHABLE', `could not reach the OpenClaw gateway at ${safeUrlText(this.o.url)}: check the URL and that it is running`));
       ws.onclose = () => { this.dropAll(new GatewayError('CLOSED', 'the OpenClaw gateway connection closed')); };
       ws.onmessage = async (m) => {
         let f: any; try { f = JSON.parse(String(m.data)); } catch { return; }
@@ -97,14 +98,17 @@ export class GatewayClient {
           clearTimeout(timeout);
           if (f.ok) { resolve(); return; }
           const e = f.error ?? {};
-          fail(new GatewayError(String(e.code ?? 'ERROR'), explain(e)));
+          fail(new GatewayError(String(e.code ?? 'ERROR'), this.clean(explain(e))));
           return;
         }
-        if (f.type === 'res') { const p = this.pending.get(f.id); if (p) { this.pending.delete(f.id); clearTimeout(p.timer); f.ok ? p.resolve(f.payload) : p.reject(new GatewayError(String(f.error?.code ?? 'ERROR'), explain(f.error ?? {}), f.error?.details)); } return; }
+        if (f.type === 'res') { const p = this.pending.get(f.id); if (p) { this.pending.delete(f.id); clearTimeout(p.timer); f.ok ? p.resolve(f.payload) : p.reject(new GatewayError(String(f.error?.code ?? 'ERROR'), this.clean(explain(f.error ?? {})), f.error?.details)); } return; }
         if (f.type === 'event') for (const l of this.listeners) l(String(f.event), f.payload);
       };
     }
   }
+
+  /** Text that may be shown: the gateway's shared secret and password are blanked out of anything the gateway sent back. */
+  clean(text: string): string { return scrub(text, [this.o.token, this.o.password]); }
 
   private dropAll(e: Error) { for (const [id, p] of this.pending) { clearTimeout(p.timer); p.reject(e); this.pending.delete(id); } this.subscribed.clear(); }
 
@@ -258,7 +262,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
             yield* close();
             return;
           } else if (p.state === 'aborted') throw new Error('cancelled');
-          else if (p.state === 'error') throw new Error(String(p.errorMessage ?? p.error ?? 'the OpenClaw gateway reported an error'));
+          else if (p.state === 'error') throw new Error(client.clean(String(p.errorMessage ?? p.error ?? 'the OpenClaw gateway reported an error')));
         }
       } finally { off(); }
     },

@@ -1,6 +1,6 @@
 # Connectors: a modular design, per-user keys, and CLI agents
 
-Status: **steps 1 of 10 built in 0.11.0** (the manifest, the context, the directory loader, capability declarations for the built-ins; the conformance kit, the schema-driven Settings form, the secret precedence rules, per-user isolation and the CLI agents are still proposals). **Guide for writing a connector: [WRITING-A-CONNECTOR.md](WRITING-A-CONNECTOR.md).** It is the design behind two roadmap items: *Multi-user with per-user keys and connectors* and *Modular connectors* ([ROADMAP.md](ROADMAP.md)). It builds on [AUTH.md](AUTH.md) (stages 2 and 3) and on what the built-in connectors already do ([SYNC.md](SYNC.md), [STATS.md](STATS.md)).
+Status: **steps 1 and 2 of 10 built (0.11.0, 0.11.1)** (the manifest, the context, the directory loader, capability declarations for the built-ins, the conformance kit with the canary-secret check, which found and fixed three secret leaks in the built-ins; the schema-driven Settings form, the secret precedence rules, per-user isolation and the CLI agents are still proposals). **Guide for writing a connector: [WRITING-A-CONNECTOR.md](WRITING-A-CONNECTOR.md).** It is the design behind two roadmap items: *Multi-user with per-user keys and connectors* and *Modular connectors* ([ROADMAP.md](ROADMAP.md)). It builds on [AUTH.md](AUTH.md) (stages 2 and 3) and on what the built-in connectors already do ([SYNC.md](SYNC.md), [STATS.md](STATS.md)).
 
 ## 1. Where we are
 
@@ -86,6 +86,8 @@ So: `locked admin value` > `user's own value` > `admin default` > `none` (the co
 
 ## 6. The conformance kit
 
+**Built in 0.11.1** as `src/core/conformance.ts` (plain code, no framework) plus `npm run conformance -- <dir> <id>`; the built-ins pass it in `test/conformance.test.ts`. What was built differs from the first sketch below in two ways: the harness plants the canaries and the connector author supplies fake backends as scenarios (a failing agent that echoes the request back is the scenario that catches leaks), and `stop` idempotence, the `usage` integer check and the `readback` reconciler check are not in the kit yet (readback is exercised, a transcript that fails must not leak). The original sketch:
+
 One test file that every connector must pass (`connector-kit`), run against the connector with a fake backend the connector author provides (a small server or a recorded fixture, as for Agent Zero and Hermes today). It checks: the manifest and schema are valid and match the exported capabilities; `run()` never yields `RUN_STARTED` or `RUN_FINISHED` (the hub does), yields only well-formed events, and ends or throws; aborting the signal ends the run within a second; `stop` is idempotent; with `readback`, `transcript()` returns turns the reconciler can match with no duplicates and reports a missing session as `exists: false`; with `tools`, every `TOOL_CALL_START` is closed; with `usage`, the numbers are integers; and a **secrets check**: the kit runs the connector with a canary secret and fails if the canary appears in any event, log line or thrown message. The four built-ins are ported onto the interface first and pass the kit, which proves it before any new connector depends on it.
 
 ## 7. Loading connectors without rebuilding the image
@@ -120,7 +122,7 @@ Each is a connector like any other: manifest, schema (command, model, permission
 | # | Step | Depends on | Effort |
 | --- | --- | --- | --- |
 | 1 | Manifest, `ConnectorContext` (secrets, log, state), loader for a mounted directory, `apiVersion` check; port the four built-ins onto it | none | 4 to 5 days |
-| 2 | Conformance kit and the canary-secret check; the four built-ins pass | 1 | 2 to 3 days |
+| 2 | Conformance kit and the canary-secret check; the four built-ins pass (built, 0.11.1) | 1 | 2 to 3 days |
 | 3 | Config schema validation on the server and the Settings form rendered from it (secret fields write-only, masked hint) | 1 | 3 days |
 | 4 | Secret store: encryption at rest, the precedence rules, env and secrets-file sources, locked fields, rotation | AUTH stages 2 to 3 (users), 3 | 4 to 5 days |
 | 5 | Per-user isolation of agents, chats, projects, stats and Wrangler usage; admin and user roles; team connectors; the audit log | AUTH stage 3 (the isolation matrix is its first step) | 5 to 7 days |

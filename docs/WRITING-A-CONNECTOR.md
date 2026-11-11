@@ -94,7 +94,47 @@ export default {
 - Anything you cannot map goes out as `RAW`, so nothing is silently lost.
 - Declare only the capabilities you implement: `stop`, `nudge` and `readback` mean the methods exist.
 - Record a real stream with `npm run capture`, review it, and keep it in `fixtures/` as a regression test.
+- Pass the conformance kit (section 5) before you share a connector.
 
-## 5. Without a directory: the older plugin route
+## 5. Conformance: prove it behaves
+
+The hub ships a conformance kit, the same checks the built-in connectors pass (`src/core/conformance.ts`; it has no dependencies and works with any test runner). It checks that your connector:
+
+- yields only known events with their fields, never `RUN_STARTED` / `RUN_FINISHED` / `RUN_ERROR`, and closes every message and tool call it opens before a successful run ends;
+- ends within a short time when the signal aborts, even if the agent says nothing;
+- **throws, with a message,** when the agent fails (a failure that ends in a clean finish is a bug);
+- declares exactly the capabilities it implements (`stop`, `nudge`, `readback`);
+- **never leaks a secret.** The harness plants distinctive values (canaries) where your connector reads its credentials, runs failing scenarios in which the fake agent *echoes the request back* (as a debug proxy or a careless API does), and fails the connector if a canary shows up, as is, URL-encoded or base64, in an event, the error, the log or a file it wrote. Scrub what you are about to say: `scrub(text, [secrets])` and `safeUrlText(url)` are in `src/core/redact.ts`, and `ctx.log` does it for you.
+
+Run it against a connector directory:
+
+```
+npm run conformance -- ./connectors my-agent
+```
+
+The scenarios live in `conformance.mjs` next to `connector.json`: a function that returns the canaries and a list of scenarios, each starting a fake backend of yours.
+
+```js
+// connectors/my-agent/conformance.mjs
+import { createServer } from 'node:http';
+const backend = (handler) => new Promise((ok) => { const s = createServer(handler); s.listen(0, '127.0.0.1', () => ok({ url: `http://127.0.0.1:${s.address().port}`, close: () => { s.closeAllConnections(); s.close(); } })); });
+export default async function ({ canary }) {
+  const key = canary('key');
+  const start = (handler) => async () => { const b = await backend(handler); return { options: { baseUrl: b.url, apiKey: key }, stop: b.close }; };
+  return {
+    canaries: [key],
+    scenarios: [
+      { name: 'a normal answer', expect: 'finish', start: start((q, r) => r.end('hello')) },
+      { name: 'the agent refuses and echoes the request', expect: 'fail', start: start((q, r) => { r.writeHead(401); r.end(JSON.stringify(q.headers)); }) },
+      { name: 'silent agent, cancelled', expect: 'cancel', cancelAfterEvents: 0, start: start(() => undefined) },
+    ],
+  };
+}
+```
+
+`options` may carry a secret as the field or as `<field>Env` with the value in `env`. Without a `conformance.mjs` only the declaration is checked, and the run says so. From a test of your own, call `runConformance({ type, capabilities, canaries, scenarios, logs })` and `formatReport(report)` directly. Exit code 0 means it conforms, 1 that it does not, 2 that it could not run. A report never prints a canary.
+
+## 6. Without a directory: the older plugin route
+
 
 A module listed in the config's `plugins` that exports `connectors: Record<string, ConnectorFactory>` still works (a factory is `(agent) => Connector`, with the options read through `secret()` in `src/core/config.ts`). Such a connector has no manifest, so it declares no capabilities and no schema; prefer the directory route.

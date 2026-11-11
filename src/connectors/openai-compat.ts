@@ -3,6 +3,7 @@ import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core
 import { secret } from '../core/config.ts';
 import { guardedFetch } from '../core/netguard.ts';
 import type { HubEventBody } from '../core/events.ts';
+import { scrub } from '../core/redact.ts';
 import { readSse, type SseMessage } from '../core/sse.ts';
 
 /**
@@ -31,6 +32,9 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
   const model = String(o.model ?? agent.id);
   if (!baseUrl) throw new Error(`agent ${agent.id}: options.baseUrl is required`);
   const apiKey = secret(o, 'apiKey');
+  // What an upstream error may echo back (the request headers): the key and every configured header value never leave in an error message.
+  const held = [apiKey, ...Object.values((o.headers as Record<string, unknown> | undefined) ?? {}).map((v) => (typeof v === 'string' ? v : undefined))];
+  const clean = (text: string) => scrub(text, held);
 
   return {
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
@@ -51,7 +55,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
         body: JSON.stringify({ model, messages, stream: true, ...(o.streamUsage === true ? { stream_options: { include_usage: true } } : {}) }),
       });
       if (!res.ok || !res.body) {
-        throw new Error(`upstream ${res.status}: ${(await res.text()).slice(0, 300)}`);
+        throw new Error(clean(`upstream ${res.status}: ${(await res.text()).slice(0, 300)}`));
       }
 
       const messageId = `${input.runId}-m`;
@@ -77,7 +81,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
           // The server reports a failure inside the stream (HTTP 200 already sent): this is a failed run, not output.
           if (textOpen) { yield { type: 'TEXT_MESSAGE_END', messageId }; textOpen = false; }
           const e = chunk.error;
-          throw new Error(typeof e === 'string' ? e : `${e.type ?? 'error'}: ${e.message ?? JSON.stringify(e)}`);
+          throw new Error(clean(typeof e === 'string' ? e : `${e.type ?? 'error'}: ${e.message ?? JSON.stringify(e)}`));
         }
         if (chunk.usage && typeof chunk.usage === 'object') yield { type: 'CUSTOM', name: 'usage', value: chunk.usage }; // with or without a delta in the same chunk
         const delta = chunk.choices?.[0]?.delta;

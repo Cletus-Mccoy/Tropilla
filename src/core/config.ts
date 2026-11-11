@@ -16,6 +16,8 @@ export type HubConfig = {
   /** A hub run younger than this (ms, default 15000) is never closed because the agent looks idle: the agent may not have started yet. */
   staleRunMs?: number;
   agents: AgentConfig[];
+  /** A directory of out-of-tree connectors (each `<dir>/<name>/connector.json` plus its module), loaded at start without rebuilding the image; TROPILLA_CONNECTORS_DIR does the same. A broken one is reported in Settings → Connectors and skipped. */
+  connectorsDir?: string;
   /** Origins (https://hub.example.com) allowed to make state-changing requests besides the one in the Host header, for proxies that rewrite Host. */
   allowedOrigins?: string[];
   /** false turns the update check off for good (the UI cannot turn it on); the URL it reads, a GitHub Releases "latest" answer or `{version, url}` JSON. */
@@ -82,6 +84,7 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
   // TROPILLA_ALLOWED_ORIGINS: comma-separated origins or hosts, added to the config's allowedOrigins (Docker users have no config edit at hand).
   const extraOrigins = (envVar(env, 'ALLOWED_ORIGINS') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   if (extraOrigins.length) cfg.allowedOrigins = [...(cfg.allowedOrigins ?? []), ...extraOrigins];
+  const cdir = envVar(env, 'CONNECTORS_DIR'); if (cdir) cfg.connectorsDir = cdir;
   if (cfg.manager && cfg.manager.enabled !== false && (!cfg.manager.baseUrl || !cfg.manager.model)) throw new Error('manager needs baseUrl and model');
   const ids = new Set<string>();
   for (const a of cfg.agents) {

@@ -1751,6 +1751,12 @@ function appearance(c) {
 async function renderConnectors() {
   const list = $('connlist'); list.replaceChildren(el('div', 'sub', 'Loading…'));
   const r = await api('/api/connectors'); list.replaceChildren(); if (!r.ok) return list.append(el('div', 'err', 'Could not load connectors'));
+  const types = await api('/api/connector-types').then((x) => (x.ok ? x.json() : { failures: [] })).catch(() => ({ failures: [] }));
+  if (types.failures.length) { // a connector from the connectors directory that did not load: say which and why, once, at the top
+    const box = el('div', 'cn'); box.append(el('h3', '', 'Connectors that did not load'));
+    for (const f of types.failures) box.append(el('div', 'err', `${f.id ? f.id + ' (' + f.dir + ')' : f.dir}: ${f.error}`));
+    list.append(box);
+  }
   for (const c of await r.json()) {
     const card = el('div', 'cn'); const hd = el('div', 'hd'); const t = el('div');
     t.append(el('h3', '', c.name), el('div', 'sub', `${c.label} · id ${c.id} · type ${c.type}`));

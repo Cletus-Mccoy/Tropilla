@@ -14,6 +14,8 @@ export type RunInput = {
   /** Prior turns, oldest first. Empty when the agent keeps its own session. */
   history: ChatTurn[];
   signal: AbortSignal;
+  /** The user the run is for. The hub always sets it ("owner" until there are accounts); connectors ask `ctx.secret(name, userId)` for that user's key. */
+  userId?: string;
 };
 
 /**

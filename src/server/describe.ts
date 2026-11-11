@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { Capability, ConnectorManifest } from '../core/connector-api.ts';
 import type { AgentConfig } from '../core/connector.ts';
 import { guardedFetch } from '../core/netguard.ts';
 
@@ -30,6 +31,25 @@ export const CONNECTOR_INFO: Record<string, { label: string; streams: string[]; 
   },
 };
 
+/** What each built-in connector declares (the manifest of a connector that ships inside the hub). */
+export const BUILTIN_CAPABILITIES: Record<string, Capability[]> = {
+  'openai-compat': ['stream', 'reasoning', 'tools', 'usage', 'history-hub'],
+  hermes: ['stream', 'reasoning', 'tools', 'usage', 'sessions', 'readback'],
+  'agent-zero': ['stream', 'reasoning', 'tools', 'stop', 'nudge', 'sessions', 'readback', 'history-agent'],
+  openclaw: ['stream', 'tools', 'usage', 'stop', 'sessions', 'readback'],
+  demo: ['stream', 'reasoning', 'tools', 'stop', 'nudge', 'history-hub'],
+};
+
+/** What a capability list means in the words of the Connectors card. */
+export function streamsOf(caps: Capability[]): string[] {
+  const s: string[] = [];
+  if (caps.includes('stream')) s.push('text'); else s.push('the answer at the end');
+  if (caps.includes('reasoning')) s.push('reasoning');
+  if (caps.includes('tools')) s.push('tool calls');
+  if (caps.includes('usage')) s.push('usage');
+  return s;
+}
+
 const SECRET_KEY = /(key|token|secret|password|passwd|user(name)?|auth|cookie|bearer)/i;
 
 /** Strip credentials and query strings from a URL so it is safe to show. */
@@ -44,8 +64,10 @@ export function safeUrl(value: unknown): string | undefined {
 }
 
 /** Settings that are safe to display. Anything that could be a credential is reported as set/unset only. */
-export function describeAgent(a: AgentConfig) {
-  const info = CONNECTOR_INFO[a.type] ?? { label: a.type, streams: ['whatever this connector emits'] };
+export function describeAgent(a: AgentConfig, loaded: Record<string, ConnectorManifest> = {}) {
+  const m = loaded[a.type];
+  const info = CONNECTOR_INFO[a.type] ?? (m ? { label: `${m.name} (${m.version})`, streams: streamsOf(m.capabilities) } : { label: a.type, streams: ['whatever this connector emits'] });
+  const capabilities = BUILTIN_CAPABILITIES[a.type] ?? m?.capabilities ?? [];
   const settings: Record<string, string | number | boolean> = {};
   const credentials: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(a.options ?? {})) {
@@ -61,6 +83,8 @@ export function describeAgent(a: AgentConfig) {
     type: a.type,
     label: info.label,
     streams: info.streams,
+    capabilities,
+    builtin: a.type in BUILTIN_CAPABILITIES,
     note: info.note,
     history: a.history ?? 'full',
     settings,

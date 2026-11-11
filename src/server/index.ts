@@ -8,11 +8,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtinConnectors } from '../connectors/index.ts';
 import { isLoopback, loadConfig, resolveToken, type HubConfig, type ManagerConfig } from '../core/config.ts';
+import { CONNECTOR_API_VERSION, loadConnectorDir, type ConnectorManifest, type LoadFailure } from '../core/connector-api.ts';
 import type { Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
 import { makeManager, managerKey, type Manager } from '../core/manager.ts';
 import { DEFAULT_RETENTION_DAYS } from './stats.ts';
-import { checkAgent, describeAgent } from './describe.ts';
+import { BUILTIN_CAPABILITIES, CONNECTOR_INFO, checkAgent, describeAgent } from './describe.ts';
 import { PRODUCT_NAME } from '../core/product.ts';
 import { AutoOrganizer, type AutoOptions } from './auto-organize.ts';
 import { Jobs } from './jobs.ts';
@@ -50,6 +51,17 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   for (const spec of (cfg as HubConfig & { plugins?: string[] }).plugins ?? []) {
     const mod = await import(spec);
     Object.assign(factories, mod.connectors);
+  }
+  // Connectors from a directory (connector.json + module): a broken one is reported in Settings → Connectors and skipped, never fatal.
+  const loadedManifests: Record<string, ConnectorManifest> = {};
+  let connectorFailures: LoadFailure[] = [];
+  if (cfg.connectorsDir) {
+    const r = await loadConnectorDir(cfg.connectorsDir, { dataDir: cfg.dataDir, reserved: Object.keys(factories) });
+    Object.assign(factories, r.factories);
+    for (const l of r.loaded) loadedManifests[l.manifest.id] = l.manifest;
+    connectorFailures = r.failures;
+    for (const l of r.loaded) console.log(`[tropilla] connector ${l.manifest.id} ${l.manifest.version} loaded from ${l.dir}`);
+    for (const f of r.failures) console.warn(`[tropilla] connector at ${f.dir} not loaded: ${f.error}`);
   }
   const store = opts.store ?? new Store(cfg.dataDir);
   // Secrets set from the UI live encrypted in the database (AES-256-GCM, master key from TROPILLA_SECRET_KEY, a key file, or a generated file in the data dir).
@@ -233,7 +245,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     };
     push({ type: 'RUN_STARTED' });
     try {
-      for await (const ev of connectors.get(agentId)!.run({ threadId, runId, message, history, signal: ac.signal })) { measure(ev); push(ev); }
+      for await (const ev of connectors.get(agentId)!.run({ threadId, runId, message, history, signal: ac.signal, userId: 'owner' })) { measure(ev); push(ev); }
       finish('ok');
       push({ type: 'RUN_FINISHED' });
     } catch (err) {
@@ -723,7 +735,15 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         });
         return json(res, 200, { q, hits });
       }
-      if (req.method === 'GET' && path === '/api/connectors') return json(res, 200, cfg.agents.map(describeAgent));
+      if (req.method === 'GET' && path === '/api/connector-types') return json(res, 200, {
+        apiVersion: CONNECTOR_API_VERSION,
+        types: [
+          ...Object.keys(BUILTIN_CAPABILITIES).map((id) => ({ id, name: CONNECTOR_INFO[id]?.label ?? id, builtin: true, capabilities: BUILTIN_CAPABILITIES[id] })),
+          ...Object.values(loadedManifests).map((m) => ({ id: m.id, name: m.name, version: m.version, builtin: false, capabilities: m.capabilities })),
+        ],
+        failures: connectorFailures.map((f) => ({ id: f.id, dir: f.dir.split(/[\\/]/).slice(-1)[0], error: f.error })), // the folder name, not the path
+      });
+      if (req.method === 'GET' && path === '/api/connectors') return json(res, 200, cfg.agents.map((a) => describeAgent(a, loadedManifests)));
       const chk = path.match(/^\/api\/connectors\/([\w-]+)\/check$/);
       if (req.method === 'GET' && chk) {
         const agent = cfg.agents.find((a) => a.id === chk[1]);

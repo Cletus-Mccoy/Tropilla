@@ -93,6 +93,10 @@ Keys you enter in the web UI (the Wrangler key, a connector's `apiKey`, `token`,
 - **Rotating the key:** stop the hub, then `TROPILLA_SECRET_KEY=<current> node src/server/secrets-cli.ts rotate --data ./data --out new.key` (or give the new key in `TROPILLA_NEW_SECRET_KEY`). It re-seals every secret in one pass and changes nothing if any value cannot be read; the new key goes to the `--out` file, never to the terminal. Then start the hub with the new key. `secrets-cli.ts status` lists whether every stored secret reads with the current key.
 - A wrong key does not stop the hub: it logs which secrets are unreadable, and those connectors run without them until you enter the values again.
 
+## Connectors from a directory
+
+`TROPILLA_CONNECTORS_DIR` (or `"connectorsDir"` in `config.json`) names a directory of out-of-tree connectors, each `<dir>/<name>/connector.json` plus its module. In Docker, mount it read-only (`- ./connectors:/connectors:ro`) and set the variable to `/connectors`. They load when the hub starts; restart to pick up a change. A connector runs inside the hub process with the hub's permissions, so load only code you have read. One that cannot load (bad manifest, another connector API version, a module that throws, a taken id) is listed under Settings → Connectors → *Connectors that did not load* and in the log, and the rest load. Each agent's private state is kept in `<data dir>/connector-state/` (mode 0600): it is part of the data to back up. How to write one: [WRITING-A-CONNECTOR.md](WRITING-A-CONNECTOR.md).
+
 ## Outbound URLs
 
 The hub refuses to call loopback, private, tailnet (100.64.0.0/10), link-local and cloud-metadata addresses, so a pasted URL cannot be used to reach things behind your firewall. A homelab usually *wants* those targets. Pick one:

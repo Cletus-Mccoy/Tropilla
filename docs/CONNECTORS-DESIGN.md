@@ -1,6 +1,6 @@
 # Connectors: a modular design, per-user keys, and CLI agents
 
-Status: **proposal, nothing built.** It is the design behind two roadmap items: *Multi-user with per-user keys and connectors* and *Modular connectors* ([ROADMAP.md](ROADMAP.md)). It builds on [AUTH.md](AUTH.md) (stages 2 and 3) and on what the built-in connectors already do ([SYNC.md](SYNC.md), [STATS.md](STATS.md)).
+Status: **steps 1 of 10 built in 0.11.0** (the manifest, the context, the directory loader, capability declarations for the built-ins; the conformance kit, the schema-driven Settings form, the secret precedence rules, per-user isolation and the CLI agents are still proposals). **Guide for writing a connector: [WRITING-A-CONNECTOR.md](WRITING-A-CONNECTOR.md).** It is the design behind two roadmap items: *Multi-user with per-user keys and connectors* and *Modular connectors* ([ROADMAP.md](ROADMAP.md)). It builds on [AUTH.md](AUTH.md) (stages 2 and 3) and on what the built-in connectors already do ([SYNC.md](SYNC.md), [STATS.md](STATS.md)).
 
 ## 1. Where we are
 

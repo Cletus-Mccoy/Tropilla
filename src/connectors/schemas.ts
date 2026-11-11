@@ -66,7 +66,7 @@ export const BUILTIN_SCHEMAS: Record<string, ConfigSchema> = {
       model: { type: 'string', 'x-label': 'Model', 'x-help': 'The model id, for example claude-sonnet-5-5, claude-opus-5-5 or claude-haiku-5-5 (see the model list in the Anthropic docs).', default: 'claude-sonnet-5-5' },
       maxTokens: { type: 'number', 'x-label': 'Longest answer (tokens)', 'x-help': 'The most the model may write in one answer. Default 8192.', default: 8192 },
       system: { type: 'string', 'x-label': 'System prompt', 'x-help': 'Optional instructions sent with every request.' },
-      thinkingBudget: { type: 'number', 'x-label': 'Thinking budget (tokens)', 'x-help': '0 turns extended thinking off. Otherwise at least 1024 and below the longest answer; the thinking shows in the Thinking block.', default: 0 },
+      thinkingBudget: { type: 'number', 'x-label': 'Thinking budget (tokens)', 'x-help': '0 turns extended thinking off. Otherwise at least 1024 and below the longest answer; the thinking shows in the Thinking block. Models that no longer take a fixed budget get adaptive thinking instead, with the effort derived from this number.', default: 0 },
       webSearch: { type: 'boolean', 'x-label': 'Allow web search', 'x-help': 'Adds Anthropic\'s web search tool, which Anthropic runs for you (it may cost extra); searches show as tool cards.' },
       webSearchMaxUses: { type: 'number', 'x-label': 'Most searches per answer', 'x-help': 'Default 5.', default: 5 },
       baseUrl: url('Base URL', 'Default https://api.anthropic.com. A gateway that speaks the Messages API (/v1/messages) works too.'),

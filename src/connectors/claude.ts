@@ -51,12 +51,15 @@ export function toMessages(history: { role: 'user' | 'assistant'; text: string }
 }
 
 /** The JSON body of a request: also used by tools/capture-claude.ts so a capture is of exactly what the connector sends. */
-export function buildRequest(o: Record<string, unknown>, messages: Msg[]): Record<string, unknown> {
+export function buildRequest(o: Record<string, unknown>, messages: Msg[], adaptiveThinking = false): Record<string, unknown> {
   const maxTokens = Math.max(1, Math.min(128_000, Number(o.maxTokens ?? 8192)));
   const budget = Number(o.thinkingBudget ?? 0);
   const body: Record<string, unknown> = { model: String(o.model || DEFAULT_MODEL), max_tokens: maxTokens, messages, stream: true };
   if (typeof o.system === 'string' && o.system.trim()) body.system = o.system;
-  if (budget > 0) body.thinking = { type: 'enabled', budget_tokens: Math.max(1024, Math.min(budget, maxTokens - 1)) };
+  if (budget > 0 && adaptiveThinking) { // newer models refuse a fixed budget ('thinking.type.enabled is not supported') and take adaptive thinking with an effort
+    body.thinking = { type: 'adaptive' };
+    body.output_config = { effort: budget >= 8000 ? 'high' : budget >= 3000 ? 'medium' : 'low' };
+  } else if (budget > 0) body.thinking = { type: 'enabled', budget_tokens: Math.max(1024, Math.min(budget, maxTokens - 1)) };
   if (o.webSearch === true) body.tools = [{ type: String(o.webSearchTool || 'web_search_20250305'), name: 'web_search', max_uses: Math.max(1, Number(o.webSearchMaxUses ?? 5)) }];
   return body;
 }
@@ -114,19 +117,21 @@ export const claude: ConnectorFactory = (agent: AgentConfig): Connector => {
       const messages: Msg[] = toMessages(input.history, input.message);
       let promptTokens = 0, completionTokens = 0, cacheRead = 0, cacheWrite = 0, inputOnly = 0, sawUsage = false; // totals over every request of the run
       let seq = 0;
+      let adaptive = false; // set when the API says this model wants adaptive thinking, and kept for the rest of the run
 
       for (let round = 0; ; round++) {
         // 1. the request, retried while nothing has been shown (a 429 or a busy API says so before any output)
         let res: Response | undefined;
         for (let attempt = 0; ; attempt++) {
           try {
-            res = await guardedFetch(url, { method: 'POST', signal: input.signal, headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': API_VERSION }, body: JSON.stringify(buildRequest(o, messages)) });
+            res = await guardedFetch(url, { method: 'POST', signal: input.signal, headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': API_VERSION }, body: JSON.stringify(buildRequest(o, messages, adaptive)) });
           } catch (e) {
             if (input.signal.aborted) throw new Error('cancelled');
             throw new Error(clean(`could not reach Anthropic at ${safeUrlText(base)}: ${(e as Error).message}`));
           }
           if (res.ok && res.body) break;
           const text = await res.text().catch(() => '');
+          if (res.status === 400 && !adaptive && Number(o.thinkingBudget ?? 0) > 0 && /thinking\.type\.enabled/.test(text) && /adaptive/.test(text)) { adaptive = true; attempt--; continue; }
           const retryable = res.status === 429 || res.status === 503 || res.status === 529;
           if (retryable && attempt < maxRetries) {
             const ra = Number(res.headers.get('retry-after'));

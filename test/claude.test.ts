@@ -9,8 +9,8 @@ import type { HubEventBody } from '../src/core/events.ts';
 import { BUILTIN_CAPABILITIES } from '../src/server/describe.ts';
 
 // The fixtures are the documented Messages API stream (https://docs.anthropic.com/en/api/messages-streaming), written out as raw server-sent events.
-// They are NOT live captures (the key for one was not available when they were made): `npm run capture:claude` records a real stream with
-// ANTHROPIC_API_KEY set, and its output can replace them. Every id, signature and encrypted blob in them is made up.
+// The claude-live-* ones ARE live captures (2026-11-11, claude-sonnet-5-5, recorded with `npm run capture:claude`, ids and blobs replaced); the others
+// are NOT: they were written before a key was available. Every id, signature and encrypted blob in them is made up.
 const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}.sse`, import.meta.url), 'utf8');
 
 type Reply = { status?: number; body?: string; headers?: Record<string, string>; sse?: string; hang?: boolean };
@@ -178,4 +178,41 @@ test('through the hub: the run shows in the chat, and the stats hold the exact t
     assert.equal((await call('GET', '/api/connectors')).json[0].label, 'Claude (Anthropic API)');
     assert.ok(!JSON.stringify(await call('GET', '/api/connectors')).includes(KEY));
   } finally { server.closeAllConnections(); server.close(); api.close(); delete process.env.TROPILLA_TEST_CLAUDE_KEY; }
+});
+
+test('live capture, a one-word answer: text and the exact token counts the API reported', async () => {
+  const api = await fakeAnthropic([{ sse: fixture('claude-live-ok') }]);
+  try {
+    const ev = await collect(make({ baseUrl: api.baseUrl }).run(input('Reply with the single word: ok')));
+    assert.deepEqual(types(ev), ['TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'CUSTOM']);
+    assert.equal(text(ev), 'ok');
+    assert.deepEqual(usage(ev), { prompt_tokens: 18, completion_tokens: 4, input_tokens: 18, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+  } finally { api.close(); }
+});
+
+test('live capture, a web search the API ran: one tool card with its result, the cited answer in order, exact usage', async () => {
+  const api = await fakeAnthropic([{ sse: fixture('claude-live-search') }]);
+  try {
+    const ev = await collect(make({ baseUrl: api.baseUrl, webSearch: true }).run(input('Use web search once: what is the current stable version of Node.js?')));
+    const start = ev.filter((e) => e.type === 'TOOL_CALL_START') as any[];
+    assert.equal(start.length, 1); assert.equal(start[0].name, 'web_search');
+    const result = ev.find((e) => e.type === 'TOOL_CALL_RESULT') as any;
+    assert.equal(result.toolCallId, start[0].toolCallId); assert.match(result.content, /https:\/\/en\.wikipedia\.org\/wiki\/Node\.js/);
+    assert.ok(types(ev).indexOf('TOOL_CALL_RESULT') < types(ev).indexOf('TEXT_MESSAGE_START'), 'the search comes before the answer');
+    assert.match(text(ev), /Node\.js release is 26\.13\.0/);
+    assert.deepEqual(usage(ev), { prompt_tokens: 14963, completion_tokens: 142, input_tokens: 14963, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+  } finally { api.close(); }
+});
+
+test('a model that refuses a thinking budget (live 400, 2026-11-11): the run retries once with adaptive thinking and an effort, and keeps it', async () => {
+  const refusal = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: '"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.' } });
+  const api = await fakeAnthropic([{ status: 400, body: refusal }, { sse: fixture('claude-live-ok') }]);
+  try {
+    const ev = await collect(make({ baseUrl: api.baseUrl, thinkingBudget: 2000, maxRetries: 0 }).run(input('hi')));
+    assert.equal(text(ev), 'ok');
+    assert.equal(api.seen.length, 2);
+    assert.equal(api.seen[0]!.body.thinking.type, 'enabled');
+    assert.deepEqual(api.seen[1]!.body.thinking, { type: 'adaptive' });
+    assert.deepEqual(api.seen[1]!.body.output_config, { effort: 'low' });
+  } finally { api.close(); }
 });

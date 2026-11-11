@@ -2,6 +2,12 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.12.1
+
+- **Claude connector, first live run (2026-11-11, `claude-sonnet-5-5`).** A one-word answer streams its text and reports 18 prompt and 4 completion tokens, which the hub stores as exact stats; a cancel ends the run as cancelled with the text so far kept; a web search runs as one tool card with its result and a cited answer. Real streams of the first and the last are now regression fixtures (`fixtures/claude-live-ok.sse`, `fixtures/claude-live-search.sse`, recorded with `npm run capture:claude`, ids and encrypted blobs replaced, no key in them).
+- **Fix: a thinking budget on a model that no longer takes one.** The API answered 400 (`thinking.type.enabled is not supported for this model`). The run now retries once with adaptive thinking and an effort derived from the budget (below 3000 low, below 8000 medium, else high) and keeps it for the rest of the run. The Settings help says so.
+- **Cost note, from the live run:** a single web search put about 15,000 prompt tokens on the request, so searches cost more than a plain turn.
+
 ## 0.12.0
 
 - **Claude connector (`type: "claude"`), with your own API key.** Claude through the Anthropic Messages API, streamed: text in order, **extended thinking** in the Thinking block (`thinkingBudget`), and **tool cards** for every tool block the API sends (`tool_use`, `server_tool_use` and the `*_tool_result` blocks), which today means **Anthropic's web search** (`webSearch: true`): the search arrives with its arguments and a result of `title - url` lines, and citations go out as `RAW` events. Cancel aborts the request. A turn the API **pauses** (`pause_turn`, long server-tool runs) is continued up to `maxContinuations` times by sending the partial content back, as the API documents. The hub resends the conversation each turn (`history-hub`); the Messages API keeps no session.

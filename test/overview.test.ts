@@ -79,8 +79,13 @@ test('the home page: cards with state, last activity and today numbers (replies,
   assert.match(html, /tokens`/); assert.doesNotMatch(html, /\$\{o\.tokPerSec\}/, 'tok/s lives in the Usage tab only');
   assert.match(html, /\['idle', 'Idle'\], \['running', 'Running'\], \['attn', 'Needs attention'\]/);
   assert.match(html, /'replies'\} today/); assert.match(html, /'Last run failed'/); assert.match(html, /'Unreachable'/);
-  assert.match(html, /nb\.onclick = \(e\) => \{ e\.stopPropagation\(\); startChatWith/, 'the New chat button does not also open the last chat');
   assert.doesNotMatch(html, /cb\.checked = true/, 'off by default');
+  // The card is one button that starts a new chat with the agent; the last-activity line is its own link to that chat.
+  assert.match(html, /el\('button', 'hcpick'\)[\s\S]*startChatWith\(a\.id\)/);
+  assert.doesNotMatch(html, /el\('button', 'ghost mini', 'New chat'\)/, 'no New chat button on a card');
+  assert.match(html, /el\('button', 'hcl link'[\s\S]*Open this chat: /);
+  assert.match(html, /button\.hcl\.link \{ position:relative; z-index:1;/, 'the link sits above the card button');
+  assert.match(html, /\.hcpick \{ position:absolute; inset:0;/);
 });
 
 test('/api/activity: runs and new chats land on the timeline with no message text; newest first; the agent filter and paging work', async () => {

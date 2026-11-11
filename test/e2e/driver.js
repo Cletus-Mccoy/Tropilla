@@ -341,7 +341,13 @@
       await waitFor('the agent cards', () => document.querySelectorAll('#homecards .hc').length === document.querySelectorAll('#agent option').length && document.querySelectorAll('#homecards .hc').length > 0);
       const first = document.querySelector('#homecards .hc');
       if (!first.querySelector('.hcs')?.textContent) throw new Error('a card shows no state');
-      if (!first.querySelector('button')) throw new Error('a card has no New chat button');
+      if ([...first.querySelectorAll('button')].some((b) => b.textContent.trim() === 'New chat')) throw new Error('a card still has a New chat button');
+      const pick = first.querySelector('button.hcpick'); if (!pick) throw new Error('a card is not one button that starts a new chat');
+      const fr = first.getBoundingClientRect(), pr = pick.getBoundingClientRect(); if (Math.abs(fr.width - pr.width) > 2 || Math.abs(fr.height - pr.height) > 2) throw new Error('the card button does not cover the whole card');
+      if (!/^Start a new chat with /.test(pick.title)) throw new Error('the card button has no tooltip');
+      // A card with a chat has its last-activity line as a separate link to that chat, above the card button.
+      const lk = document.querySelector('#homecards .hc button.hcl.link'); if (lk) { if (!/^Open this chat: /.test(lk.title)) throw new Error('the last-activity link has no tooltip'); if (getComputedStyle(lk).zIndex === 'auto') throw new Error('the last-activity link sits under the card button'); }
+      const ag0 = first.dataset.agent; $('agent').value = ''; pick.click(); if ($('agent').value !== ag0) throw new Error('clicking a card does not pick that agent for a new chat'); if (location.hash) throw new Error('clicking a card left the new-chat screen');
       if (document.querySelector('.boardsw')) throw new Error('the old Board checkbox is still there');
       if (document.querySelectorAll('.homeseg button').length !== 3) throw new Error('Agents, Board and Timeline are not one segmented control');
       document.querySelector('.homeseg [data-view=board]').click(); await waitFor('the board', () => !!document.querySelector('#homecards.board .bcol'));

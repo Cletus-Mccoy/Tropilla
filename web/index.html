@@ -213,7 +213,10 @@
   .homebar { display:flex; justify-content:flex-start; margin:-6px 0 10px; }
   .hc { display:flex; flex-direction:column; gap:6px; } .hch { display:flex; align-items:center; gap:10px; } .hch .av { margin:0; } .hch small { display:block; } .hcname { min-width:0; flex:1; } .hcname b, .hcname small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .hcs { display:flex; align-items:center; gap:6px; font-size:13px; } .hc.unreachable .hcs, .hc.failed .hcs { color:var(--bad, #c0392b); } .hcd { width:9px; height:9px; border-radius:50%; flex-shrink:0; background:var(--mut); } .hcd.run { background:var(--ok); animation:pulse 1.1s ease-in-out infinite; } .hcd.bad { background:var(--bad, #c0392b); }
-  .hcl { font-size:13px; color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .hcl.mut, .hcn { color:var(--mut); font-size:12px; } .hc .mini { align-self:flex-start; margin-top:2px; }
+  .hcl { font-size:13px; color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .hcl.mut, .hcn { color:var(--mut); font-size:12px; }
+  .hc { position:relative; } .hcpick { position:absolute; inset:0; width:100%; height:100%; border:0; border-radius:inherit; background:transparent; padding:0; cursor:pointer; } .hc:focus-within { border-color:var(--acc); } .hcpick:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+  /* the last-activity line sits above the card button and reads as a link: underlined on hover and focus */
+  button.hcl.link { position:relative; z-index:1; display:block; max-width:100%; text-align:left; background:none; border:0; padding:2px 0; margin:0; font:inherit; font-size:13px; cursor:pointer; align-self:flex-start; } button.hcl.link:hover, button.hcl.link:focus-visible { color:var(--acc); text-decoration:underline; } button.hcl.link:focus-visible { outline:2px solid var(--acc); outline-offset:2px; border-radius:4px; }
   .board { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; text-align:left; align-items:start; width:100%; } .cards, .timeline { width:100%; } .bcol { display:flex; flex-direction:column; gap:10px; min-width:0; } .bcol h3 { margin:0; font-size:13px; color:var(--mut); font-weight:600; text-align:center; }
   @media (max-width:700px) { .board { grid-template-columns:1fr; } }
   .card { border:1px solid var(--line); border-radius:14px; padding:14px; background:var(--card); cursor:pointer; box-shadow:var(--shadow); transition:transform .12s, border-color .12s; }
@@ -939,12 +942,15 @@ function homeCard(o) {
   const label = st === 'running' ? `Running${o.runningSince ? ' · ' + dur(Date.now() - o.runningSince) : ''}` : st === 'unreachable' ? 'Unreachable' : st === 'failed' ? 'Last run failed' : 'Idle';
   sl.append(el('span', '', label)); if (st === 'unreachable' && reach[a.id].error) sl.title = reach[a.id].error; c.append(sl);
   const t = st === 'running' ? o.runningThread : o.lastThread;
-  if (t) c.append(el('div', 'hcl', st === 'running' ? t.title : `${o.lastAt ? ago(o.lastAt) + ' · ' : ''}${t.title}`));
-  else c.append(el('div', 'hcl mut', 'No chats yet'));
+  if (t) {
+    // The last activity is its own link to that chat; the rest of the card starts a NEW chat with this agent (the whole card is one invisible button).
+    const l = el('button', 'hcl link', st === 'running' ? t.title : `${o.lastAt ? ago(o.lastAt) + ' · ' : ''}${t.title}`); l.type = 'button'; l.title = `Open this chat: ${t.title}`;
+    l.onclick = (e) => { e.stopPropagation(); const th = threadList.find((x) => x.id === t.id); if (th) openThread(th); else startChatWith(a.id); };
+    c.append(l);
+  } else c.append(el('div', 'hcl mut', 'No chats yet'));
   if (o.repliesToday) c.append(el('div', 'hcn', `${o.repliesToday} ${o.repliesToday === 1 ? 'reply' : 'replies'} today${o.tokens ? ` · ${o.estimated ? '~' : ''}${fmtNum(o.tokens)} tokens` : ''}`));
-  const nb = el('button', 'ghost mini', 'New chat'); nb.onclick = (e) => { e.stopPropagation(); startChatWith(a.id); }; c.append(nb);
-  const tid = st === 'running' ? o.runningThread?.id : o.lastThread?.id;
-  c.onclick = () => { const th = threadList.find((x) => x.id === tid); if (th) openThread(th); else startChatWith(a.id); };
+  const pick = el('button', 'hcpick'); pick.type = 'button'; pick.title = `Start a new chat with ${a.name}`; pick.setAttribute('aria-label', `New chat with ${a.name}`);
+  pick.onclick = () => startChatWith(a.id); c.prepend(pick);
   return c;
 }
 function paintHome() {

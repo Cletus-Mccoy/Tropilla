@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.12.2
+
+- **A click on an agent card starts a new chat with that agent.** The home page is the new-chat page, so the separate **New chat** button on each card was redundant and is gone: the whole card is one button (keyboard focus, a tooltip, a clear outline). The **last-activity line** (for example "16m ago - Write the numbers...") is now its own link: it opens that agent's latest chat, or the running one while the agent runs, with a hover and focus underline and a tooltip. Board view and phone width behave the same; the browser test checks the button covers the card, the link sits above it, and a click picks the agent without leaving the new-chat screen.
+
 ## 0.12.1
 
 - **Claude connector, first live run (2026-11-11, `claude-sonnet-5-5`).** A one-word answer streams its text and reports 18 prompt and 4 completion tokens, which the hub stores as exact stats; a cancel ends the run as cancelled with the text so far kept; a web search runs as one tool card with its result and a cited answer. Real streams of the first and the last are now regression fixtures (`fixtures/claude-live-ok.sse`, `fixtures/claude-live-search.sse`, recorded with `npm run capture:claude`, ids and encrypted blobs replaced, no key in them).

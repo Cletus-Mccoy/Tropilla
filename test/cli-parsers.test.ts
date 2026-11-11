@@ -173,3 +173,44 @@ test('opencode: a text part that is only blank lines is not a message, and the o
   assert.equal(messages(ev), 1);
   assert.equal(text(ev), 'It printed hello');
 });
+
+// The real shape of a Qwen Code run (captured live 2026-11-11 against a vLLM model, ids shortened): message_start names the first message, and
+// an `assistant` event follows EACH streamed content block with an id of its own (the thinking block's, then the text block's). The 0.13.1 fix
+// matched by "a stream since the last assistant message" and showed the answer twice because the thinking block's whole message used it up.
+test('qwen code: a whole assistant message follows every streamed block with its own id; the text is shown once', () => {
+  const ev = feedAll('qwen-code', [
+    { type: 'system', subtype: 'init', session_id: 's1' },
+    { type: 'stream_event', event: { type: 'message_start', message: { id: 'A' } } },
+    { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } } },
+    { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'hm' } } },
+    { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } },
+    { type: 'assistant', message: { id: 'A', content: [{ type: 'thinking', thinking: 'hm' }] } },
+    { type: 'stream_event', event: { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } } },
+    { type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: '\n\nok' } } },
+    { type: 'stream_event', event: { type: 'content_block_stop', index: 1 } },
+    { type: 'assistant', message: { id: 'B', content: [{ type: 'text', text: '\n\nok' }] } },
+    { type: 'stream_event', event: { type: 'message_stop' } },
+    { type: 'result', is_error: false, result: '\n\nok', usage: { input_tokens: 12692, output_tokens: 22 } },
+  ]);
+  assert.equal(messages(ev), 1);
+  assert.equal(text(ev), 'ok');
+});
+
+test('qwen code: a tool call after a streamed text block, each with its whole message, becomes one text and one card', () => {
+  const ev = feedAll('qwen-code', [
+    { type: 'stream_event', event: { type: 'message_start', message: { id: 'A' } } },
+    { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
+    { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Running it' } } },
+    { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } },
+    { type: 'assistant', message: { id: 'A', content: [{ type: 'text', text: 'Running it' }] } },
+    { type: 'stream_event', event: { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't1', name: 'run_shell_command' } } },
+    { type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"command":"echo hi"}' } } },
+    { type: 'stream_event', event: { type: 'content_block_stop', index: 1 } },
+    { type: 'assistant', message: { id: 'B', content: [{ type: 'tool_use', id: 't1', name: 'run_shell_command', input: { command: 'echo hi' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'hi\n' }] } },
+    { type: 'result', is_error: false, usage: { input_tokens: 5, output_tokens: 3 } },
+  ]);
+  assert.equal(messages(ev), 1);
+  assert.equal(text(ev), 'Running it');
+  assert.equal(ev.filter((e) => e.type === 'TOOL_CALL_START').length, 1);
+});

@@ -146,7 +146,7 @@ class CodexParser extends Base implements Parser {
 // message that was never streamed (an error text, a short answer) is taken whole.
 class QwenParser extends Base implements Parser {
   private streamed = new Set<string>();
-  private sawStream = false; // some versions send no message id at message_start: a stream seen since the last assistant message counts
+  private streamedBlocks = 0; // content blocks streamed and not yet matched by their whole `assistant` message (one follows each block, with an id of its own)
   private cur?: string; // the message id of the stream in progress
   private blocks = new Map<number, { kind: 'text' | 'tool' | 'thinking'; id: string; started?: boolean }>();
   constructor(runId: string) { super(runId, 'cli:qwen-code'); }
@@ -157,7 +157,9 @@ class QwenParser extends Base implements Parser {
       case 'stream_event': return this.stream(d.event ?? {});
       case 'assistant': {
         const m = d.message ?? {};
-        if (this.streamed.has(str(m.id)) || this.sawStream) { this.sawStream = false; return []; } // the whole message again: it was streamed already
+        // The whole message again: Qwen Code sends one `assistant` event after every streamed content block, and only the first has the id that
+        // message_start carried. A block that was streamed is matched by count, never by id.
+        if (this.streamed.has(str(m.id)) || this.streamedBlocks > 0) { this.streamedBlocks = Math.max(0, this.streamedBlocks - Math.max(1, Array.isArray(m.content) ? m.content.length : 1)); return []; }
         const out: HubEventBody[] = [];
         for (const b of Array.isArray(m.content) ? m.content : []) {
           if (b?.type === 'text' && str(b.text) && !/^\[API Error:/.test(str(b.text))) out.push(...this.whole(str(b.text)));
@@ -196,7 +198,7 @@ class QwenParser extends Base implements Parser {
   }
   private stream(e: any): HubEventBody[] {
     switch (e?.type) {
-      case 'message_start': this.cur = str(e.message?.id); if (this.cur) this.streamed.add(this.cur); this.sawStream = true; this.blocks.clear(); return [];
+      case 'message_start': this.cur = str(e.message?.id); if (this.cur) this.streamed.add(this.cur); this.blocks.clear(); return [];
       case 'content_block_start': {
         const b = e.content_block ?? {}; const idx = Number(e.index);
         if (b.type === 'text') { // the message starts at its first non-blank text (a blank block is not a message)
@@ -218,6 +220,7 @@ class QwenParser extends Base implements Parser {
       case 'content_block_stop': {
         const idx = Number(e.index); const blk = this.blocks.get(idx);
         if (!blk) return [];
+        this.streamedBlocks++;
         if (blk.kind === 'text') { this.openText.delete(String(idx)); return blk.started ? [{ type: 'TEXT_MESSAGE_END', messageId: blk.id }] : []; }
         if (blk.kind === 'tool') return this.toolEnd(blk.id);
         return [];

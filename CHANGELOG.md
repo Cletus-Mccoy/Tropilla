@@ -2,6 +2,13 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.13.2
+
+- **Fixed (for real): Qwen Code's answer appeared twice.** The 0.13.1 fix was built on a guess. The live stream (captured 2026-11-11 against a vLLM
+  model) shows that Qwen Code sends an `assistant` event after **every** streamed content block, each with an id of its own, and only the first
+  carries the id that `message_start` named. After a thinking block, the answer's whole message looked new and was shown a second time. A whole
+  message is now matched to the blocks that were just streamed by count, never by id. Tests use that real shape and fail on the 0.13.1 parser.
+
 ## 0.13.1
 
 - **First live runs of the three command-line agents (2026-11-11, through a LiteLLM gateway, Tropilla 0.13.0, runner in its own container).**

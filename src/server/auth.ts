@@ -27,6 +27,7 @@ export class Auth {
   private token: string | undefined;
   private store: Store;
   private allowedOrigins: string[];
+  private allowedHostNames: Set<string>;
   private now: () => number;
   private fails = new Map<string, { n: number; last: number }>();
   private onEvent: (kind: AuditKind, ip: string, detail?: string) => void;
@@ -37,6 +38,7 @@ export class Auth {
   constructor(o: { token?: string; store: Store; allowedOrigins?: string[]; now?: () => number; onEvent?: (kind: AuditKind, ip: string, detail?: string) => void }) {
     this.onEvent = o.onEvent ?? (() => {});
     this.token = o.token; this.required = !!o.token; this.store = o.store; this.allowedOrigins = (o.allowedOrigins ?? []).map((x) => x.toLowerCase().replace(/\/$/, '')); this.now = o.now ?? Date.now;
+    this.allowedHostNames = new Set((o.allowedOrigins ?? []).map((x) => { try { return new URL(/^[a-z]+:\/\//i.test(x) ? x : `http://${x}`).hostname.toLowerCase(); } catch { return ''; } }).filter(Boolean));
   }
 
   /** The client address used for the limiter: the TCP peer; behind a proxy on a private address, the LAST X-Forwarded-For entry (the one our proxy appended). */
@@ -95,6 +97,23 @@ export class Auth {
     }
     const site = req.headers['sec-fetch-site'];
     return site === 'same-origin' || site === 'none';
+  }
+
+  /**
+   * Inbound Host allow-list, the DNS-rebinding defence for a hub with no access token: a page on evil.example whose name is re-pointed at
+   * 127.0.0.1 reaches the hub, but its requests still carry `Host: evil.example`. With no token the Host must be `localhost`, an IP literal
+   * (a rebinding name is never an IP literal: the browser sends what was typed) or listed (a host, or the host of an `allowedOrigins` entry).
+   * With a token set every request needs a credential the rebinding page does not have, so any Host passes (a proxy, a tailnet name).
+   */
+  hostOk(req: IncomingMessage): boolean {
+    if (this.required) return true;
+    const raw = String(req.headers.host ?? '').trim().toLowerCase();
+    if (!raw) return false;
+    const m = raw.match(/^(\[[0-9a-f:.]+\]|[^:]+)(?::\d+)?$/);
+    if (!m) return false;
+    const host = m[1]!;
+    if (host === 'localhost' || host.endsWith('.localhost') || host.startsWith('[') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true;
+    return this.allowedHostNames.has(host);
   }
 
   /** Log in with the token: a new session cookie. Returns the Set-Cookie value, or the reason it failed. */

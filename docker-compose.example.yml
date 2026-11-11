@@ -12,6 +12,14 @@ services:
       - ./config.json:/config/config.json:ro
       - hub-data:/data
     restart: unless-stopped
+    # Hardening: nothing in the container needs to write outside /data (the database, the secret key) and /tmp, or hold a Linux capability.
+    read_only: true             # the image's own files cannot be changed from inside, so a compromised process cannot plant code there
+    tmpfs:
+      - /tmp                    # scratch space only; gone on restart
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256             # a runaway or hostile process cannot fork without end
     healthcheck:                # /healthz answers without a token; `docker compose ps` shows "healthy" once the hub is up
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/healthz"]
       interval: 15s

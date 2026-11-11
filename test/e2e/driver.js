@@ -492,6 +492,22 @@
       for (let i = 0; i < 40; i++) await tick();
       if (text($('msgs')).includes('Step 60 of 60')) throw new Error('it ran to the end instead of stopping');
     });
+    await step('renders known XSS payloads as inert markup', async () => { // the same corpus as test/web-markdown.test.ts, through the page's own renderer into the live DOM
+      const corpus = await (await fetch('/__xss.json')).json();
+      const box = document.createElement('div'); document.body.append(box);
+      const BAD = new Set(['script', 'iframe', 'object', 'embed', 'svg', 'math', 'img', 'style', 'link', 'meta', 'base', 'form', 'input', 'video', 'audio', 'source', 'details', 'noscript', 'frame', 'frameset', 'applet', 'template']);
+      for (const p of corpus) {
+        box.innerHTML = markdown(p);
+        await sleep(15); // an onerror or onload would have run by now
+        if (window.__xss) throw new Error('script ran for payload ' + JSON.stringify(p));
+        for (const el of box.querySelectorAll('*')) {
+          if (BAD.has(el.localName)) throw new Error('<' + el.localName + '> in the output for ' + JSON.stringify(p));
+          for (const a of el.attributes) if (/^on/i.test(a.name)) throw new Error('attribute ' + a.name + ' for ' + JSON.stringify(p));
+          if (el.localName === 'a' && !/^https?:\/\//.test(el.getAttribute('href') || '')) throw new Error('link scheme for ' + JSON.stringify(p));
+        }
+      }
+      box.remove();
+    });
     await step('opens Settings and lists the connector', async () => {
       $('setbtn').click();
       await waitFor('the Settings modal', () => visible($('gm')));

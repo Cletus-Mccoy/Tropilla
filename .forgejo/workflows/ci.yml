@@ -30,6 +30,11 @@ jobs:
       - name: Licence gate (dependencies and docs/THIRD-PARTY.md)
         run: cd /work && npm run licenses:check
 
+      # Fails on a high or critical advisory in a production dependency; development tools are only reported; an unreachable registry is
+      # reported and passes (a CI that goes red on someone else's outage gets ignored).
+      - name: Advisory gate (npm audit)
+        run: cd /work && npm run advisories
+
       # The browser test needs Chrome or Chromium; try to get one, and the test skips itself (loudly) when there is none.
       - name: Chromium for the browser test (best effort)
         run: |

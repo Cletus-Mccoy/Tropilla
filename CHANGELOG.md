@@ -2,6 +2,14 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.10.12
+
+- **Inbound Host allow-list (DNS-rebinding defence).** A hub with no access token now answers `421` to a `Host` that is not `localhost`, an IP address or listed in `allowedOrigins` (or `TROPILLA_ALLOWED_ORIGINS`, comma separated). A web page on evil.example whose name is re-pointed at your loopback hub reaches it, but its requests still say `Host: evil.example`, so it gets nothing. A hub with a token answers any `Host` (every request needs a credential the rebinding page lacks), so a proxy or tailnet name is unaffected. A refusal is a row in the audit log.
+- **Markdown renderer: payload corpus, and one real bug.** 65 known XSS payloads (script and event handlers, `javascript:`, `data:` and `vbscript:` links, SVG and MathML mutation XSS, attribute breaking through links, tables, headings, quotes, lists and fences) run through the renderer with a strict allow-list check, and through the real page in the browser test. They found that a link address containing emphasis characters (`https://a.example/*b*c`) gained `<em>` markup inside its `href`; not script, but a broken link. Links are now set aside while the emphasis rules run.
+- **Container hardening in the compose example:** `read_only: true`, a `/tmp` tmpfs, `cap_drop: [ALL]`, `no-new-privileges` and `pids_limit`. Checked by running the image with those flags: it starts healthy, the database and secret key are written to `/data`, a chat runs, and `/app` refuses writes.
+- **Advisory gate in CI** (`npm run advisories`): fails on a high or critical advisory in a production dependency, reports development tools, and passes loudly when the registry is unreachable.
+- **SECURITY.md rewritten:** private advisory instructions, what to include, what to expect (acknowledgement in 3 working days), scope, a marked placeholder for the contact address (the owner fills it before the first public release).
+
 ## 0.10.11
 
 - **OpenClaw over WebSocket now shows the answer and the tool calls, and the run ends.** The gateway tags every event with the full session key (`agent:main:hub-<thread>`), and the connector compared it with the plain `hub-<thread>`, so it dropped all of them: a hub run to OpenClaw showed only your message, never an answer or a tool call, and stayed open until the 15 minute limit (the old tests missed it because the test gateway used the plain key). Events now match by the plain key, the canonical key the gateway returned, or a key ending in `:<key>`. Checked live: a shell-command run shows its tool call and output and the answer in 9 seconds.

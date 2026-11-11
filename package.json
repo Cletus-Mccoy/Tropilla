@@ -1,6 +1,6 @@
 {
   "name": "tropilla",
-  "version": "0.10.11",
+  "version": "0.10.12",
   "description": "Lightweight web UI to chat with multiple AI agents, with per-agent connectors that surface live progress (tool calls, steps, reasoning).",
   "private": true,
   "type": "module",
@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "capture": "node tools/capture.ts",
     "licenses": "node tools/licenses.ts --write",
-    "licenses:check": "node tools/licenses.ts --check"
+    "licenses:check": "node tools/licenses.ts --check",
+    "advisories": "node tools/audit.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

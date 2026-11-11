@@ -79,6 +79,9 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
     // The token variable is named in the config; without one, TROPILLA_TOKEN (or the deprecated REMUDA_TOKEN) is used when it is set; the legacy AGENT_HUB_TOKEN wins, as for every other variable.
     tokenEnv: raw.tokenEnv ?? [`${LEGACY_ENV_PREFIX}_TOKEN`, `${ENV_PREFIX}_TOKEN`, `${DEPRECATED_ENV_PREFIX}_TOKEN`].find((n) => env[n]),
   };
+  // TROPILLA_ALLOWED_ORIGINS: comma-separated origins or hosts, added to the config's allowedOrigins (Docker users have no config edit at hand).
+  const extraOrigins = (envVar(env, 'ALLOWED_ORIGINS') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (extraOrigins.length) cfg.allowedOrigins = [...(cfg.allowedOrigins ?? []), ...extraOrigins];
   if (cfg.manager && cfg.manager.enabled !== false && (!cfg.manager.baseUrl || !cfg.manager.model)) throw new Error('manager needs baseUrl and model');
   const ids = new Set<string>();
   for (const a of cfg.agents) {

@@ -50,6 +50,7 @@ async function runBrowser(o: { width: number; height: number; hash?: string; min
   let deliver!: (s: string) => void;
   const result = new Promise<string>((r) => { deliver = r; });
   const proxy = createServer(async (req, res) => {
+    if (req.url === '/__xss.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(readFileSync(fileURLToPath(new URL('./xss-corpus.json', import.meta.url)), 'utf8')); }
     if (req.url === '/__e2e.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(driver); }
     const chunks: Buffer[] = [];
     if (req.method !== 'GET' && req.method !== 'HEAD') await new Promise<void>((ok) => { req.on('data', (d) => chunks.push(d)); req.on('end', () => ok()); });

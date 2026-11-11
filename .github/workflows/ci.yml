@@ -20,6 +20,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run licenses:check
+      - run: npm run advisories
       - name: Tests, including the browser test (Chrome is preinstalled on the runner)
         run: CHROME_BIN="$(command -v google-chrome || command -v chromium)" npm test
       - name: Quick start check (docker compose up with a generated token, then the demo agent)

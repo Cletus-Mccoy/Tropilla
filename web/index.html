@@ -771,11 +771,13 @@ function unwrapMd(raw) {
 // ---- tiny safe markdown: escape first, then format; links limited to http(s) ----
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function inline(s) {
-  s = esc(s);
+  s = esc(s.replace(/\u0000/g, ''));
+  // Links first, set aside while the emphasis rules run: a URL such as https://a/*b*c must not gain <em> markup inside its href.
+  const links = [];
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, text, url) => { links.push([text, url]); return `\u0000${links.length - 1}\u0000`; });
   s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  return s;
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => { const [text, url] = links[+i]; return `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`; });
 }
 // GFM tables: a header row, a separator row of dashes (with optional alignment colons), then body rows.
 const cells = (row) => { let r = row.trim(); if (r.startsWith('|')) r = r.slice(1); if (r.endsWith('|') && !r.endsWith('\\|')) r = r.slice(0, -1);

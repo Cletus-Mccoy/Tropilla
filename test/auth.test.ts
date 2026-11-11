@@ -253,3 +253,40 @@ test('an older database gets the new token columns in place and its token keeps 
   assert.deepEqual(s.useApiToken('hh', Date.now()), { id: 1, readOnly: false });
   new Store(dir); // opening twice must not fail on the existing columns
 });
+
+import { request as httpRequest } from 'node:http';
+const rawGet = (port: number, path: string, host: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+  const r = httpRequest({ host: '127.0.0.1', port, path, method: 'GET', headers: { host } }, (res) => { let b = ''; res.on('data', (d) => (b += d)); res.on('end', () => resolve({ status: res.statusCode!, body: b })); });
+  r.on('error', reject); r.end();
+});
+
+test('DNS rebinding: a hub with no token answers 421 to a Host that is not localhost, an IP or listed', async () => {
+  const h = await hub({ allowedOrigins: ['https://hub.example.com', 'tropilla.lan'] }, null);
+  try {
+    for (const host of ['evil.example', 'evil.example:8787', 'localhost.evil.example', 'hub.example.com.evil.example']) {
+      const r = await rawGet(h.port, '/api/agents', host);
+      assert.equal(r.status, 421, `Host "${host}" must be refused`);
+      assert.match(r.body, /host not allowed/);
+    }
+    const page = await rawGet(h.port, '/', 'evil.example'); assert.equal(page.status, 421, 'the page too');
+    for (const host of ['localhost', 'localhost:8787', '127.0.0.1:8787', '[::1]:8787', '192.168.1.10:8787', 'app.localhost', 'hub.example.com', 'HUB.example.com:443', 'tropilla.lan']) {
+      assert.equal((await rawGet(h.port, '/api/agents', host)).status, 200, `Host "${host}" must pass`);
+    }
+    assert.equal((await rawGet(h.port, '/healthz', '127.0.0.1:8787')).status, 200, 'the container health check keeps working');
+    assert.ok(h.store.audit.list({ limit: 50 }).some((r: { detail?: string }) => /host not allowed: evil\.example/.test(r.detail ?? '')), 'the refusal is in the audit log');
+  } finally { h.close(); }
+});
+
+test('with a token set, any Host passes the allow-list (a credential is needed anyway): a proxy or tailnet name keeps working', async () => {
+  const h = await hub();
+  try {
+    assert.equal((await rawGet(h.port, '/healthz', 'hub.tailnet.ts.net')).status, 200);
+    assert.equal((await rawGet(h.port, '/api/agents', 'hub.tailnet.ts.net')).status, 401, 'still needs the credential');
+  } finally { h.close(); }
+});
+
+test('TROPILLA_ALLOWED_ORIGINS adds to allowedOrigins', async () => {
+  const { loadConfig } = await import('../src/core/config.ts');
+  const c = loadConfig(undefined, { TROPILLA_ALLOWED_ORIGINS: 'https://a.example, b.example ,' } as NodeJS.ProcessEnv);
+  assert.deepEqual(c.allowedOrigins, ['https://a.example', 'b.example']);
+});

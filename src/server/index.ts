@@ -329,6 +329,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
       for (const [k, v] of Object.entries(baseHeaders)) res.setHeader(k, v);
       if (path.startsWith('/api/')) res.setHeader('cache-control', 'no-store');
+      // DNS-rebinding defence for a hub without a token: refuse a Host that is not localhost, an IP literal or listed in allowedOrigins.
+      if (!auth.hostOk(req)) {
+        store.audit.record('auth_failed', { ip: auth.clientKey(req), detail: `host not allowed: ${String(req.headers.host ?? '').slice(0, 80)}` });
+        return json(res, 421, { error: 'host not allowed: this hub has no access token, so it only answers localhost, an IP address or a host listed in allowedOrigins' });
+      }
 
       if (path === '/api/version' && req.method === 'GET') return json(res, 200, { name: PRODUCT_NAME, version: ver.version, commit: ver.commit, date: ver.date }); // public: the login screen shows it
       if (path === '/healthz' || path === '/api/health') return json(res, 200, { ok: true }); // both answer without a token (the second is for monitors that expect an /api path)

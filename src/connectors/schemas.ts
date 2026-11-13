@@ -54,6 +54,7 @@ export const BUILTIN_SCHEMAS: Record<string, ConfigSchema> = {
       sessionPrefix: { type: 'string', 'x-label': 'Session prefix', 'x-help': 'Hub chats become sessions named prefix + chat id. Default hub-.', default: 'hub-' },
       maxSeconds: { type: 'number', 'x-label': 'Longest run (seconds)', 'x-help': 'Default 900.', default: 900 },
       finalGraceMs: { type: 'number', 'x-label': 'Wait for the final reply (ms)', 'x-help': 'A run whose lifecycle ended but sent no final chat event is closed with its terminal reply after this long. Default 8000.', default: 8000 },
+      heartbeatSeconds: { type: 'number', 'x-label': 'Connection check (seconds)', 'x-help': 'During a run, a connection silent this long is checked and reconnected when it does not answer (a proxy that drops idle WebSockets). 0 turns it off. Default 20.', default: 20 },
       device: { type: 'boolean', 'x-label': 'Send a device identity', 'x-help': 'On by default: the gateway grants read access only to a paired device (openclaw devices approve).', default: true },
       clientId: { type: 'string', 'x-label': 'Client id', 'x-help': 'The identity the gateway checks against its list. Default cli.' },
       clientMode: { type: 'string', 'x-label': 'Client mode', 'x-help': 'Default cli.' },

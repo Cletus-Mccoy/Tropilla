@@ -2,6 +2,20 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.13.4
+
+- **Fixed: opening a long Hermes or OpenClaw chat crawled to the bottom.** These agents stream one event per token, and each one re-parsed the
+  whole reply's markdown and rebuilt it (quadratic in the reply's length; about 0.5 s of parsing for one 9 KB reply). Streamed text, reasoning
+  and tool-call previews are now collected and drawn once per frame. A demo chat of 39 replies opens about three times faster.
+- **Fixed: an OpenClaw run behind a flaky proxy hung for 15 minutes and failed with "openclaw run timed out".** A dropped gateway connection
+  went unnoticed until `maxSeconds`. The connector now notices a close at once, checks a silent connection with a heartbeat
+  (`heartbeatSeconds`, default 20), reconnects, subscribes again and asks the gateway whether the run is still going; a run that finished in the
+  meantime ends with its reply from the history. Stop works while it reconnects. Details in [docs/SYNC.md](docs/SYNC.md).
+- **Changed: a cut stream says why.** An OpenAI-compatible stream (Hermes) that broke off failed with a bare `terminated`; it now says
+  whether the agent sent nothing for 5 minutes (Node's fetch limit, a long step without progress) or the connection was closed mid-reply.
+- **Fixed: Hermes status lines showed as escaped JSON** (`"{\"kind\": \"lifecycle\", \"text\": ...}"`). A RAW event that is a status line
+  (`{kind?, text}`, also as a JSON string) shows its text; the event itself is stored unchanged.
+
 ## 0.13.3
 
 - **Changed: Board cards are compact.** A card on the Board tab now shows the avatar, name, connector and state only (a running card still

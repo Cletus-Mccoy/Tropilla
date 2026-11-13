@@ -26,13 +26,14 @@ export type GatewayOpts = { /** Real device auth: a connect without a device is 
 
 export async function fakeGateway(o: GatewayOpts = {}) {
   const sessions = new Map<string, Row[]>(); const seen: { method: string; params: any }[] = []; const connects: any[] = []; const sockets = new Set<Socket>();
-  let aborted: string[] = []; let hold = false; let release: (() => void) | undefined;
+  let aborted: string[] = []; let hold = false; let release: ((mode?: 'events' | 'silent') => void) | undefined;
+  const frozen = new Set<Socket>(); const inflight = new Map<string, string>(); let latest: ((event: string, payload: object) => void) | undefined;
   const server: Server = createServer();
   server.on('upgrade', (req, socket: Socket) => {
     sockets.add(socket); socket.on('close', () => sockets.delete(socket));
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept(String(req.headers['sec-websocket-key']))}\r\n\r\n`);
-    const send = (x: object) => socket.write(frame(JSON.stringify(x)));
-    const event = (event: string, payload: object) => send({ type: 'event', event, payload });
+    const send = (x: object) => { if (!socket.destroyed && !frozen.has(socket)) socket.write(frame(JSON.stringify(x))); };
+    const event = (event: string, payload: object) => send({ type: 'event', event, payload }); latest = event;
     send({ type: 'event', event: 'connect.challenge', payload: { nonce: 'n-1', ts: 1_800_000_000_000 } });
     const buf = { b: Buffer.alloc(0) }; let granted: string[] = o.scopes ?? ['operator.read', 'operator.write'];
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -67,7 +68,7 @@ export async function fakeGateway(o: GatewayOpts = {}) {
           if (!need('operator.read')) return;
           const rows = sessions.get(key) ?? []; const size = o.pageSize ?? 1000;
           const end = f.params.cursor ? Number(f.params.cursor) : rows.length, start = Math.max(0, end - size);
-          return res({ kind: 'page', messages: rows.slice(start, end), ...(start > 0 ? { olderCursor: String(start) } : {}), sessionInfo: {} });
+          return res({ kind: 'page', messages: rows.slice(start, end), ...(start > 0 ? { olderCursor: String(start) } : {}), sessionInfo: {}, inFlightRun: inflight.has(key) ? { runId: inflight.get(key), text: '' } : null });
         }
         case 'chat.abort': aborted.push(key); release?.(); return res({ runIds: [] });
         case 'chat.send': {
@@ -75,14 +76,24 @@ export async function fakeGateway(o: GatewayOpts = {}) {
           const rows = sessions.get(key) ?? []; sessions.set(key, rows);
           const runId = `run-${seen.length}`; res({ runId, status: 'started' });
           rows.push({ role: 'user', content: f.params.message, timestamp: 1_800_000_010 });
-          const ek = (o.canonicalPrefix ?? '') + key;
+          const ek = (o.canonicalPrefix ?? '') + key; const answer = `Gateway says: ${f.params.message}`;
           if (o.replay) {
             await sleep(10);
             for (const r of o.replay) { if (o.replayStopBefore?.(r)) return; event(r.event, { ...r.payload, sessionKey: ek, runId }); await sleep(1); }
             return;
           }
-          const answer = `Gateway says: ${f.params.message}`;
-          if (hold) { await new Promise<void>((r) => { release = r; }); if (aborted.includes(key)) return event('chat', { sessionKey: key, runId, state: 'aborted' }); }
+          if (hold) {
+            inflight.set(key, runId);
+            const mode = await new Promise<'events' | 'silent' | undefined>((r) => { release = r; }); inflight.delete(key);
+            if (aborted.includes(key)) return event('chat', { sessionKey: key, runId, state: 'aborted' });
+            if (mode === 'silent') { rows.push({ role: 'assistant', content: [{ type: 'text', text: answer }], timestamp: 1_800_000_012 }); return; } // finished while nobody was connected
+            if (mode === 'events') { // the run carries on for whichever connection is open now
+              const ev = latest!;
+              ev('chat', { sessionKey: ek, runId, state: 'delta', message: { role: 'assistant', content: [{ type: 'text', text: answer.slice(0, 8) }] } });
+              rows.push({ role: 'assistant', content: [{ type: 'text', text: answer }], timestamp: 1_800_000_012 });
+              return ev('chat', { sessionKey: ek, runId, state: 'final', message: { role: 'assistant', content: [{ type: 'text', text: answer }] } });
+            }
+          }
           if (o.tools !== false) {
             event('agent', { sessionKey: ek, runId, seq: 1, stream: 'tool', data: { phase: 'start', toolCallId: 't1', name: 'exec', args: { cmd: 'date' } } });
             event('agent', { sessionKey: ek, runId, seq: 2, stream: 'tool', data: { phase: 'result', toolCallId: 't1', name: 'exec', result: 'Tue Nov 10' } });
@@ -97,12 +108,18 @@ export async function fakeGateway(o: GatewayOpts = {}) {
         default: return err('METHOD_NOT_FOUND', f.method);
       }
     }
-    socket.on('data', (d) => { buf.b = Buffer.concat([buf.b, d]); for (const m of parse(buf)) { if (m.op === 8) { socket.end(); return; } if (m.op === 1) void handle(JSON.parse(m.text)); } });
+    socket.on('data', (d) => { if (frozen.has(socket)) return; buf.b = Buffer.concat([buf.b, d]); for (const m of parse(buf)) { if (m.op === 8) { socket.end(); return; } if (m.op === 1) void handle(JSON.parse(m.text)); } });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return {
     sessions, seen, connects, url: `ws://127.0.0.1:${(server.address() as { port: number }).port}`,
     holdNextRun: () => { hold = true; }, aborted: () => aborted,
+    /** Finish the held run: on the connection open now (`events`), or with no events at all, only in the history (`silent`). */
+    finishHeld: (mode: 'events' | 'silent' = 'events') => { hold = false; release?.(mode); },
+    /** Close every connection, as a proxy that drops them does. */
+    dropConnections: () => { for (const s of sockets) s.destroy(); },
+    /** Stop answering on the open connections without closing them (a dead socket behind a proxy); new connections still work. */
+    freeze: () => { for (const s of sockets) frozen.add(s); },
     close: () => { for (const s of sockets) s.destroy(); server.close(); },
   };
 }

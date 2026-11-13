@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { openclaw } from '../src/connectors/openclaw-ws.ts';
+import type { HubEventBody } from '../src/core/events.ts';
+import { fakeGateway } from './fake-gateway.ts';
+
+process.env.TROPILLA_DATA_DIR ??= mkdtempSync(join(tmpdir(), 'oc-data-'));
+
+// A flaky proxy between the hub and the OpenClaw gateway drops the WebSocket, or leaves it open but dead. A run used to sit until
+// maxSeconds (15 minutes) and fail with "openclaw run timed out"; now it reconnects and picks up where the run is.
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const start = (conn: ReturnType<typeof openclaw>, threadId: string, message: string) => {
+  const ac = new AbortController(); const out: HubEventBody[] = [];
+  const done = (async () => { for await (const e of conn.run({ threadId, runId: 'r1', message, history: [], signal: ac.signal })) out.push(e); })();
+  return { out, done, ac };
+};
+const text = (ev: HubEventBody[]) => {
+  let s = ''; for (const e of ev as any[]) { if (e.type === 'TEXT_MESSAGE_CONTENT') s += e.delta; if (e.type === 'TEXT_MESSAGE_SNAPSHOT') s = e.text; }
+  return s;
+};
+const fast = { heartbeatSeconds: 0.2, heartbeatTimeoutMs: 300, reconnectMaxMs: 200, device: false, maxSeconds: 20 };
+
+test('the connection drops and the run finishes while it is down: after reconnecting, the reply is read from the history and the run ends', async () => {
+  const gw = await fakeGateway(); gw.holdNextRun();
+  const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, ...fast } });
+  try {
+    const r = start(conn, 'rc1', 'build it');
+    await sleep(150); gw.dropConnections(); gw.finishHeld('silent');
+    const t0 = Date.now(); await r.done;
+    assert.ok(Date.now() - t0 < 5000, 'ends promptly, not at the time limit');
+    assert.equal(text(r.out), 'Gateway says: build it');
+    assert.ok(r.out.some((e: any) => e.type === 'ACTIVITY' && /reconnecting/.test(e.activity)), 'the page shows that it is reconnecting');
+    assert.equal(r.out.at(-1)!.type, 'TEXT_MESSAGE_END');
+    assert.equal(gw.seen.filter((s) => s.method === 'chat.send').length, 1, 'the message is not sent twice');
+  } finally { conn.close?.(); gw.close(); }
+});
+
+test('the connection drops while the run is still going: the session is subscribed again and the run ends with its final event', async () => {
+  const gw = await fakeGateway(); gw.holdNextRun();
+  const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, ...fast } });
+  try {
+    const r = start(conn, 'rc2', 'keep going');
+    await sleep(150); gw.dropConnections();
+    for (let i = 0; i < 50 && !r.out.some((e: any) => e.type === 'ACTIVITY' && /Reconnected/.test(e.activity)); i++) await sleep(50);
+    assert.ok(gw.seen.filter((s) => s.method === 'chat.history').length >= 1, 'asked whether the run is still in flight');
+    assert.ok(gw.seen.filter((s) => s.method === 'sessions.messages.subscribe').length >= 2, 'subscribed again on the new connection');
+    gw.finishHeld('events');
+    await r.done;
+    assert.equal(text(r.out), 'Gateway says: keep going');
+  } finally { conn.close?.(); gw.close(); }
+});
+
+test('a connection that stays open but stops answering is found by the heartbeat and replaced', async () => {
+  const gw = await fakeGateway(); gw.holdNextRun();
+  const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, ...fast } });
+  try {
+    const r = start(conn, 'rc3', 'quiet');
+    await sleep(150); gw.freeze(); gw.finishHeld('silent');
+    const t0 = Date.now(); await r.done;
+    assert.ok(Date.now() - t0 < 5000);
+    assert.equal(text(r.out), 'Gateway says: quiet');
+  } finally { conn.close?.(); gw.close(); }
+});
+
+test('Stop still works while the connection is down', async () => {
+  const gw = await fakeGateway(); gw.holdNextRun();
+  const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, ...fast } });
+  try {
+    const r = start(conn, 'rc4', 'stop me');
+    await sleep(150); gw.close(); // the gateway is gone entirely: reconnect attempts keep failing
+    await sleep(300); r.ac.abort();
+    await assert.rejects(r.done, /cancelled/);
+  } finally { conn.close?.(); }
+});

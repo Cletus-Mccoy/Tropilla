@@ -827,15 +827,27 @@ function turn(kind) { const t = el('div', 'turn ' + kind); const body = el('div'
 function agentBody() { // the assistant turn for this run, created on first content
   if (!els.turn) { const { t, body } = turn('agent'); t.prepend(avatar(els.agent)); if (els.runId) t.dataset.run = els.runId; els.turn = body; } return els.turn;
 }
-let paint = false;
-function repaint(m) { m.node.innerHTML = markdown(unwrapMd(m.raw)); if (!paint) { paint = true; requestAnimationFrame(() => { paint = false; scroll(); }); } }
+// Streams arrive one token per event: drawing each one re-parsed the whole reply every time (quadratic), so opening a long Hermes or
+// OpenClaw chat crawled down to the bottom. Events only collect text; whatever changed is drawn once per frame, from the full text.
+let paint = false; const dirty = new Map(); // what to redraw -> how
+function drawNow() { for (const draw of dirty.values()) draw(); dirty.clear(); } // a message or run that ended is drawn in full at once
+function flushPaint() { paint = false; drawNow(); scroll(); if (jump) doJump(); }
+function later(key, draw) { dirty.set(key, draw); if (!paint) { paint = true; requestAnimationFrame(flushPaint); } }
+function repaint(m) { later(m, () => { m.node.innerHTML = markdown(unwrapMd(m.raw)); }); }
 function live(text) { $('live').classList.toggle('on', !!text); if (text) $('livetx').textContent = text; }
 let resetTimer = 0;
 function armReset() { clearTimeout(resetTimer); $('reset').hidden = true; resetTimer = setTimeout(() => { if (runOpen) $('reset').hidden = false; }, 20000); } // Reset is offered only when a run has been silent for a while
-function endRun() { runOpen = false; clearTimeout(resetTimer); $('reset').hidden = true; live(''); $('stop').hidden = true; $('nudge').hidden = true; $('send').hidden = false;
+function endRun() { drawNow(); runOpen = false; clearTimeout(resetTimer); $('reset').hidden = true; live(''); $('stop').hidden = true; $('nudge').hidden = true; $('send').hidden = false;
   for (const d of document.querySelectorAll('details.think[open]')) d.open = false;
   for (const s of document.querySelectorAll('.tool .st.run')) { s.className = 'st done'; s.textContent = 'done'; } }
 
+// An unmapped event is kept as RAW. When it is a status line ({kind?, text}, as Hermes sends its lifecycle notes, often as a JSON string)
+// its text is shown, not the escaped JSON; anything else is shown as JSON, cut short.
+function rawText(d) {
+  let o = d; if (typeof o === 'string') { try { o = JSON.parse(o); } catch { return o.slice(0, 300); } }
+  if (o && typeof o === 'object' && typeof o.text === 'string' && o.text.trim()) return (typeof o.kind === 'string' && o.kind !== 'lifecycle' ? o.kind + ': ' : '') + o.text.slice(0, 300);
+  return JSON.stringify(d).slice(0, 300);
+}
 function render(e) {
   if (runOpen) armReset();
   switch (e.type) {
@@ -848,21 +860,22 @@ function render(e) {
     case 'TEXT_MESSAGE_START': { if (e.fromAgent && !els.turn) agentBody().append(el('div', 'fromtag', 'from agent')); const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); els[e.messageId] = { node, raw: '' }; break; }
     case 'TEXT_MESSAGE_CONTENT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); return { node, raw: '' }; })()); m.raw += e.delta; repaint(m); break; }
     case 'TEXT_MESSAGE_SNAPSHOT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); return { node, raw: '' }; })()); m.raw = e.text; repaint(m); break; }
+    case 'TEXT_MESSAGE_END': { const m = els[e.messageId], draw = m && dirty.get(m); if (draw) { dirty.delete(m); draw(); } break; }
     case 'REASONING_CONTENT': {
       let r = els['r' + e.messageId];
-      if (!r) { const d = el('details', 'think'); d.open = true; d.append(el('summary', '', 'Thinking'), el('div', 'tx')); agentBody().append(d); r = els['r' + e.messageId] = d; }
-      r.querySelector('.tx').textContent += e.delta; scroll(); break; }
+      if (!r) { const d = el('details', 'think'); d.open = true; d.append(el('summary', '', 'Thinking'), el('div', 'tx')); d.raw = ''; agentBody().append(d); r = els['r' + e.messageId] = d; }
+      r.raw += e.delta; later(r, () => { r.querySelector('.tx').textContent = r.raw; }); break; }
     case 'TOOL_CALL_START': {
       const d = el('details', 'tool'); d.dataset.seq = e.seq; const s = el('summary');
       s.append(el('span', '', '🔧'), el('span', 'nm', e.name), el('span', 'pv'), el('span', 'st run', 'running'));
       d.append(s, el('pre', 'args'), el('div', 'res')); agentBody().append(d); els[e.toolCallId] = d; scroll(); break; }
-    case 'TOOL_CALL_ARGS': { const d = els[e.toolCallId]; if (d) { d.querySelector('.args').append(e.delta); d.querySelector('.pv').textContent = d.querySelector('.args').textContent.replace(/\s+/g, ' ').slice(0, 90); } break; }
+    case 'TOOL_CALL_ARGS': { const d = els[e.toolCallId]; if (d) { d.querySelector('.args').append(e.delta); later(d, () => { d.querySelector('.pv').textContent = d.querySelector('.args').textContent.replace(/\s+/g, ' ').slice(0, 90); }); } break; }
     case 'TOOL_CALL_RESULT': { const d = els[e.toolCallId]; if (!d) break;
       const nm = d.querySelector('.nm').textContent, box = d.querySelector('.res'); box.replaceChildren();
       for (const x of unwrapHeading(e.content) || [{ heading: '', content: e.content }]) { if (x.heading && x.heading !== nm) box.append(el('div', 'rh', x.heading)); box.append(el('pre', '', x.content)); }
       break; }
     case 'TOOL_CALL_END': { const st = els[e.toolCallId]?.querySelector('.st'); if (st) { st.className = 'st done'; st.textContent = 'done'; } break; }
-    case 'RAW': agentBody().append(el('div', 'raw', JSON.stringify(e.data ?? e.value).slice(0, 300))); break;
+    case 'RAW': agentBody().append(el('div', 'raw', rawText(e.data ?? e.value))); break;
   }
 }
 
@@ -894,7 +907,7 @@ function setView() { // the chat bar and the move-to-project picker follow wheth
   if (!threadId) fab(false); // the card belongs to the button
   drawTarget();
 }
-function clearLog(agent) { $('msgs').replaceChildren(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
+function clearLog(agent) { $('msgs').replaceChildren(); dirty.clear(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
 
 function logoPic() { // the wordmark; the light-line variant on dark themes (the page follows prefers-color-scheme)
   const pic = document.createElement('picture'), src = document.createElement('source'), img = new Image();
@@ -1102,7 +1115,8 @@ async function pollAutoMoves() { // a short toast, with Undo, when the backgroun
 }
 async function refreshThreads() {
   const [r, pr] = await Promise.all([api('/api/threads'), api('/api/projects')]); if (!r.ok) return;
-  threadList = await r.json(); projects = pr.ok ? await pr.json() : [];
+  const list = await r.json(), prs = pr.ok ? await pr.json() : [];
+  threadList = list; projects = prs; // assigned together with the redraw below: the list never shows a chat the header has not caught up with
   if (store.get('seenInit') !== '1') { for (const t of threadList) if (!(t.id in seen)) seen[t.id] = t.lastSeq; store.set('seen', JSON.stringify(seen)); store.set('seenInit', '1'); } // existing chats start as read
   const unread = threadList.filter((t) => ledState(t) === 'unread').length;
   document.title = (unread ? `(${unread}) ` : '') + PRODUCT_NAME;
@@ -1128,7 +1142,8 @@ function drawThreads() {
 // ---- search: a modal. Titles match instantly, message text comes from the server's FTS5 index ----
 let searchGen = 0, searchTimer = null, jump = null, sel = -1;
 function doJump() {
-  const n = jump && $('msgs').querySelector(`[data-seq="${jump.seq}"]`); if (!n) return; jump = null;
+  if (paint) return; // text is still waiting to be drawn: flushPaint jumps once it is, so the hit is centred on its real size
+  const n =jump && $('msgs').querySelector(`[data-seq="${jump.seq}"]`); if (!n) return; jump = null;
   n.scrollIntoView({ block: 'center' }); n.classList.remove('flash'); void n.offsetWidth; n.classList.add('flash');
 }
 function openHit(h) {

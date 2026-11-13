@@ -14,7 +14,8 @@ import { contentText, rowsToTurns } from './transcript-util.ts';
  * Without `url` the agent falls back to the OpenAI-compatible route (`baseUrl`), which streams only the final text and has no read-back.
  *
  * options: url (ws://host:port), token | tokenEnv or password | passwordEnv (the gateway's shared secret), agentId?, sessionPrefix ("hub-"),
- * maxSeconds (900), finalGraceMs (8000: a run whose lifecycle ended but sent no final chat event is closed with its terminal reply after this long), device (default true: send a device identity so the gateway can pair this hub), deviceKeyFile?, clientId/clientMode ("cli"/"cli"),
+ * maxSeconds (900), heartbeatSeconds (20: a run's connection silent this long is checked, and reconnected when it does not answer within
+ * heartbeatTimeoutMs, 10000; a dropped connection is reopened with backoff up to reconnectMaxMs, 10000, and the run picks up where it was), finalGraceMs (8000: a run whose lifecycle ended but sent no final chat event is closed with its terminal reply after this long), device (default true: send a device identity so the gateway can pair this hub), deviceKeyFile?, clientId/clientMode ("cli"/"cli"),
  * deviceModule? (path to a module that signs the device payload instead of the built-in one)
  *
  * Device pairing: new devices are rejected with PAIRING_REQUIRED until an operator approves them (`openclaw devices approve <id>`). The
@@ -40,7 +41,10 @@ export class GatewayClient {
   private connecting: Promise<void> | undefined;
   private pending = new Map<string, Pending>();
   private listeners = new Set<(event: string, payload: any) => void>();
+  private drops = new Set<() => void>();
   private n = 0;
+  /** When the gateway last sent anything (a silent socket behind a flaky proxy may be dead without ever closing). */
+  lastFrameAt = 0;
   /** Sessions already subscribed on this connection (a subscription is per connection). */
   readonly subscribed = new Set<string>();
   /** The canonical key the gateway returned for a subscribed session. */
@@ -50,6 +54,19 @@ export class GatewayClient {
   constructor(o: ClientOpts) { this.o = o; }
 
   on(fn: (event: string, payload: any) => void): () => void { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+
+  /** Called when the open connection is lost (closed by the other side or a proxy, or `reset`). */
+  onDrop(fn: () => void): () => void { this.drops.add(fn); return () => this.drops.delete(fn); }
+
+  /** Give up on the current connection (it stopped answering): pending requests fail, drop listeners hear of it, the next call reconnects. */
+  reset(): void {
+    const ws = this.ws; if (!ws) return;
+    this.ws = undefined;
+    try { ws.close(); } catch { /* already closed */ }
+    this.lost(new GatewayError('CLOSED', 'the OpenClaw gateway connection stopped answering'));
+  }
+
+  private lost(e: Error) { this.dropAll(e); for (const f of this.drops) f(); }
 
   /** Open the socket and complete the handshake (once; later calls reuse the connection, and a dropped one is reopened). */
   ready(signal?: AbortSignal): Promise<void> {
@@ -74,8 +91,12 @@ export class GatewayClient {
       const timeout = setTimeout(() => fail(new GatewayError('TIMEOUT', 'the OpenClaw gateway did not complete the handshake in time')), this.o.timeoutMs ?? 15_000);
       signal?.addEventListener('abort', () => fail(new Error('cancelled')), { once: true });
       ws.onerror = () => fail(new GatewayError('UNREACHABLE', `could not reach the OpenClaw gateway at ${safeUrlText(this.o.url)}: check the URL and that it is running`));
-      ws.onclose = () => { this.dropAll(new GatewayError('CLOSED', 'the OpenClaw gateway connection closed')); };
+      ws.onclose = () => { // a socket already replaced (reset, or a newer connection) must not fail the requests of the current one
+        if (this.ws !== ws) return;
+        this.ws = undefined; this.lost(new GatewayError('CLOSED', 'the OpenClaw gateway connection closed'));
+      };
       ws.onmessage = async (m) => {
+        if (this.ws === ws) this.lastFrameAt = Date.now();
         let f: any; try { f = JSON.parse(String(m.data)); } catch { return; }
         if (f.type === 'event' && f.event === 'connect.challenge') {
           try {
@@ -112,11 +133,11 @@ export class GatewayClient {
 
   private dropAll(e: Error) { for (const [id, p] of this.pending) { clearTimeout(p.timer); p.reject(e); this.pending.delete(id); } this.subscribed.clear(); }
 
-  async request(method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
+  async request(method: string, params: Record<string, unknown>, signal?: AbortSignal, timeoutMs?: number): Promise<any> {
     await this.ready(signal);
     const id = `r${++this.n}`;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new GatewayError('TIMEOUT', `${method} timed out`)); }, this.o.timeoutMs ?? 30_000);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new GatewayError('TIMEOUT', `${method} timed out`)); }, timeoutMs ?? this.o.timeoutMs ?? 30_000);
       this.pending.set(id, { resolve, reject, timer });
       signal?.addEventListener('abort', () => { this.pending.delete(id); clearTimeout(timer); reject(new Error('cancelled')); }, { once: true });
       this.ws!.send(JSON.stringify({ type: 'req', id, method, params }));
@@ -133,6 +154,14 @@ function explain(e: { code?: string; message?: string; details?: { requestId?: s
   if (e.code === 'MISSING_SCOPE' || e.code === 'FORBIDDEN') return `the OpenClaw gateway refused: ${e.message ?? 'missing scope'}. A shared token alone is accepted but granted no scopes: read access needs a paired device. The hub sends one (options.device is on by default): list it on the gateway with "openclaw devices list" and approve it with "openclaw devices approve <requestId>", then try again`;
   return `the OpenClaw gateway said: ${e.message ?? e.code ?? 'error'}`;
 }
+
+/** Connection trouble, worth reconnecting for; anything else (refused, pairing, a bad request) is reported as it is. */
+const RETRY = new Set(['CLOSED', 'TIMEOUT', 'UNREACHABLE']);
+const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+  if (signal.aborted) return reject(new Error('cancelled'));
+  const t = setTimeout(resolve, ms);
+  signal.addEventListener('abort', () => { clearTimeout(t); reject(new Error('cancelled')); }, { once: true });
+});
 
 /** The text a `chat` event's `message` snapshot carries. */
 const messageText = (m: any): string => (m && typeof m === 'object' ? contentText(m.content ?? m.text) : typeof m === 'string' ? m : '');
@@ -193,6 +222,9 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
   const agentId = typeof o.agentId === 'string' ? { agentId: o.agentId } : {};
   const maxMs = Number(o.maxSeconds ?? 900) * 1000;
   const graceMs = Number(o.finalGraceMs ?? 8000); // how long a run whose lifecycle ended may wait for the final chat event
+  const beatMs = Number(o.heartbeatSeconds ?? 20) * 1000; // a run's connection silent this long is checked (0: never)
+  const beatTimeoutMs = Number(o.heartbeatTimeoutMs ?? 10_000);
+  const reconnectMaxMs = Number(o.reconnectMaxMs ?? 10_000); // the longest wait between two reconnect attempts
   const keyOf = (threadId: string) => `${prefix}${threadId}`;
 
   /** Make sure the session exists and this connection is subscribed to it (best effort: a gateway that creates sessions on first send needs neither). */
@@ -211,28 +243,73 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
   return {
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       const sessionKey = keyOf(input.threadId);
+      const started = Date.now();
       await client.ready(input.signal);
-      const canonical = await ensureSession(sessionKey, input.signal);
+      let canonical = await ensureSession(sessionKey, input.signal);
       const queue: { event: string; payload: any }[] = []; let wake: (() => void) | undefined; let runId: string | undefined;
+      let dropped = false, lastBeat = Date.now();
       const off = client.on((event, payload) => {
         if (!sameSession(payload, sessionKey, canonical)) return;
         if (payload?.runId && runId && payload.runId !== runId) return;
         queue.push({ event, payload }); wake?.();
       });
+      const offDrop = client.onDrop(() => { dropped = true; wake?.(); });
       // Text comes in segments: a turn with tool calls streams some text, then a `replace` delta (empty: the segment is over; with text: a new
       // segment starts), then more text after the tools. Each segment is its own message, so text and tool calls stay in order.
-      let seg = 0, open = false, streamed = '', last = '';
+      let seg = 0, open = false, streamed = '', last = '', shown = '';
       const mid = () => (seg <= 1 ? `${input.runId}-m` : `${input.runId}-m${seg}`);
       function* begin(text: string): Generator<HubEventBody> { seg++; open = true; streamed = text; yield { type: 'TEXT_MESSAGE_START', messageId: mid(), role: 'assistant' }; if (text) yield { type: 'TEXT_MESSAGE_CONTENT', messageId: mid(), delta: text }; }
-      function* close(): Generator<HubEventBody> { if (open) { open = false; last = streamed; yield { type: 'TEXT_MESSAGE_END', messageId: mid() }; } }
+      function* close(): Generator<HubEventBody> { if (open) { open = false; last = streamed; shown += streamed; yield { type: 'TEXT_MESSAGE_END', messageId: mid() }; } }
       let endedAt = 0, terminal = '';
+
+      const checkTime = () => {
+        if (input.signal.aborted) throw new Error('cancelled');
+        if (Date.now() - started > maxMs) throw new Error('openclaw run timed out');
+      };
+      /** Reopen a lost connection (a flaky proxy in between): retried with backoff until the run's time limit or Stop. */
+      async function reconnect(): Promise<void> {
+        for (let i = 0; ; i++) {
+          checkTime();
+          dropped = false;
+          try { await client.ready(input.signal); canonical = await ensureSession(sessionKey, input.signal); lastBeat = Date.now(); return; }
+          catch (e) { if (input.signal.aborted) throw new Error('cancelled'); if (e instanceof GatewayError && !RETRY.has(e.code)) throw e; }
+          await pause(Math.min(reconnectMaxMs, 500 * 2 ** i), input.signal);
+        }
+      }
+      /**
+       * After a reconnect, whatever the gateway sent in between is gone. `chat.history` says whether the run is still in flight (its events
+       * reach the new connection, and its final event carries the whole text) or ended while we were away: then its reply is read from the
+       * history and the run ends now, instead of waiting for a final event that will never come. Returns true when the run is over.
+       */
+      async function* catchUp(): AsyncGenerator<HubEventBody, boolean> {
+        let h: any;
+        try { h = await client.request('chat.history', { sessionKey, ...agentId }, input.signal); } catch (e) { if (input.signal.aborted) throw new Error('cancelled'); return false; }
+        if (!h || typeof h !== 'object' || !('inFlightRun' in h)) return false; // the gateway does not say: keep waiting (the time limit still holds)
+        const inflight = h.inFlightRun;
+        if (inflight && (!runId || !inflight.runId || inflight.runId === runId)) return false; // still running
+        const turns = rowsToTurns(h.messages, (row) => (row.__openclaw as { kind?: string } | undefined)?.kind === 'reset');
+        const u = turns.map((t) => t.role).lastIndexOf('user');
+        if (u < 0 || turns[u]!.text.replace(/\s+/g, '') !== input.message.replace(/\s+/g, '')) return false; // our message is not the last one: not ours to close
+        let reply = turns.slice(u + 1).filter((t) => t.role === 'assistant').map((t) => t.text).join('');
+        if (!reply) return false;
+        if (reply.startsWith(shown)) reply = reply.slice(shown.length); // segments already shown in full stay as they are
+        if (open && reply.length >= streamed.length && reply !== streamed) yield { type: 'TEXT_MESSAGE_SNAPSHOT', messageId: mid(), text: reply };
+        else if (!open && reply) yield* begin(reply);
+        yield* close();
+        return true;
+      }
       try {
-        const sent = await client.request('chat.send', { sessionKey, message: input.message, idempotencyKey: input.runId, ...agentId }, input.signal);
+        const send = () => client.request('chat.send', { sessionKey, message: input.message, idempotencyKey: input.runId, ...agentId }, input.signal);
+        let sent: any;
+        try { sent = await send(); } catch (e) {
+          // The connection went while sending: reconnect and send again. The run id is the idempotency key, so the gateway runs it once.
+          if (input.signal.aborted || !(e instanceof GatewayError) || !RETRY.has(e.code)) throw e;
+          client.reset(); yield { type: 'ACTIVITY', activity: 'Connection to OpenClaw lost, reconnecting…' };
+          await reconnect(); sent = await send();
+        }
         runId = sent?.runId;
-        const started = Date.now();
         for (;;) {
-          if (input.signal.aborted) throw new Error('cancelled');
-          if (Date.now() - started > maxMs) throw new Error('openclaw run timed out');
+          checkTime();
           const next = queue.shift();
           if (!next) {
             // The run's lifecycle ended but no final chat event came: finish with the terminal reply instead of hanging until the time limit.
@@ -240,6 +317,21 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
               if (open && terminal && terminal !== streamed && terminal.length >= streamed.length) yield { type: 'TEXT_MESSAGE_SNAPSHOT', messageId: mid(), text: terminal };
               else if (!open && terminal && terminal !== last) yield* begin(terminal);
               yield* close(); return;
+            }
+            if (dropped) {
+              yield { type: 'ACTIVITY', activity: 'Connection to OpenClaw lost, reconnecting…' };
+              await reconnect();
+              yield { type: 'ACTIVITY', activity: 'Reconnected to OpenClaw' };
+              if (yield* catchUp()) return;
+              continue;
+            }
+            // Heartbeat: a socket that has been silent for a while is asked something cheap. No answer means it is dead without having
+            // closed (a proxy dropped it): give it up, which reconnects above. The traffic also keeps an idle-timeout proxy from closing it.
+            if (beatMs > 0 && Date.now() - Math.max(client.lastFrameAt, lastBeat) > beatMs) {
+              lastBeat = Date.now();
+              try { await client.request('sessions.resolve', { key: sessionKey, allowMissing: true, ...agentId }, input.signal, beatTimeoutMs); }
+              catch (e) { if (input.signal.aborted) throw new Error('cancelled'); if (e instanceof GatewayError && RETRY.has(e.code)) client.reset(); }
+              continue;
             }
             await new Promise<void>((r) => { wake = r; setTimeout(r, 250); }); continue;
           }
@@ -264,7 +356,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
           } else if (p.state === 'aborted') throw new Error('cancelled');
           else if (p.state === 'error') throw new Error(client.clean(String(p.errorMessage ?? p.error ?? 'the OpenClaw gateway reported an error')));
         }
-      } finally { off(); }
+      } finally { off(); offDrop(); }
     },
     close() { client.close(); },
     async stop(threadId: string) { await client.request('chat.abort', { sessionKey: keyOf(threadId), ...agentId }); },

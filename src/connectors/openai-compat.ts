@@ -18,6 +18,20 @@ import { readSse, type SseMessage } from '../core/sse.ts';
 /** Maps a named SSE event (event: <name>) to hub events; return undefined to fall back to RAW. */
 export type NamedEventHandler = (msg: SseMessage) => HubEventBody[] | undefined;
 
+/**
+ * Node's fetch reports a stream that broke off as a bare "terminated"; the reason is in `cause`. Say which it was: nothing arrived for
+ * five minutes (fetch's own body timeout: a long tool call that sends no progress), or the connection was closed (the agent, or a proxy
+ * in between). Errors that are not a cut stream keep their message.
+ */
+export function streamCut(err: unknown): string {
+  const e = err as { message?: string; cause?: { code?: string; name?: string; message?: string } };
+  const c = e?.cause;
+  if (c?.code === 'UND_ERR_BODY_TIMEOUT') return 'the agent sent nothing for 5 minutes and the stream was dropped (a long step without progress updates); the agent may still be working on it';
+  if (c?.code === 'UND_ERR_SOCKET' || c?.code === 'ECONNRESET' || c?.code === 'UND_ERR_CLOSED') return `the connection to the agent was closed mid-reply (${c.message ?? c.code}): the agent or a proxy in between dropped it; the agent may still be working on it`;
+  if (c) return `${e.message ?? 'stream error'} (${c.code ?? c.name ?? 'cause'}: ${c.message ?? ''})`;
+  return String(e?.message ?? err);
+}
+
 export const openaiCompat: ConnectorFactory = (agent: AgentConfig): Connector => makeOpenaiCompat(agent);
 
 /**
@@ -62,6 +76,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
       let textOpen = false;
       const openTools = new Map<number, string>(); // index -> toolCallId
 
+      try {
       for await (const msg of readSse(res.body)) {
         if (msg.data === '[DONE]') break;
         if (msg.event) {
@@ -115,6 +130,10 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
           for (const id of openTools.values()) yield { type: 'TOOL_CALL_END', toolCallId: id };
           openTools.clear();
         }
+      }
+      } catch (err) {
+        if (input.signal.aborted) throw err;
+        throw new Error(clean(streamCut(err)));
       }
       for (const id of openTools.values()) yield { type: 'TOOL_CALL_END', toolCallId: id };
       if (textOpen) yield { type: 'TEXT_MESSAGE_END', messageId };

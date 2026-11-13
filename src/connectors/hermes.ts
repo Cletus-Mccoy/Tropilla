@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { secret } from '../core/config.ts';
 import { guardedFetch } from '../core/netguard.ts';
-import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory } from '../core/connector.ts';
+import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { makeOpenaiCompat, type NamedEventHandler } from './openai-compat.ts';
 import { rowsToTurns, type TimedTurn } from './transcript-util.ts';
@@ -55,9 +55,34 @@ function pageOf(body: unknown): { rows: unknown[]; returned: number; desc: boole
   return { rows: rows as unknown[], returned: typeof pg.returned === 'number' ? pg.returned : rows.length, desc: pg.order === 'desc' };
 }
 
+/** The run's error when Hermes closed a turn that its own restart interrupted. */
+export const HERMES_INTERRUPTED = 'Hermes ended this turn early: it reported zero tokens used, which is how it closes a turn when it is restarted mid-reply. The reply above is cut short; send the message again or ask it to continue';
+
+/**
+ * Hermes closes a turn that its own restart interrupted as if it were finished: `finish_reason` and `[DONE]` arrive (so the stream check in
+ * openai-compat passes), with a usage report of all zeros. Seen on a live hub (0.13.5): 33 s of reasoning and a line of text, then usage
+ * `{prompt_tokens: 0, completion_tokens: 0}` and a clean end. A real model call always counts prompt tokens (a finished turn in
+ * fixtures/hermes-tool-progress.jsonl reports 89576), so a turn whose final usage is zero was cut short, wherever the restart landed
+ * (reasoning, a tool call, the answer, or before the first token: then the reply is simply empty). Hermes only:
+ * other OpenAI-compatible servers may report zeros for real.
+ */
+export function failInterrupted(run: (input: RunInput) => AsyncIterable<HubEventBody>): (input: RunInput) => AsyncGenerator<HubEventBody> {
+  return async function* (input) {
+    let zero = false; // the LAST usage report decides: a restart can land while reasoning, during a tool call, mid-answer or before any output
+    for await (const ev of run(input)) {
+      if (ev.type === 'CUSTOM' && ev.name === 'usage') {
+        const u = ev.value as { prompt_tokens?: unknown; completion_tokens?: unknown } | null;
+        zero = !!u && typeof u === 'object' && Number(u.prompt_tokens) === 0 && Number(u.completion_tokens) === 0;
+      }
+      yield ev;
+    }
+    if (zero && !input.signal.aborted) throw new Error(HERMES_INTERRUPTED);
+  };
+}
+
 export const hermes: ConnectorFactory = (agent: AgentConfig): Connector => {
   const o = agent.options;
-  if (o.session !== true) return makeOpenaiCompat(agent, hermesProgress);
+  if (o.session !== true) { const base = makeOpenaiCompat(agent, hermesProgress); return { ...base, run: failInterrupted((i) => base.run(i)) }; }
   const root = String(o.baseUrl ?? '').replace(/\/$/, '').replace(/\/v1$/, '');
   const apiKey = secret(o, 'apiKey');
   const pageSize = Math.max(1, Math.min(1000, Number(o.pageSize ?? 200)));
@@ -89,7 +114,8 @@ export const hermes: ConnectorFactory = (agent: AgentConfig): Connector => {
     // After a turn, Hermes' own record of the reply carries its exact token count (`token_count` on the assistant row): report it as usage,
     // so the generation stats are exact for Hermes. A failure to read it never fails the run.
     async *run(input) {
-      yield* base.run(input);
+      yield* failInterrupted((i) => base.run(i))(input); // before the token count below, which would read an older turn's row
+
       try {
         const { rows } = await allRows(input.threadId, input.signal);
         const last = [...rows].reverse().find((r) => r && typeof r === 'object' && (r as { role?: unknown }).role === 'assistant' && typeof (r as { token_count?: unknown }).token_count === 'number') as { token_count: number } | undefined;

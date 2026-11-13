@@ -2,6 +2,15 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.13.6
+
+- **Fixed: a Hermes reply cut short by a Hermes restart still passed as complete.** The live events of such a run (0.13.5) show why the
+  0.13.5 check missed it: Hermes closes the interrupted turn cleanly, with `finish_reason` and `[DONE]`, but reports a usage of all zeros.
+  A real model call always counts prompt tokens (a finished turn in the Hermes fixture reports 89576), so a Hermes turn whose final usage is
+  zero now fails the run with "Hermes ended this turn early", wherever the restart landed (reasoning, a tool call, the answer, or before the
+  first token); the partial reply stays. Hermes only: other
+  OpenAI-compatible servers may report zeros for real.
+
 ## 0.13.5
 
 - **Fixed: a Hermes reply cut short by a restart passed as complete.** An agent restarted mid-reply can close its response cleanly, which

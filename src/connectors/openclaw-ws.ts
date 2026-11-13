@@ -157,6 +157,10 @@ function explain(e: { code?: string; message?: string; details?: { requestId?: s
 
 /** Connection trouble, worth reconnecting for; anything else (refused, pairing, a bad request) is reported as it is. */
 const RETRY = new Set(['CLOSED', 'TIMEOUT', 'UNREACHABLE']);
+/** Refusals that waiting does not fix. While reconnecting, any other gateway answer is taken as temporary: a gateway that is restarting
+ *  answers the handshake with "gateway starting; retry shortly" (seen live on 0.13.4) before it accepts connections again. */
+const PERMANENT = new Set(['PAIRING_REQUIRED', 'UNAUTHORIZED', 'FORBIDDEN', 'MISSING_SCOPE', 'INVALID_REQUEST']);
+const reconnectable = (e: unknown) => !(e instanceof GatewayError && PERMANENT.has(e.code));
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   if (signal.aborted) return reject(new Error('cancelled'));
   const t = setTimeout(resolve, ms);
@@ -272,7 +276,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
           checkTime();
           dropped = false;
           try { await client.ready(input.signal); canonical = await ensureSession(sessionKey, input.signal); lastBeat = Date.now(); return; }
-          catch (e) { if (input.signal.aborted) throw new Error('cancelled'); if (e instanceof GatewayError && !RETRY.has(e.code)) throw e; }
+          catch (e) { if (input.signal.aborted) throw new Error('cancelled'); if (!reconnectable(e)) throw e; }
           await pause(Math.min(reconnectMaxMs, 500 * 2 ** i), input.signal);
         }
       }

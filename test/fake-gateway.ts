@@ -27,7 +27,7 @@ export type GatewayOpts = { /** Real device auth: a connect without a device is 
 export async function fakeGateway(o: GatewayOpts = {}) {
   const sessions = new Map<string, Row[]>(); const seen: { method: string; params: any }[] = []; const connects: any[] = []; const sockets = new Set<Socket>();
   let aborted: string[] = []; let hold = false; let release: ((mode?: 'events' | 'silent') => void) | undefined;
-  const frozen = new Set<Socket>(); const inflight = new Map<string, string>(); let latest: ((event: string, payload: object) => void) | undefined;
+  let starting = 0; const frozen = new Set<Socket>(); const inflight = new Map<string, string>(); let latest: ((event: string, payload: object) => void) | undefined;
   const server: Server = createServer();
   server.on('upgrade', (req, socket: Socket) => {
     sockets.add(socket); socket.on('close', () => sockets.delete(socket));
@@ -54,6 +54,7 @@ export async function fakeGateway(o: GatewayOpts = {}) {
           return res({ type: 'hello-ok', protocol: 4, auth: { role: 'operator', scopes: granted }, policy: { maxPayload: 1 << 20 } });
         }
         if (o.requirePairing) return err('PAIRING_REQUIRED', 'pairing required', { requestId: 'req-42', recommendedNextStep: 'approve it on the gateway' });
+        if (starting > 0) { starting--; err('UNAVAILABLE', 'gateway starting; retry shortly'); return socket.end(); } // as a live gateway answers while it restarts
         if (o.token && f.params.auth?.token !== o.token) return err('UNAUTHORIZED', 'bad token');
         return res({ type: 'hello-ok', protocol: 4, auth: { role: 'operator', scopes: o.scopes ?? ['operator.read', 'operator.write'] }, policy: { maxPayload: 1 << 20 } });
       }
@@ -120,6 +121,8 @@ export async function fakeGateway(o: GatewayOpts = {}) {
     dropConnections: () => { for (const s of sockets) s.destroy(); },
     /** Stop answering on the open connections without closing them (a dead socket behind a proxy); new connections still work. */
     freeze: () => { for (const s of sockets) frozen.add(s); },
+    /** A gateway restart: every connection drops and the next `n` handshakes are refused with "gateway starting; retry shortly". */
+    restart: (n: number) => { starting = n; for (const s of sockets) s.destroy(); },
     close: () => { for (const s of sockets) s.destroy(); server.close(); },
   };
 }

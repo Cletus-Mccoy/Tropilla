@@ -2,6 +2,17 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.13.5
+
+- **Fixed: a Hermes reply cut short by a restart passed as complete.** An agent restarted mid-reply can close its response cleanly, which
+  looked like a normal end: the run finished with half a message and no error. A finished OpenAI-compatible stream says so (a `finish_reason`,
+  then `[DONE]`, as a real Hermes capture shows); one that closes without either now fails the run with "the stream ended before the agent
+  finished", and the text that arrived stays. Found while testing 0.13.4 on a live hub.
+- **Fixed: an OpenClaw run gave up while the gateway was still restarting.** After a dropped connection the run reconnects, but a
+  gateway that is starting up answers the handshake with "gateway starting; retry shortly", and 0.13.4 took that as final. While reconnecting,
+  every gateway answer is now taken as temporary except refusals that waiting does not fix (pairing, token, scope, a bad request); the run
+  keeps trying within `maxSeconds`. Also found on the live hub.
+
 ## 0.13.4
 
 - **Fixed: opening a long Hermes or OpenClaw chat crawled to the bottom.** These agents stream one event per token, and each one re-parsed the

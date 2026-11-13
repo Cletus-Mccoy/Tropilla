@@ -32,6 +32,9 @@ export function streamCut(err: unknown): string {
   return String(e?.message ?? err);
 }
 
+/** The run's error when a stream closes without a finish_reason or [DONE] (an agent restarted mid-reply closes it cleanly). */
+export const STREAM_ENDED_EARLY = 'the stream ended before the agent finished (no finish_reason or [DONE]): the agent was restarted or a proxy closed the connection, so the reply above is cut short; the agent may still be working on it';
+
 export const openaiCompat: ConnectorFactory = (agent: AgentConfig): Connector => makeOpenaiCompat(agent);
 
 /**
@@ -75,10 +78,13 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
       const messageId = `${input.runId}-m`;
       let textOpen = false;
       const openTools = new Map<number, string>(); // index -> toolCallId
+      // A finished stream says so: a finish_reason, then [DONE]. An agent that is restarted mid-reply may close the response cleanly,
+      // which looks like a normal end; without either marker the reply was cut short and the run must not count as finished.
+      let ended = false;
 
       try {
       for await (const msg of readSse(res.body)) {
-        if (msg.data === '[DONE]') break;
+        if (msg.data === '[DONE]') { ended = true; break; }
         if (msg.event) {
           const mapped = onNamedEvent?.(msg);
           if (mapped) yield* mapped;
@@ -98,6 +104,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
           const e = chunk.error;
           throw new Error(clean(typeof e === 'string' ? e : `${e.type ?? 'error'}: ${e.message ?? JSON.stringify(e)}`));
         }
+        if (chunk.choices?.[0]?.finish_reason) ended = true;
         if (chunk.usage && typeof chunk.usage === 'object') yield { type: 'CUSTOM', name: 'usage', value: chunk.usage }; // with or without a delta in the same chunk
         const delta = chunk.choices?.[0]?.delta;
         if (!delta) {
@@ -137,6 +144,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
       }
       for (const id of openTools.values()) yield { type: 'TOOL_CALL_END', toolCallId: id };
       if (textOpen) yield { type: 'TEXT_MESSAGE_END', messageId };
+      if (!ended && !input.signal.aborted) throw new Error(STREAM_ENDED_EARLY); // what arrived is kept above; the run fails instead of passing as complete
     },
   };
 }

@@ -66,6 +66,19 @@ test('a connection that stays open but stops answering is found by the heartbeat
   } finally { conn.close?.(); gw.close(); }
 });
 
+test('a gateway that is restarting answers "gateway starting; retry shortly" for a while: the run keeps trying and then picks up the reply', async () => {
+  const gw = await fakeGateway(); gw.holdNextRun();
+  const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, ...fast } });
+  try {
+    const r = start(conn, 'rc5', 'survive the restart');
+    await sleep(150); gw.restart(3); gw.finishHeld('silent'); // seen live on 0.13.4: the run failed on the first refused handshake
+    const t0 = Date.now(); await r.done;
+    assert.ok(Date.now() - t0 < 8000, 'ends once the gateway accepts again, not at the time limit');
+    assert.equal(text(r.out), 'Gateway says: survive the restart');
+    assert.ok(r.out.some((e: any) => e.type === 'ACTIVITY' && /Reconnected/.test(e.activity)));
+  } finally { conn.close?.(); gw.close(); }
+});
+
 test('Stop still works while the connection is down', async () => {
   const gw = await fakeGateway(); gw.holdNextRun();
   const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, ...fast } });

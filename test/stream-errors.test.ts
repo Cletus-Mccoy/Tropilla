@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { makeOpenaiCompat, streamCut } from '../src/connectors/openai-compat.ts';
+import { makeOpenaiCompat, STREAM_ENDED_EARLY, streamCut } from '../src/connectors/openai-compat.ts';
 
 test('a cut stream says why, instead of a bare "terminated"', () => {
   const cut = (code: string, message = '') => Object.assign(new TypeError('terminated'), { cause: Object.assign(new Error(message), { code }) });
@@ -26,6 +26,30 @@ test('a Hermes stream that the server closes mid-reply fails the run with the re
     await assert.rejects((async () => { for await (const e of c.run({ threadId: 't', runId: 'r', message: 'hi', history: [], signal: new AbortController().signal })) seen.push(e.type); })(), /closed mid-reply/);
     assert.ok(seen.includes('TEXT_MESSAGE_CONTENT'), 'what arrived before the cut is kept');
   } finally { server.close(); }
+});
+
+test('a stream that closes cleanly mid-reply (the agent was restarted) fails the run instead of passing a cut reply as complete', async () => {
+  const chunk = (o: object) => `data: ${JSON.stringify(o)}\n\n`;
+  const run = async (body: string) => {
+    const server = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(body); }); // a clean close, no reset
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const c = makeOpenaiCompat({ id: 'h', type: 'hermes', options: { baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1` } });
+    const seen: { type: string; delta?: string }[] = [];
+    try {
+      for await (const e of c.run({ threadId: 't', runId: 'r', message: 'hi', history: [], signal: new AbortController().signal })) seen.push(e as never);
+      return { seen, error: undefined as string | undefined };
+    } catch (e) { return { seen, error: (e as Error).message }; } finally { server.close(); }
+  };
+  const part = chunk({ choices: [{ delta: { content: 'half a rep' }, finish_reason: null }] });
+  const cut = await run(part);
+  assert.equal(cut.error, STREAM_ENDED_EARLY);
+  assert.equal(cut.seen.filter((e) => e.type === 'TEXT_MESSAGE_CONTENT').map((e) => e.delta).join(''), 'half a rep', 'what arrived is kept');
+  assert.equal(cut.seen.at(-1)!.type, 'TEXT_MESSAGE_END', 'the message is closed before the run fails');
+  // The real Hermes ending (fixtures/hermes-tool-progress.jsonl): finish_reason stop, then [DONE]. Either marker alone also counts as finished.
+  assert.equal((await run(part + chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + 'data: [DONE]\n\n')).error, undefined);
+  assert.equal((await run(part + chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] }))).error, undefined, 'finish_reason without [DONE]');
+  assert.equal((await run(part + 'data: [DONE]\n\n')).error, undefined, '[DONE] without finish_reason');
+  assert.equal((await run(part + chunk({ choices: [{ finish_reason: 'length' }] }))).error, undefined, 'a finish_reason in a chunk without a delta');
 });
 
 test('a RAW status line ({kind, text}, as Hermes sends lifecycle notes) shows its text, not escaped JSON', () => {

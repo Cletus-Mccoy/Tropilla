@@ -2,6 +2,14 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.13.11
+
+- **Fixed: OpenClaw thinking shows as a Thinking block.** With a thinking level set, the gateway streams each thought on an agent
+  `thinking` stream (the text so far plus the new part). It was not mapped, so every update showed as a raw line holding the whole thought
+  again. Each thought is now one collapsible Thinking block fed by its deltas; the marker the gateway sends once a thought is stored adds nothing.
+- **Fixed: an OpenClaw answer split by tool calls was shown twice.** The final event carries every segment of the turn joined together;
+  it was compared with the last segment only, so the whole answer came again as a new message at the end. Only text not shown yet is added now.
+
 ## 0.13.10
 
 - **Changed: an agent's explanation and the tool calls it leads into are one block.** The short text an agent writes before calling tools

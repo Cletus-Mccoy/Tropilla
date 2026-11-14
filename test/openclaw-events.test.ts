@@ -160,3 +160,29 @@ test('mapAgentEvent: the gateway\'s progress steps (seen live) are status lines,
   assert.deepEqual(gap.detail, { reason: 'seq gap', expected: 3, received: 4 }, 'the notice itself is kept');
   assert.equal(mapAgentEvent({ stream: 'error', data: { odd: 1 } })[0]!.type, 'RAW', 'an error of another shape stays RAW');
 });
+
+test('thinking (seen live): each thought is one reasoning block fed by its deltas; the persisted marker adds nothing', () => {
+  const th = (data: any) => mapAgentEvent({ stream: 'thinking', runId: 'r1', data });
+  assert.deepEqual(th({ text: 'The', delta: 'The', itemId: 'i1' }), [{ type: 'REASONING_CONTENT', messageId: 'r1-r-i1', delta: 'The' }]);
+  assert.deepEqual(th({ text: 'The user wants', delta: ' user wants', itemId: 'i1' }), [{ type: 'REASONING_CONTENT', messageId: 'r1-r-i1', delta: ' user wants' }], 'the delta, not the whole text so far');
+  assert.equal((th({ text: 'Let', delta: 'Let', itemId: 'i2' })[0] as any).messageId, 'r1-r-i2', 'a new thought is a new block');
+  assert.deepEqual(th({ phase: 'persisted', itemId: 'i1', messageId: 'm1', messageRunId: 'r1' }), []);
+  assert.equal(th({ something: 'else' })[0]!.type, 'RAW', 'another shape is kept');
+});
+
+test('a final that repeats every segment of the turn (seen live) is not shown again; new text after them still is', async () => {
+  const rows = (final: string) => [
+    chat('delta', { deltaText: "I'll check.", ...text("I'll check.") }),
+    { event: 'agent', payload: { stream: 'tool', data: { phase: 'start', name: 'exec', toolCallId: 'c1', args: {} } } },
+    chat('delta', { deltaText: '', replace: true, ...text('') }),
+    { event: 'agent', payload: { stream: 'tool', data: { phase: 'result', name: 'exec', toolCallId: 'c1', result: 'ok' } } },
+    chat('delta', { deltaText: 'All good.', replace: true, ...text('All good.') }),
+    chat('delta', { deltaText: '', replace: true, ...text('') }),
+    chat('final', text(final)),
+  ];
+  const same = await replayRun(rows("I'll check.\n\nAll good."));
+  assert.equal(same.filter((e) => e.type === 'TEXT_MESSAGE_START').length, 2, 'two segments, no third message with both again');
+  assert.equal(textOf(same), "I'll check.All good.");
+  const more = await replayRun(rows("I'll check.\n\nAll good.\n\nOne more thing."));
+  assert.equal(textOf(more), "I'll check.All good.One more thing.", 'only the part not shown yet');
+});

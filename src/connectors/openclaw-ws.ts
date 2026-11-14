@@ -229,6 +229,12 @@ export function mapAgentEvent(p: any): HubEventBody[] {
     return prompt !== undefined || completion !== undefined ? [{ type: 'CUSTOM', name: 'usage', value: { prompt_tokens: prompt ?? 0, completion_tokens: completion ?? 0 } }] : [{ type: 'RAW', source: 'openclaw:agent:usage', data: d }];
   }
   if (stream === 'plan' && typeof d.text === 'string') return [{ type: 'ACTIVITY', activity: d.text.slice(0, 200) }];
+  // Thinking (seen live with a thinking level set): {text: all so far, delta: the new part, itemId: one per thought}, then
+  // {phase: "persisted", itemId, messageId} once the thought is stored. One reasoning block per thought; the marker says nothing new.
+  if (stream === 'thinking') {
+    if (typeof d.delta === 'string') return d.delta ? [{ type: 'REASONING_CONTENT', messageId: `${p.runId ?? 'run'}-r-${d.itemId ?? ''}`, delta: d.delta }] : [];
+    if (d.phase === 'persisted') return [];
+  }
   // The gateway's own progress steps become the status line, only when it sends one (seen live: preparing_workspace, preparing_context,
   // starting_model, then a lifecycle `model` phase per model turn, `finishing` at the end). A model turn is often the longest silence of a run.
   if (stream === 'run_status' && typeof d.phase === 'string' && d.phase) return [{ type: 'ACTIVITY', activity: RUN_STEPS[d.phase] ?? stepLabel(d.phase) }];
@@ -303,6 +309,19 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
       function* begin(text: string): Generator<HubEventBody> { seg++; open = true; streamed = text; yield { type: 'TEXT_MESSAGE_START', messageId: mid(), role: 'assistant' }; if (text) yield { type: 'TEXT_MESSAGE_CONTENT', messageId: mid(), delta: text }; }
       function* close(): Generator<HubEventBody> { if (open) { open = false; last = streamed; shown += streamed; yield { type: 'TEXT_MESSAGE_END', messageId: mid() }; } }
       let endedAt = 0, terminal = '';
+      /**
+       * The part of a whole reply (final event, terminal reply, history) not shown yet. The gateway's final text joins every segment of the turn
+       * (seen live: four segments split by tool calls came back as one 1775-character message), so it is compared with all of them, not
+       * only the last; whitespace between segments may differ.
+       */
+      const unseen = (full: string): string => {
+        const want = shown.replace(/\s+/g, '');
+        if (!want) return full;
+        if (want.endsWith(full.replace(/\s+/g, ''))) return ''; // only the last segment(s) again
+        let i = 0, n = 0;
+        while (i < full.length && n < want.length) { if (!/\s/.test(full[i]!)) { if (full[i] !== want[n]) return full; n++; } i++; }
+        return n === want.length ? full.slice(i).replace(/^\s+/, '') : full;
+      };
 
       const checkTime = () => {
         if (input.signal.aborted) throw new Error('cancelled');
@@ -357,7 +376,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
             // The run's lifecycle ended but no final chat event came: finish with the terminal reply instead of hanging until the time limit.
             if (endedAt && Date.now() - endedAt > graceMs) {
               if (open && terminal && terminal !== streamed && terminal.length >= streamed.length) yield { type: 'TEXT_MESSAGE_SNAPSHOT', messageId: mid(), text: terminal };
-              else if (!open && terminal && terminal !== last) yield* begin(terminal);
+              else if (!open && terminal && terminal !== last && unseen(terminal)) yield* begin(unseen(terminal));
               yield* close(); return;
             }
             if (dropped) {
@@ -392,7 +411,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
           } else if (p.state === 'final') {
             const full = messageText(p.message);
             if (open && full && full !== streamed && full.length >= streamed.length) yield { type: 'TEXT_MESSAGE_SNAPSHOT', messageId: mid(), text: full }; // the authoritative final text
-            else if (!open && full && full !== last) yield* begin(full); // no deltas at all, or a final that differs from the last segment
+            else if (!open && full && full !== last && unseen(full)) yield* begin(unseen(full)); // no deltas at all, or text not shown yet
             yield* close();
             return;
           } else if (p.state === 'aborted') throw new Error('cancelled');

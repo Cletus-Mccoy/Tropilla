@@ -46,9 +46,10 @@ test('sameSession: the plain key, the canonical key and a key ending in :<key> m
 
 test('a recorded plain answer: one text message, nothing unmapped, no zero usage stored', async () => {
   const ev = await replayRun(fixture('pong'));
-  assert.deepEqual(ev.map((e) => e.type), ['TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END']);
+  assert.deepEqual(ev.filter((e) => e.type !== 'ACTIVITY').map((e) => e.type), ['TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END']);
   assert.equal(textOf(ev), 'pong');
-  assert.equal(ev.filter((e) => e.type === 'RAW' || e.type === 'CUSTOM').length, 0, 'lifecycle, run_status and the "usage unavailable" report are not events');
+  assert.equal(ev.filter((e) => e.type === 'RAW' || e.type === 'CUSTOM').length, 0, 'lifecycle, run_status and the "usage unavailable" report are not stored as such');
+  assert.ok(ev.findIndex((e) => e.type === 'ACTIVITY') < ev.findIndex((e) => e.type === 'TEXT_MESSAGE_START'), 'the gateway\'s progress steps come before the text, as status lines');
 });
 
 test('a recorded run with a shell tool: the call, its arguments and output, then the answer, in that order', async () => {
@@ -141,5 +142,21 @@ test('mapAgentEvent: usage with numbers is kept, "unavailable" is not an event, 
   assert.deepEqual(mapAgentEvent({ stream: 'usage', data: { outputTokens: 0, usageReport: { state: 'unavailable' } } }), []);
   assert.equal((mapAgentEvent({ stream: 'usage', data: { usage: { inputTokens: 5, outputTokens: 7 } } })[0] as any).value.completion_tokens, 7);
   assert.deepEqual(mapAgentEvent({ stream: 'tool', data: { phase: 'update', toolCallId: 'x', name: 'exec', partialResult: { content: [] } } }), []);
-  for (const stream of ['item', 'command_output', 'run_status', 'lifecycle']) assert.deepEqual(mapAgentEvent({ stream, data: { phase: 'start' } }), []);
+  for (const stream of ['item', 'command_output', 'lifecycle']) assert.deepEqual(mapAgentEvent({ stream, data: { phase: 'start' } }), []);
+});
+
+test('mapAgentEvent: the gateway\'s progress steps (seen live) are status lines, only when sent; a seq gap notice is readable', () => {
+  const act = (p: any) => mapAgentEvent(p).map((e: any) => e.activity);
+  assert.deepEqual(act({ stream: 'run_status', data: { phase: 'preparing_workspace' } }), ['Preparing workspace…']);
+  assert.deepEqual(act({ stream: 'run_status', data: { phase: 'preparing_context' } }), ['Preparing context…']);
+  assert.deepEqual(act({ stream: 'run_status', data: { phase: 'starting_model' } }), ['Starting the model…']);
+  assert.deepEqual(act({ stream: 'run_status', data: { phase: 'loading_skills' } }), ['Loading skills…'], 'a step not seen yet still reads as words');
+  assert.deepEqual(act({ stream: 'lifecycle', data: { phase: 'model', provider: 'ollama', model: 'chat' } }), ['Model is working…']);
+  assert.deepEqual(act({ stream: 'lifecycle', data: { phase: 'model', provider: null, model: null } }), [], 'the closing model event (no model) says nothing');
+  assert.deepEqual(act({ stream: 'lifecycle', data: { phase: 'finishing', stopReason: 'stop' } }), ['Finishing…']);
+  assert.deepEqual(act({ stream: 'lifecycle', data: { phase: 'end' } }), []);
+  const gap = mapAgentEvent({ stream: 'error', data: { reason: 'seq gap', expected: 3, received: 4 } })[0] as any;
+  assert.equal(gap.activity, 'OpenClaw: seq gap (expected event 3, got 4)');
+  assert.deepEqual(gap.detail, { reason: 'seq gap', expected: 3, received: 4 }, 'the notice itself is kept');
+  assert.equal(mapAgentEvent({ stream: 'error', data: { odd: 1 } })[0]!.type, 'RAW', 'an error of another shape stays RAW');
 });

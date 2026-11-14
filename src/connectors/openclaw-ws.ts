@@ -200,6 +200,9 @@ export function sameSession(payload: any, key: string, canonical?: string): bool
   return sk === key || sk === canonical || sk.endsWith(`:${key}`);
 }
 
+const RUN_STEPS: Record<string, string> = { preparing_workspace: 'Preparing workspace…', preparing_context: 'Preparing context…', starting_model: 'Starting the model…' };
+const stepLabel = (phase: string) => { const s = phase.replace(/[_-]+/g, ' ').trim().slice(0, 80); return s ? s[0]!.toUpperCase() + s.slice(1) + '…' : 'Working…'; };
+
 /** Maps one `agent` event (tool, usage, plan, lifecycle) to hub events. Shapes beyond the documented names are read defensively; anything else goes out as RAW. */
 export function mapAgentEvent(p: any): HubEventBody[] {
   const d = p?.data ?? {}, stream = String(p?.stream ?? '');
@@ -226,7 +229,17 @@ export function mapAgentEvent(p: any): HubEventBody[] {
     return prompt !== undefined || completion !== undefined ? [{ type: 'CUSTOM', name: 'usage', value: { prompt_tokens: prompt ?? 0, completion_tokens: completion ?? 0 } }] : [{ type: 'RAW', source: 'openclaw:agent:usage', data: d }];
   }
   if (stream === 'plan' && typeof d.text === 'string') return [{ type: 'ACTIVITY', activity: d.text.slice(0, 200) }];
-  // lifecycle, run_status (preparing_workspace ...), item and command_output repeat what the tool and chat events already say.
+  // The gateway's own progress steps become the status line, only when it sends one (seen live: preparing_workspace, preparing_context,
+  // starting_model, then a lifecycle `model` phase per model turn, `finishing` at the end). A model turn is often the longest silence of a run.
+  if (stream === 'run_status' && typeof d.phase === 'string' && d.phase) return [{ type: 'ACTIVITY', activity: RUN_STEPS[d.phase] ?? stepLabel(d.phase) }];
+  if (stream === 'lifecycle' && d.phase === 'model' && d.model) return [{ type: 'ACTIVITY', activity: 'Model is working…' }];
+  if (stream === 'lifecycle' && d.phase === 'finishing') return [{ type: 'ACTIVITY', activity: 'Finishing…' }];
+  // A notice from the gateway, such as {reason: "seq gap", expected: 3, received: 4} (seen live): its event stream skipped one.
+  if (stream === 'error' && typeof d.reason === 'string') {
+    const gap = typeof d.expected === 'number' && typeof d.received === 'number' ? ` (expected event ${d.expected}, got ${d.received})` : '';
+    return [{ type: 'ACTIVITY', activity: `OpenClaw: ${d.reason.slice(0, 120)}${gap}`, detail: d }];
+  }
+  // The rest of lifecycle (start, end), item and command_output repeat what the tool and chat events already say.
   if (stream === 'lifecycle' || stream === 'run' || stream === 'run_status' || stream === 'items' || stream === 'item' || stream === 'command_output' || stream === 'approvals') return [];
   return [{ type: 'RAW', source: `openclaw:agent:${stream || 'unknown'}`, data: d }];
 }

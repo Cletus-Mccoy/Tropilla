@@ -2,6 +2,16 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.13.9
+
+- **Changed: OpenClaw shows its own progress steps.** The gateway's step events (preparing the workspace and context, starting the model,
+  each model turn, finishing) become the status line of the run, so a long model turn reads "Model is working…" instead of looking stuck.
+  Only steps the gateway sends are shown; a pause between events is never turned into a status. Traces of live runs showed why OpenClaw
+  output comes in bursts: the gateway sends no reasoning (with either set of capabilities), a tool call arrives only after a silent model turn,
+  and it holds back the end of each reply and sends it in one piece. That happens before the hub; these steps are what it does send.
+- **Fixed: a gateway notice such as `{"reason":"seq gap","expected":3,"received":4}` showed as raw JSON.** It now reads
+  "OpenClaw: seq gap (expected event 3, got 4)", and the notice itself is kept with it.
+
 ## 0.13.8
 
 - **Added: OpenClaw diagnostics, off by default.** `traceFile` (a file name, written in the data directory) records every event the gateway

@@ -2,6 +2,13 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.13.10
+
+- **Changed: an agent's explanation and the tool calls it leads into are one block.** The short text an agent writes before calling tools
+  ("Let me find the inventory…") and the tool cards after it are held together by a rail on the left, with the explanation in the muted
+  colour, so a run reads as steps instead of loose text and cards. The answer after the last tool stays outside. Only a finished text
+  segment is grouped (OpenClaw closes one before each tool); an agent that keeps one message open around its tools is shown as before.
+
 ## 0.13.9
 
 - **Changed: OpenClaw shows its own progress steps.** The gateway's step events (preparing the workspace and context, starting the model,

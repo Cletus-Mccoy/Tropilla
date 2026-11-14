@@ -330,6 +330,10 @@
   .turn { margin:0 0 24px; } .turn.user .bubble { border-radius:18px 18px 4px 18px; padding:10px 15px; line-height:1.5; }
   .tool { border-radius:var(--r-lg); margin:0 0 14px; } .tool > summary { padding:9px 12px; } .tool > summary:hover { background:var(--hover); }
   details.think { margin:0 0 12px; }
+  /* a step: the agent's short explanation and the tool calls it leads into, held together by a rail */
+  .step { border-left:2px solid var(--line); padding:0 0 0 12px; margin:0 0 16px; }
+  .step > .md { margin:0 0 8px; color:var(--mut); }
+  .step > .tool { margin:0 0 8px; } .step > .tool:last-child { margin-bottom:0; }
   footer .col { border-radius:var(--r-xl); transition:border-color .12s, box-shadow .12s; } footer .col:focus-within { border-color:color-mix(in srgb, var(--acc) 50%, var(--line)); box-shadow:var(--ring); }
   footer textarea:focus-visible { box-shadow:none !important; } footer button { height:38px; padding:0 18px; }
   .hero { margin-top:7vh; } .card { border-radius:var(--r-lg); } .card:hover { box-shadow:0 6px 20px color-mix(in srgb, var(--acc) 14%, transparent); }
@@ -827,6 +831,16 @@ function turn(kind) { const t = el('div', 'turn ' + kind); const body = el('div'
 function agentBody() { // the assistant turn for this run, created on first content
   if (!els.turn) { const { t, body } = turn('agent'); t.prepend(avatar(els.agent)); if (els.runId) t.dataset.run = els.runId; els.turn = body; } return els.turn;
 }
+// A step: the short text an agent writes before calling tools ("Let me find the inventory…") and the tool calls that follow, drawn as one
+// block. Only a finished text segment is pulled in (an agent that keeps streaming the same message around its tools is left as it is), and
+// the text after the last tool, usually the answer, stays outside.
+function stepFor() {
+  const body = agentBody(), last = body.lastElementChild;
+  if (last?.classList.contains('step')) return last;
+  const step = el('div', 'step');
+  if (last?.classList.contains('md') && last.dataset.ended) step.append(last);
+  body.append(step); return step;
+}
 // Streams arrive one token per event: drawing each one re-parsed the whole reply every time (quadratic), so opening a long Hermes or
 // OpenClaw chat crawled down to the bottom. Events only collect text; whatever changed is drawn once per frame, from the full text.
 let paint = false; const dirty = new Map(); // what to redraw -> how
@@ -860,7 +874,7 @@ function render(e) {
     case 'TEXT_MESSAGE_START': { if (e.fromAgent && !els.turn) agentBody().append(el('div', 'fromtag', 'from agent')); const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); els[e.messageId] = { node, raw: '' }; break; }
     case 'TEXT_MESSAGE_CONTENT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); return { node, raw: '' }; })()); m.raw += e.delta; repaint(m); break; }
     case 'TEXT_MESSAGE_SNAPSHOT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); return { node, raw: '' }; })()); m.raw = e.text; repaint(m); break; }
-    case 'TEXT_MESSAGE_END': { const m = els[e.messageId], draw = m && dirty.get(m); if (draw) { dirty.delete(m); draw(); } break; }
+    case 'TEXT_MESSAGE_END': { const m = els[e.messageId], draw = m && dirty.get(m); if (draw) { dirty.delete(m); draw(); } if (m) m.node.dataset.ended = '1'; break; }
     case 'REASONING_CONTENT': {
       let r = els['r' + e.messageId];
       if (!r) { const d = el('details', 'think'); d.open = true; d.append(el('summary', '', 'Thinking'), el('div', 'tx')); d.raw = ''; agentBody().append(d); r = els['r' + e.messageId] = d; }
@@ -868,7 +882,7 @@ function render(e) {
     case 'TOOL_CALL_START': {
       const d = el('details', 'tool'); d.dataset.seq = e.seq; const s = el('summary');
       s.append(el('span', '', '🔧'), el('span', 'nm', e.name), el('span', 'pv'), el('span', 'st run', 'running'));
-      d.append(s, el('pre', 'args'), el('div', 'res')); agentBody().append(d); els[e.toolCallId] = d; scroll(); break; }
+      d.append(s, el('pre', 'args'), el('div', 'res')); stepFor().append(d); els[e.toolCallId] = d; scroll(); break; }
     case 'TOOL_CALL_ARGS': { const d = els[e.toolCallId]; if (d) { d.querySelector('.args').append(e.delta); later(d, () => { d.querySelector('.pv').textContent = d.querySelector('.args').textContent.replace(/\s+/g, ' ').slice(0, 90); }); } break; }
     case 'TOOL_CALL_RESULT': { const d = els[e.toolCallId]; if (!d) break;
       const nm = d.querySelector('.nm').textContent, box = d.querySelector('.res'); box.replaceChildren();

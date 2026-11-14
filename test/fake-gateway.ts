@@ -27,7 +27,7 @@ export type GatewayOpts = { /** Real device auth: a connect without a device is 
 export async function fakeGateway(o: GatewayOpts = {}) {
   const sessions = new Map<string, Row[]>(); const seen: { method: string; params: any }[] = []; const connects: any[] = []; const sockets = new Set<Socket>();
   let aborted: string[] = []; let hold = false; let release: ((mode?: 'events' | 'silent') => void) | undefined;
-  let starting = 0; const frozen = new Set<Socket>(); const inflight = new Map<string, string>(); let latest: ((event: string, payload: object) => void) | undefined;
+  let heldRun: { ek: string; runId: string } | undefined; let starting = 0; const frozen = new Set<Socket>(); const inflight = new Map<string, string>(); let latest: ((event: string, payload: object) => void) | undefined;
   const server: Server = createServer();
   server.on('upgrade', (req, socket: Socket) => {
     sockets.add(socket); socket.on('close', () => sockets.delete(socket));
@@ -84,7 +84,7 @@ export async function fakeGateway(o: GatewayOpts = {}) {
             return;
           }
           if (hold) {
-            inflight.set(key, runId);
+            inflight.set(key, runId); heldRun = { ek, runId };
             const mode = await new Promise<'events' | 'silent' | undefined>((r) => { release = r; }); inflight.delete(key);
             if (aborted.includes(key)) return event('chat', { sessionKey: key, runId, state: 'aborted' });
             if (mode === 'silent') { rows.push({ role: 'assistant', content: [{ type: 'text', text: answer }], timestamp: 1_800_000_012 }); return; } // finished while nobody was connected
@@ -115,6 +115,8 @@ export async function fakeGateway(o: GatewayOpts = {}) {
   return {
     sessions, seen, connects, url: `ws://127.0.0.1:${(server.address() as { port: number }).port}`,
     holdNextRun: () => { hold = true; }, aborted: () => aborted,
+    /** The held run shows a sign of life (a tool step) on the connection open now, as a long run that keeps working does. */
+    pulse: () => { if (heldRun) latest!('agent', { sessionKey: heldRun.ek, runId: heldRun.runId, stream: 'tool', data: { phase: 'start', toolCallId: `p${Date.now()}`, name: 'exec', args: {} } }); },
     /** Finish the held run: on the connection open now (`events`), or with no events at all, only in the history (`silent`). */
     finishHeld: (mode: 'events' | 'silent' = 'events') => { hold = false; release?.(mode); },
     /** Close every connection, as a proxy that drops them does. */

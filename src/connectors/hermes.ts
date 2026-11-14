@@ -56,7 +56,7 @@ function pageOf(body: unknown): { rows: unknown[]; returned: number; desc: boole
 }
 
 /** The run's error when Hermes closed a turn that its own restart interrupted. */
-export const HERMES_INTERRUPTED = 'Hermes ended this turn early: it reported zero tokens used, which is how it closes a turn when it is restarted mid-reply. The reply above is cut short; send the message again or ask it to continue';
+export const HERMES_INTERRUPTED = 'Hermes was restarted mid-reply; the reply is cut short';
 
 /**
  * Hermes closes a turn that its own restart interrupted as if it were finished: `finish_reason` and `[DONE]` arrive (so the stream check in

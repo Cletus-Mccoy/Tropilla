@@ -2,6 +2,21 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.13.8
+
+- **Added: OpenClaw diagnostics, off by default.** `traceFile` (a file name, written in the data directory) records every event the gateway
+  sends during a run, with its arrival time and before any mapping, so it can be checked what the gateway really shares. Token, password,
+  secret and signature fields are blanked, the shared secret is scrubbed and the handshake is not recorded; the file still holds prompts and
+  output, so delete it after use. `caps` replaces the capabilities asked for in the handshake. Both are in the connector settings. Prompted by
+  a live run with reasoning on: minutes of silence between bursts, and no reasoning reached the hub.
+
+## 0.13.7
+
+- **Fixed: a long OpenClaw run failed with "openclaw run timed out" while the agent was still working.** `maxSeconds` (900) counted
+  from the start of the run, so a task that takes longer than 15 minutes (clone, PR, wait for CI, deploy) was cut off in the hub while the
+  agent carried on. It now counts silence: a run is ended only when the agent sends nothing for `maxSeconds`, and the error says so.
+- **Changed: the Hermes restart error is shorter:** "Hermes was restarted mid-reply; the reply is cut short".
+
 ## 0.13.6
 
 - **Fixed: a Hermes reply cut short by a Hermes restart still passed as complete.** The live events of such a run (0.13.5) show why the

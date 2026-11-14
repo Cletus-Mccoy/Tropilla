@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { appendFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import { secret } from '../core/config.ts';
 import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
@@ -14,9 +16,15 @@ import { contentText, rowsToTurns } from './transcript-util.ts';
  * Without `url` the agent falls back to the OpenAI-compatible route (`baseUrl`), which streams only the final text and has no read-back.
  *
  * options: url (ws://host:port), token | tokenEnv or password | passwordEnv (the gateway's shared secret), agentId?, sessionPrefix ("hub-"),
- * maxSeconds (900), heartbeatSeconds (20: a run's connection silent this long is checked, and reconnected when it does not answer within
+ * maxSeconds (900: a run that sends nothing for this long is ended; a long run that keeps working is not), heartbeatSeconds (20: a run's connection silent this long is checked, and reconnected when it does not answer within
  * heartbeatTimeoutMs, 10000; a dropped connection is reopened with backoff up to reconnectMaxMs, 10000, and the run picks up where it was), finalGraceMs (8000: a run whose lifecycle ended but sent no final chat event is closed with its terminal reply after this long), device (default true: send a device identity so the gateway can pair this hub), deviceKeyFile?, clientId/clientMode ("cli"/"cli"),
- * deviceModule? (path to a module that signs the device payload instead of the built-in one)
+ * deviceModule? (path to a module that signs the device payload instead of the built-in one), traceFile? and caps? (diagnostics, below)
+ *
+ * Diagnostics, off by default: `traceFile` (a file name; it is written in the data directory) appends every gateway event this hub receives
+ * as one JSON line with its arrival time, before any mapping, so what the gateway really sends can be checked (for example whether it shares
+ * reasoning). Fields named like a token, password, secret or signature are blanked, the shared secret is scrubbed from every string, and the
+ * handshake is not recorded; the file still holds prompts and output, so treat it like a raw capture and delete it after use. `caps` replaces
+ * the capabilities asked for in the handshake (default ["tool-events", "chat-only-assistant-text"]).
  *
  * Device pairing: new devices are rejected with PAIRING_REQUIRED until an operator approves them (`openclaw devices approve <id>`). The
  * signature scheme is not in the public docs (it points at the OpenClaw source), so it is not guessed here: a module named by
@@ -30,7 +38,7 @@ export class GatewayError extends Error {
 }
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
-type ClientOpts = { url: string; token?: string; password?: string; deviceModule?: string; timeoutMs?: number; clientId?: string; clientMode?: string; /** A device identity: signs the challenge so the gateway can pair this hub and grant it scopes. */ device?: DeviceIdentity };
+type ClientOpts = { url: string; caps?: string[]; /** Diagnostics: receives every event frame as it arrives (traceFile). */ trace?: (frame: { event: string; payload: unknown }) => void; token?: string; password?: string; deviceModule?: string; timeoutMs?: number; clientId?: string; clientMode?: string; /** A device identity: signs the challenge so the gateway can pair this hub and grant it scopes. */ device?: DeviceIdentity };
 
 /** The gateway validates client.id and client.mode against enums; a live capture accepted the pair "cli" / "cli" (the documented "gateway-client" / "backend" was not the first to pass). `options.clientId` / `options.clientMode` override them. */
 export const DEFAULT_CLIENT_ID = 'cli';
@@ -102,7 +110,7 @@ export class GatewayClient {
           try {
             const p = f.payload ?? {};
             const params: Record<string, unknown> = {
-              minProtocol: 4, maxProtocol: 4, role: 'operator', scopes: ['operator.read', 'operator.write'], caps: ['tool-events', 'chat-only-assistant-text'],
+              minProtocol: 4, maxProtocol: 4, role: 'operator', scopes: ['operator.read', 'operator.write'], caps: this.o.caps ?? ['tool-events', 'chat-only-assistant-text'],
               client: { id: this.o.clientId ?? DEFAULT_CLIENT_ID, version: '1', platform: process.platform, mode: this.o.clientMode ?? DEFAULT_CLIENT_MODE },
               auth: { ...(this.o.token ? { token: this.o.token } : {}), ...(this.o.password ? { password: this.o.password } : {}) },
             };
@@ -123,7 +131,7 @@ export class GatewayClient {
           return;
         }
         if (f.type === 'res') { const p = this.pending.get(f.id); if (p) { this.pending.delete(f.id); clearTimeout(p.timer); f.ok ? p.resolve(f.payload) : p.reject(new GatewayError(String(f.error?.code ?? 'ERROR'), this.clean(explain(f.error ?? {})), f.error?.details)); } return; }
-        if (f.type === 'event') for (const l of this.listeners) l(String(f.event), f.payload);
+        if (f.type === 'event') { if (this.o.trace) try { this.o.trace({ event: String(f.event), payload: f.payload }); } catch { /* diagnostics never break a run */ } for (const l of this.listeners) l(String(f.event), f.payload); }
       };
     }
   }
@@ -166,6 +174,17 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, r
   const t = setTimeout(resolve, ms);
   signal.addEventListener('abort', () => { clearTimeout(t); reject(new Error('cancelled')); }, { once: true });
 });
+
+/** A traced frame with anything secret-looking blanked: keys named like a token, password, secret or signature, and the shared secret in any string. */
+export function redactFrame(v: unknown, clean: (s: string) => string, depth = 0): unknown {
+  if (typeof v === 'string') return clean(v);
+  if (Array.isArray(v)) return depth > 12 ? '[…]' : v.map((x) => redactFrame(x, clean, depth + 1));
+  if (v && typeof v === 'object') {
+    if (depth > 12) return '{…}';
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /token|password|secret|signature|apikey|api_key|authorization|cookie/i.test(k) ? '[redacted]' : redactFrame(x, clean, depth + 1)]));
+  }
+  return v;
+}
 
 /** The text a `chat` event's `message` snapshot carries. */
 const messageText = (m: any): string => (m && typeof m === 'object' ? contentText(m.content ?? m.text) : typeof m === 'string' ? m : '');
@@ -221,7 +240,13 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
   }
   const keyFile = typeof o.deviceKeyFile === 'string' ? o.deviceKeyFile : `${process.env.TROPILLA_DATA_DIR ?? './data'}/openclaw-device-${agent.id}.json`;
   const device = o.device === false || typeof o.deviceModule === 'string' ? undefined : loadOrCreateIdentity(keyFile); // the key pair is made once, mode 600
-  const client = new GatewayClient({ ...(device ? { device } : {}), url, token: secret(o, 'token'), password: secret(o, 'password'), ...(typeof o.clientId === 'string' ? { clientId: o.clientId } : {}), ...(typeof o.clientMode === 'string' ? { clientMode: o.clientMode } : {}), ...(typeof o.deviceModule === 'string' ? { deviceModule: o.deviceModule } : {}) });
+  // Diagnostics (traceFile): every event frame, redacted, one JSON line each, in the data directory only (a bare file name, no paths).
+  const traceTo = typeof o.traceFile === 'string' && o.traceFile ? `${process.env.TROPILLA_DATA_DIR ?? './data'}/${basename(o.traceFile)}` : undefined;
+  const caps = Array.isArray(o.caps) ? o.caps.map(String) : typeof o.caps === 'string' && o.caps.trim() ? o.caps.split(',').map((c) => c.trim()).filter(Boolean) : undefined; // a list, or comma-separated (the settings form)
+  let clean = (s: string) => s;
+  const trace = traceTo ? (f: { event: string; payload: unknown }) => { if (f.event !== 'connect.challenge') appendFileSync(traceTo, JSON.stringify({ at: new Date().toISOString(), event: f.event, payload: redactFrame(f.payload, clean) }) + '\n', { mode: 0o600 }); } : undefined;
+  const client = new GatewayClient({ ...(device ? { device } : {}), ...(trace ? { trace } : {}), ...(caps ? { caps } : {}), url, token: secret(o, 'token'), password: secret(o, 'password'), ...(typeof o.clientId === 'string' ? { clientId: o.clientId } : {}), ...(typeof o.clientMode === 'string' ? { clientMode: o.clientMode } : {}), ...(typeof o.deviceModule === 'string' ? { deviceModule: o.deviceModule } : {}) });
+  clean = (s) => client.clean(s);
   const prefix = typeof o.sessionPrefix === 'string' ? o.sessionPrefix : 'hub-';
   const agentId = typeof o.agentId === 'string' ? { agentId: o.agentId } : {};
   const maxMs = Number(o.maxSeconds ?? 900) * 1000;
@@ -247,7 +272,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
   return {
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       const sessionKey = keyOf(input.threadId);
-      const started = Date.now();
+      let heard = Date.now(); // the run's last sign of life: its time limit counts silence, not total length
       await client.ready(input.signal);
       let canonical = await ensureSession(sessionKey, input.signal);
       const queue: { event: string; payload: any }[] = []; let wake: (() => void) | undefined; let runId: string | undefined;
@@ -268,7 +293,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
 
       const checkTime = () => {
         if (input.signal.aborted) throw new Error('cancelled');
-        if (Date.now() - started > maxMs) throw new Error('openclaw run timed out');
+        if (Date.now() - heard > maxMs) throw new Error(`openclaw run timed out: the agent sent nothing for ${Math.round(maxMs / 1000)} s`);
       };
       /** Reopen a lost connection (a flaky proxy in between): retried with backoff until the run's time limit or Stop. */
       async function reconnect(): Promise<void> {
@@ -339,7 +364,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
             }
             await new Promise<void>((r) => { wake = r; setTimeout(r, 250); }); continue;
           }
-          const { event, payload: p } = next;
+          const { event, payload: p } = next; heard = Date.now();
           if (event === 'agent') {
             if (p?.stream === 'lifecycle' && p.data?.phase === 'end') { endedAt = Date.now(); if (typeof p.data.terminalReply?.text === 'string') terminal = p.data.terminalReply.text; }
             yield* mapAgentEvent(p); continue;

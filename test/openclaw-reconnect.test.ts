@@ -89,3 +89,19 @@ test('Stop still works while the connection is down', async () => {
     await assert.rejects(r.done, /cancelled/);
   } finally { conn.close?.(); }
 });
+
+test('the time limit counts silence, not length: a long run that keeps working is not cut off, a silent one is', async () => {
+  // Seen live on 0.13.6: a 15+ minute task (clone, PR, CI, deploy) failed with "openclaw run timed out" while the agent was still working.
+  const gw = await fakeGateway(); gw.holdNextRun();
+  const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, ...fast, maxSeconds: 0.6 } });
+  try {
+    const r = start(conn, 'rc6', 'a long job');
+    for (let i = 0; i < 6; i++) { await sleep(250); gw.pulse(); } // 1.5 s in all, more than twice the limit, never 0.6 s quiet
+    gw.finishHeld('events');
+    await r.done;
+    assert.equal(text(r.out), 'Gateway says: a long job');
+    gw.holdNextRun();
+    const quiet = start(conn, 'rc7', 'then nothing');
+    await assert.rejects(quiet.done, /openclaw run timed out: the agent sent nothing for 1 s/);
+  } finally { conn.close?.(); gw.close(); }
+});

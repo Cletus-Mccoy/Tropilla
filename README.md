@@ -68,6 +68,8 @@ Hermes natively: reasoning tokens, tool start/finish, answer. Agent Zero polled:
 OpenClaw's OpenAI endpoint: final text only after the run (its tools run server-side and are not reported), so it works with `openai-compat` but shows no tool detail; richer progress needs its websocket protocol (device pairing), not built yet.
 Through A2A (LiteLLM gateway) none of the three show more than submitted/working/completed plus the final text.
 
+**Before the first chat with an agent**, go through what has to be switched on at its end (gateway pairing, API server, thinking level, proxy streaming): [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md).
+
 Planned: Claude Code as a command-line agent, ACP (goose and others), generic A2A, OpenHands. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/WRITING-A-CONNECTOR.md](docs/WRITING-A-CONNECTOR.md).
 
 ## Design goals

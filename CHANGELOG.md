@@ -8,6 +8,7 @@ First public release, **single-user**: one access token, no accounts.
 
 - **Release workflow:** a version tag publishes the hub and runner images (amd64, arm64) with SBOM, provenance and a cosign signature, and creates the GitHub release.
 - **Security contact** filled in in SECURITY.md.
+- The hub image upgrades its system packages at build time, so published fixes are in even before the base image is rebuilt.
 - **Security fixes from the pre-release review.** The web page can only name the Wrangler's own key variables and a stored key stays with its server; API tokens cannot change settings or credentials; a hub without a token refuses requests from other web pages; `X-Forwarded-For` is only read from `trustedProxies`; changing the access token revokes sessions and API tokens; redirects to another server no longer carry credentials; the runner's gateway allow-list compares server and path; the database is readable by its owner only; CI permissions reduced and the scanner image pinned.
 
 **Check when upgrading:**

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { matchesAllowed } from '../core/netguard.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Store } from './store.ts';
 import type { AuditKind } from './audit.ts';
@@ -17,6 +18,8 @@ import type { AuditKind } from './audit.ts';
 export const COOKIE = 'tropilla_session';
 const DAY = 86_400_000;
 export const SESSION_TTL_MS = 30 * DAY;
+export const MIN_TOKEN_LENGTH = 16;
+const MAX_FAIL_KEYS = 5000;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const safeEqual = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
@@ -34,19 +37,43 @@ export class Auth {
   /** Failures before the first delay, and the longest lockout in seconds. */
   readonly freeAttempts = 5;
   readonly maxLockSeconds = 300;
+  private trustedProxies: string[];
+  get failureKeys(): number { return this.fails.size; }
 
-  constructor(o: { token?: string; store: Store; allowedOrigins?: string[]; now?: () => number; onEvent?: (kind: AuditKind, ip: string, detail?: string) => void }) {
+  constructor(o: { token?: string; store: Store; allowedOrigins?: string[]; trustedProxies?: string[]; now?: () => number; onEvent?: (kind: AuditKind, ip: string, detail?: string) => void }) {
     this.onEvent = o.onEvent ?? (() => {});
     this.token = o.token; this.required = !!o.token; this.store = o.store; this.allowedOrigins = (o.allowedOrigins ?? []).map((x) => x.toLowerCase().replace(/\/$/, '')); this.now = o.now ?? Date.now;
+    this.trustedProxies = o.trustedProxies ?? [];
+    if (o.token) {
+      if (o.token.length < MIN_TOKEN_LENGTH) console.warn(`[tropilla] the access token is shorter than ${MIN_TOKEN_LENGTH} characters and can be guessed: use a random one (openssl rand -hex 24).`);
+      this.revokeOnTokenChange(o.token);
+    }
     this.allowedHostNames = new Set((o.allowedOrigins ?? []).map((x) => { try { return new URL(/^[a-z]+:\/\//i.test(x) ? x : `http://${x}`).hostname.toLowerCase(); } catch { return ''; } }).filter(Boolean));
   }
 
-  /** The client address used for the limiter: the TCP peer; behind a proxy on a private address, the LAST X-Forwarded-For entry (the one our proxy appended). */
+  /** Changing the access token signs everyone out and revokes the API tokens, so rotating a leaked token locks the other party out. */
+  private revokeOnTokenChange(token: string): void {
+    const [salt, want] = (this.store.getSetting('tokenFingerprint') ?? '').split(':');
+    const print = (s: string) => scryptSync(token, s, 32).toString('hex');
+    if (salt && want && safeEqual(print(salt), want)) return;
+    if (salt && want) {
+      const n = this.store.revokeAllAccess(this.now());
+      console.warn(`[tropilla] the access token changed: ${n.sessions} session(s) signed out, ${n.apiTokens} API token(s) revoked.`);
+      this.onEvent('token_revoked', '', `access token changed: ${n.sessions} sessions, ${n.apiTokens} API tokens`);
+    }
+    const fresh = randomBytes(16).toString('hex');
+    this.store.setSetting('tokenFingerprint', `${fresh}:${print(fresh)}`);
+  }
+
+  /**
+   * The client address used for the limiter: the TCP peer. Only when the peer is listed in `trustedProxies` is the LAST X-Forwarded-For
+   * entry (the one that proxy appended) used instead; otherwise anyone could pick their own address and walk around the back-off.
+   */
   clientKey(req: IncomingMessage): string {
-    const peer = req.socket.remoteAddress ?? '?';
-    const private_ = /^(::1|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fc|fd|::ffff:(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.))/i.test(peer);
+    const peer = (req.socket.remoteAddress ?? '?').replace(/^::ffff:(?=\d+\.)/i, '');
+    if (!this.trustedProxies.length || !matchesAllowed(this.trustedProxies, peer, peer)) return peer;
     const xff = String(req.headers['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-    return private_ && xff.length ? xff[xff.length - 1]! : peer;
+    return xff.length ? xff[xff.length - 1]!.slice(0, 64) : peer;
   }
 
   /** Seconds this client must wait, or 0. */
@@ -57,8 +84,9 @@ export class Auth {
   }
   recordFail(key: string) {
     const f = this.fails.get(key); const stale = f && this.now() - f.last > 15 * 60_000;
+    this.fails.delete(key); // re-inserted at the end, so the first entries are the ones idle longest
     this.fails.set(key, { n: (stale ? 0 : f?.n ?? 0) + 1, last: this.now() });
-    if (this.fails.size > 5000) for (const [k, v] of this.fails) if (this.now() - v.last > 15 * 60_000) this.fails.delete(k);
+    for (const k of this.fails.keys()) { if (this.fails.size <= MAX_FAIL_KEYS) break; this.fails.delete(k); }
   }
   recordOk(key: string) { this.fails.delete(key); }
 
@@ -97,6 +125,13 @@ export class Auth {
     }
     const site = req.headers['sec-fetch-site'];
     return site === 'same-origin' || site === 'none';
+  }
+
+  /** For a hub with no token: may this state-changing request run? Scripts send neither header; a browser's request from another site does. */
+  openRequestOk(req: IncomingMessage): boolean {
+    if (req.headers.origin) return this.originOk(req);
+    const site = req.headers['sec-fetch-site'];
+    return site !== 'cross-site' && site !== 'same-site';
   }
 
   /**

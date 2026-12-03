@@ -29,14 +29,16 @@ export const AUDIT_GROUPS: Record<string, readonly AuditKind[]> = {
   changes: ['settings_changed', 'agent_settings_changed', 'agent_prefs_changed', 'stats_cleared', 'stats_retention_changed', 'update_check_changed', 'run_reset'],
 };
 const FOLD: readonly AuditKind[] = ['login_failed', 'login_locked', 'auth_failed', 'rate_limited'];
+export const AUDIT_MAX_ROWS = 20_000;
 const DAY = 86_400_000, FOLD_MS = 60_000;
 
 export type AuditEntry = { id: number; ts: number; kind: AuditKind; actor: string; ip: string; detail: string; count: number };
 
 export class Audit {
   private db: DatabaseSync;
-  constructor(db: DatabaseSync) {
-    this.db = db;
+  readonly maxRows: number;
+  constructor(db: DatabaseSync, maxRows = AUDIT_MAX_ROWS) {
+    this.db = db; this.maxRows = maxRows;
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS audit_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, actor TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '',
@@ -55,7 +57,12 @@ export class Audit {
           .run(now, kind, ip, actor, now - FOLD_MS);
         if (Number(r.changes) > 0) return;
       }
-      this.db.prepare('INSERT INTO audit_log (ts, kind, actor, ip, detail) VALUES (?,?,?,?,?)').run(now, kind, actor, ip, detail);
+      const added = this.db.prepare('INSERT INTO audit_log (ts, kind, actor, ip, detail) VALUES (?,?,?,?,?)').run(now, kind, actor, ip, detail);
+      // A ceiling on rows, so failed requests cannot fill the disk: the oldest failure rows go first, then the oldest of any kind.
+      const id = Number(added.lastInsertRowid);
+      if (id % 500 === 0 && this.count() > this.maxRows) {
+        this.db.prepare(`DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log ORDER BY (kind IN (${FOLD.map(() => '?').join(',')})) DESC, id ASC LIMIT ?)`).run(...FOLD, this.count() - this.maxRows);
+      }
     } catch { /* bookkeeping only */ }
   }
 

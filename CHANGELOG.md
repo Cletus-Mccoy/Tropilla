@@ -2,6 +2,21 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.14.0
+
+First public release, **single-user**: one access token, no accounts.
+
+- **Release workflow:** a version tag publishes the hub and runner images (amd64, arm64) with SBOM, provenance and a cosign signature, and creates the GitHub release.
+- **Security contact** filled in in SECURITY.md.
+- **Security fixes from the pre-release review.** The web page can only name the Wrangler's own key variables and a stored key stays with its server; API tokens cannot change settings or credentials; a hub without a token refuses requests from other web pages; `X-Forwarded-For` is only read from `trustedProxies`; changing the access token revokes sessions and API tokens; redirects to another server no longer carry credentials; the runner's gateway allow-list compares server and path; the database is readable by its owner only; CI permissions reduced and the scanner image pinned.
+
+**Check when upgrading:**
+- Behind a reverse proxy, set `TROPILLA_TRUSTED_PROXIES` (or `trustedProxies`) to the proxy's address.
+- A Wrangler key variable with another name must be `manager.apiKeyEnv` in `config.json`.
+- A changed access token revokes API tokens. Scripts that send a body without `content-type: application/json` to a hub without a token now get 415.
+- An agent address that redirects to another host or from `http` to `https` is refused: configure the final address.
+- Docs cleaned of details from the author's own deployment.
+
 ## 0.13.11
 
 - **Fixed: OpenClaw thinking shows as a Thinking block.** With a thinking level set, the gateway streams each thought on an agent

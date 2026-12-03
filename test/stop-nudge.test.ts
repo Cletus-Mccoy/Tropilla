@@ -27,7 +27,7 @@ async function setup() {
   };
   const types = (threadId: string) => store.events(threadId).map((e: { type: string }) => e.type);
   const start = async (agentId: string) => {
-    const r = await fetch(`${base}/api/runs`, { method: 'POST', body: JSON.stringify({ agentId, message: 'go' }) });
+    const r = await fetch(`${base}/api/runs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId, message: 'go' }) });
     return ((await r.json()) as { threadId: string }).threadId;
   };
   const post = (path: string) => fetch(`${base}${path}`, { method: 'POST' });

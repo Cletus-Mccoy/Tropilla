@@ -30,7 +30,7 @@ async function setup() {
 test('a run maps reasoning, tool call and text to hub events and is replayable', async () => {
   const { base, close } = await setup();
   try {
-    const r = await fetch(`${base}/api/runs`, { method: 'POST', body: JSON.stringify({ agentId: 'mock', message: 'hi' }) });
+    const r = await fetch(`${base}/api/runs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: 'mock', message: 'hi' }) });
     assert.equal(r.status, 202);
     const { threadId } = (await r.json()) as { threadId: string };
 

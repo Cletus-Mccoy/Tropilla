@@ -26,6 +26,8 @@ export type HubConfig = {
   /** Largest JSON request body in bytes (default 1000000) and the most event streams open at once (default 100). */
   maxBodyBytes?: number;
   maxStreams?: number;
+  /** Addresses or IPv4 CIDRs of the reverse proxies in front of the hub: only their X-Forwarded-For is believed. TROPILLA_TRUSTED_PROXIES adds to the list. */
+  trustedProxies?: string[];
   /** Requests a minute per client for the API, sign-ins and work-starting requests (0 = off); the environment variables TROPILLA_RATE_LIMIT, TROPILLA_LOGIN_RATE_LIMIT and TROPILLA_WRITE_RATE_LIMIT win. */
   rateLimits?: { api?: number; login?: number; write?: number };
   /** Optional LLM the hub itself uses for management tasks (see docs/MANAGEMENT-LLM.md). Absent or enabled:false = off. */
@@ -84,6 +86,8 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
   // TROPILLA_ALLOWED_ORIGINS: comma-separated origins or hosts, added to the config's allowedOrigins (Docker users have no config edit at hand).
   const extraOrigins = (envVar(env, 'ALLOWED_ORIGINS') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   if (extraOrigins.length) cfg.allowedOrigins = [...(cfg.allowedOrigins ?? []), ...extraOrigins];
+  const proxies = (envVar(env, 'TRUSTED_PROXIES') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (proxies.length) cfg.trustedProxies = [...(cfg.trustedProxies ?? []), ...proxies];
   const cdir = envVar(env, 'CONNECTORS_DIR'); if (cdir) cfg.connectorsDir = cdir;
   if (cfg.manager && cfg.manager.enabled !== false && (!cfg.manager.baseUrl || !cfg.manager.model)) throw new Error('manager needs baseUrl and model');
   const ids = new Set<string>();

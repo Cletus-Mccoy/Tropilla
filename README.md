@@ -15,7 +15,7 @@ Status: early prototype.
 
 ## Name
 
-**Tropilla** is the troop of horses that travels together behind a lead mare wearing a bell, the *madrina*. It succeeds the working name Tropilla (which other projects in the same space use). Environment variables are `TROPILLA_*`; the previous `TROPILLA_*` names keep working as deprecated aliases, and the older `AGENT_HUB_*` names still win when set. The artwork is the owner's and may be regenerated later; the name lives in one constant per side (`src/core/product.ts`, `PRODUCT_NAME` in `web/index.html`).
+**Tropilla** is the troop of horses that travels together behind a lead mare wearing a bell, the *madrina*. It succeeds the working name Remuda (which other projects in the same space use). Environment variables are `TROPILLA_*`; the previous `REMUDA_*` names keep working as deprecated aliases, and the older `AGENT_HUB_*` names still win when set. The artwork is the owner's and may be regenerated later; the name lives in one constant per side (`src/core/product.ts`, `PRODUCT_NAME` in `web/index.html`).
 
 ## Quick start
 
@@ -42,6 +42,18 @@ docker compose up -d --build
 **Just trying it, without Compose:** `docker build -t tropilla . && docker run --rm -p 127.0.0.1:8787:8787 -e TROPILLA_TOKEN=$(openssl rand -hex 24) tropilla` (the token is printed nowhere: use `echo` first, or set it yourself). Without Docker: Node 22.18 or newer, then `TROPILLA_TOKEN=... node src/server/index.ts` (no `npm install` needed: there are no runtime dependencies).
 
 `scripts/quickstart-check.sh` runs exactly these steps and chats with the demo agent, and CI runs it, so this page stays true.
+
+### Published images
+
+Each release publishes `cletusmccoy/tropilla` (the hub) and `cletusmccoy/tropilla-runner` (the optional runner) for amd64 and arm64, with an SBOM and build provenance, signed with [cosign](https://docs.sigstore.dev/) from the release workflow. To use them with Compose, replace `build: .` with `image: cletusmccoy/tropilla:<version>` (and the runner's `build:` block with its image). To check a signature:
+
+```sh
+cosign verify cletusmccoy/tropilla:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/Cletus-Mccoy/Tropilla/\.github/workflows/release\.yml@refs/tags/v'
+```
+
+**Scope today:** Tropilla is for one person (or people who trust each other completely) behind one access token. There are no user accounts and no per-user separation.
 
 ### Switch the demo agent for a real one
 

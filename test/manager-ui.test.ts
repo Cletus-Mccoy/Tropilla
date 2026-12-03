@@ -65,7 +65,7 @@ test('settings: nothing configured by default, and the key is only ever a name',
 });
 
 test('settings: PUT validates, saves, takes effect at once, and reports whether the env var is set', async () => {
-  process.env.TEST_UI_KEY = 'sekret-777';
+  process.env.TROPILLA_MANAGER_KEY = 'sekret-777';
   const llm = await fakeLlm(() => 'ok');
   const h = await hub();
   try {
@@ -75,21 +75,22 @@ test('settings: PUT validates, saves, takes effect at once, and reports whether 
     await bad({ enabled: true, baseUrl: 'not a url', model: 'm' }, /valid URL/);
     await bad({ enabled: false, apiKeyEnv: 'sk-live-abc123' }, /NAME of an environment variable/);
     await bad({ enabled: false, apiKeyEnv: 'x'.repeat(65) }, /NAME/);
+    await bad({ enabled: false, apiKeyEnv: 'TROPILLA_TOKEN' }, /must be one of/);
     await bad({ enabled: false, maxChars: 10 }, /maxChars/);
     await bad({ enabled: false, maxChars: 1.5 }, /maxChars/);
     assert.equal((await h.call('POST', '/api/manage/jobs', { type: 'organize' })).status, 503, 'still off after rejected saves');
 
-    const ok = await h.call('PUT', '/api/settings', { manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TEST_UI_KEY', maxChars: 250 } });
+    const ok = await h.call('PUT', '/api/settings', { manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TROPILLA_MANAGER_KEY', maxChars: 250 } });
     assert.equal(ok.status, 200);
     const { auto: _stats, ...view } = ok.json.manager; // the worker's counters are checked in auto-organize.test.ts
-    assert.deepEqual(view, { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TEST_UI_KEY', maxChars: 250, keySet: true, keyHint: null, keySource: 'env', ready: true, source: 'saved', autoOrganize: false, autoTitle: false, autoThreshold: 90, dailyTokenCap: 0, capReached: false, tokensToday: 0 });
+    assert.deepEqual(view, { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TROPILLA_MANAGER_KEY', maxChars: 250, keySet: true, keyHint: null, keySource: 'env', ready: true, source: 'saved', autoOrganize: false, autoTitle: false, autoThreshold: 90, dailyTokenCap: 0, capReached: false, tokensToday: 0 });
     assert.ok(!JSON.stringify(ok.json).includes('sekret-777'), 'the key never leaves the hub');
-    const unset = await h.call('PUT', '/api/settings', { manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TEST_UI_NOT_SET' } });
+    const unset = await h.call('PUT', '/api/settings', { manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'REMUDA_MANAGER_KEY' } });
     assert.equal(unset.json.manager.keySet, false);
     const reset = await h.call('PUT', '/api/settings', { manager: null });
     assert.equal(reset.json.manager.source, 'none');
     assert.equal(reset.json.manager.ready, false);
-  } finally { h.close(); llm.close(); delete process.env.TEST_UI_KEY; }
+  } finally { h.close(); llm.close(); delete process.env.TROPILLA_MANAGER_KEY; }
 });
 
 test('settings are saved in the store (so they survive a restart) and override the config file', async () => {
@@ -112,12 +113,12 @@ test('settings are saved in the store (so they survive a restart) and override t
 });
 
 test('test connection: reports ok with latency and model, or the error; can test the form before it is saved', async () => {
-  process.env.TEST_UI_KEY = 'sekret-888';
+  process.env.TROPILLA_MANAGER_KEY = 'sekret-888';
   const llm = await fakeLlm((b) => (b.model === 'broken' ? { status: 500 } : 'ok'));
   const h = await hub();
   try {
     assert.equal((await h.call('POST', '/api/manage/test', {})).status, 503, 'nothing to test yet');
-    const draft = await h.call('POST', '/api/manage/test', { manager: { baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TEST_UI_KEY' } });
+    const draft = await h.call('POST', '/api/manage/test', { manager: { baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TROPILLA_MANAGER_KEY' } });
     assert.equal(draft.status, 200);
     assert.equal(draft.json.ok, true);
     assert.equal(draft.json.model, 'fake-small');
@@ -133,7 +134,7 @@ test('test connection: reports ok with latency and model, or the error; can test
     assert.equal((await h.call('GET', '/api/settings')).json.manager.source, 'none', 'testing a draft saves nothing');
     await h.call('PUT', '/api/settings', { manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small' } });
     assert.equal((await h.call('POST', '/api/manage/test', {})).json.ok, true, 'with no draft it tests the saved settings');
-  } finally { h.close(); llm.close(); delete process.env.TEST_UI_KEY; }
+  } finally { h.close(); llm.close(); delete process.env.TROPILLA_MANAGER_KEY; }
 });
 
 test('organize job: runs in the background, reports progress and results, and never applies anything', async () => {

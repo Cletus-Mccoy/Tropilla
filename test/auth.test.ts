@@ -88,8 +88,11 @@ test('failed attempts back off per client: five free tries, then a growing locko
   now += 400_000; assert.equal(a.lockedFor('203.0.113.9'), 0, 'capped at five minutes');
   const other = { socket: { remoteAddress: '203.0.113.77' }, headers: {} } as never; assert.equal(a.login(other, 'tok').ok, true, 'another address is not affected');
   const proxied = (xff: string) => ({ socket: { remoteAddress: '10.0.0.5' }, headers: { 'x-forwarded-for': xff } }) as never;
-  assert.equal(a.clientKey(proxied('1.1.1.1, 198.51.100.4')), '198.51.100.4', 'behind a private proxy: the last entry, the one the proxy added');
-  assert.equal(a.clientKey({ socket: { remoteAddress: '198.51.100.8' }, headers: { 'x-forwarded-for': '9.9.9.9' } } as never), '198.51.100.8', 'a public peer cannot choose its own address');
+  assert.equal(a.clientKey(proxied('1.1.1.1, 198.51.100.4')), '10.0.0.5', 'no trusted proxy configured: the header is not believed, not even from a private peer');
+  const behind = new Auth({ token: 'tok', store, trustedProxies: ['10.0.0.0/8'] });
+  assert.equal(behind.clientKey(proxied('1.1.1.1, 198.51.100.4')), '198.51.100.4', 'a trusted proxy: the last entry, the one it added');
+  assert.equal(behind.clientKey({ socket: { remoteAddress: '::ffff:10.0.0.5' }, headers: { 'x-forwarded-for': '198.51.100.4' } } as never), '198.51.100.4', 'an IPv4-mapped peer is the same proxy');
+  assert.equal(behind.clientKey({ socket: { remoteAddress: '198.51.100.8' }, headers: { 'x-forwarded-for': '9.9.9.9' } } as never), '198.51.100.8', 'anyone else cannot choose its own address');
 });
 
 test('over HTTP: ten wrong bearer tokens lock the client out with Retry-After', async () => {

@@ -5,7 +5,7 @@
 Please report it **privately**, and do not open a public issue.
 
 - **Preferred:** use this repository's private vulnerability reporting: *Security → Report a vulnerability* (a GitHub security advisory). Only the maintainers can see it, and we can work on a fix with you in a private fork.
-- **By e-mail:** `<<SECURITY CONTACT ADDRESS: the owner must fill this in before the first public release>>`
+- **By e-mail:** kasper.daems@kadanskonsult.be
 
 Include what you found, how to reproduce it (the smallest request, payload or config that shows it), the version (Settings → About, or `GET /api/version`) and what you think an attacker gains. Please do not test against a hub you do not own, and do not read or change other people's data.
 
@@ -24,6 +24,7 @@ Out of scope: a hostile operator of the machine the hub runs on, a hub run witho
 ## Design notes
 
 - The hub is meant to run behind your own access control. It has one shared access token (`tokenEnv` in the config); it refuses to bind a non-loopback address without one. Use TLS (a reverse proxy) when exposing it beyond localhost.
+- The runner executes commands chosen by a language model. Its container is the only boundary: the agents can read the runner's own token and can leave processes and files behind (docs/RUNNER.md).
 - With no token the hub only answers `localhost`, an IP address or a host you list in `allowedOrigins`, which defeats DNS rebinding; it is meant for a loopback hub.
 - Agent credentials and the management LLM key are read from environment variables named in the config, or kept AES-256-GCM encrypted in the hub's database (key from the environment or a key file); the API never returns a secret.
 - Connectors call the URLs you configure. `allowedHosts` restricts which hosts connectors may reach (a guard against server-side request forgery); leave it set when the config is edited by anyone but you.

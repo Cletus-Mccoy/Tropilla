@@ -101,6 +101,9 @@ export async function assertUrlAllowed(input: string | URL, o: { protocols?: str
   return url;
 }
 
+/** Request headers that may follow a redirect to another origin: nothing that identifies or authorises the caller. */
+const SAFE_CROSS_ORIGIN = new Set(['accept', 'accept-language', 'accept-encoding', 'user-agent', 'content-type']);
+
 /** fetch with the guard: the URL is checked, redirects are followed by hand (at most 5) and each hop is checked again; `redirect: 'manual'` hands the redirect to the caller. */
 export async function guardedFetch(input: string | URL, init: RequestInit = {}, o: { fetchFn?: typeof fetch; policy?: NetPolicy; resolver?: Resolver } = {}): Promise<Response> {
   const f = o.fetchFn ?? fetch; let url = await assertUrlAllowed(input, o), method = (init.method ?? 'GET').toUpperCase(), body = init.body;
@@ -110,7 +113,13 @@ export async function guardedFetch(input: string | URL, init: RequestInit = {}, 
     const loc = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
     if (!loc) return res;
     if (hop >= 5) throw new BlockedUrlError('refused: too many redirects');
+    const from = url.origin;
     url = await assertUrlAllowed(new URL(loc, url), o);
+    // Another server must not receive what was meant for this one: credentials (whatever the header is called) or a request body.
+    if (url.origin !== from && ((body !== undefined && body !== null && res.status !== 303 && !((res.status === 301 || res.status === 302) && method === 'POST')) || [...new Headers(init.headers).keys()].some((h) => !SAFE_CROSS_ORIGIN.has(h)))) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new BlockedUrlError(`refused: redirect to another server (${url.origin}) would pass on credentials or data; use that address directly`);
+    }
     if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) { method = 'GET'; body = undefined; }
     await res.body?.cancel().catch(() => undefined);
   }

@@ -41,7 +41,13 @@ To restore, stop the hub, replace `hub.db` in the data directory with the backup
 
 ## Signing in, proxies and API tokens
 
+**Behind a reverse proxy, name it:** set `trustedProxies` in `config.json` (addresses or IPv4 CIDRs) or `TROPILLA_TRUSTED_PROXIES` (comma separated). Only then is the proxy's `X-Forwarded-For` believed; without it every user behind the proxy counts as one client for the back-off, the rate limits and the audit log. List the proxy itself, not whole networks that other things (such as the runner) are on.
+
+**Rotating the access token** signs every browser out and revokes all API tokens at the next start. Use a random token of 16 characters or more (`openssl rand -hex 24`).
+
 The page asks for `TROPILLA_TOKEN` once and then keeps an `HttpOnly` session cookie ([AUTH.md](AUTH.md)). Scripts send `Authorization: Bearer <token>`, or better, their own **API token**.
+
+**What an API token cannot do:** manage tokens, read the audit log, change settings or credentials, or run a connection test.
 
 **API tokens, in the UI (Settings, Security):** give the token a name, choose when it expires (30, 90 or 365 days, or never) and whether it is **read-only** (it may only read: every write answers 403), and press Create. The token is shown **once**, in a highlighted box with a Copy button; afterwards the list shows only a masked hint (the last four characters), when it was created, when it was last used (recorded at most once a minute), when it expires, and a read-only badge. **Revoke** asks for a confirmation and takes effect at once; an expired token is refused and shown as expired. The list never contains a token or its hash, and token values are never logged. An API token cannot create or revoke tokens; the shared token and a signed-in browser can.
 

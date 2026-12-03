@@ -13,7 +13,7 @@ import { checkValue, describeFields, missingRequired, otherOptions, secretNames,
 import { BUILTIN_SCHEMAS } from '../connectors/schemas.ts';
 import type { Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
-import { makeManager, managerKey, type Manager } from '../core/manager.ts';
+import { makeManager, allowedKeyEnvs, sameOrigin, managerKey, type Manager } from '../core/manager.ts';
 import { DEFAULT_RETENTION_DAYS } from './stats.ts';
 import { BUILTIN_CAPABILITIES, CONNECTOR_INFO, checkAgent, describeAgent } from './describe.ts';
 import { PRODUCT_NAME } from '../core/product.ts';
@@ -114,7 +114,10 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const saved = savedManager();
     if (!cfg.manager && !saved) return undefined;
     const stored = secrets.tryGet('manager.apiKey');
-    return { baseUrl: '', model: '', ...cfg.manager, ...saved, ...(stored ? { apiKey: stored } : {}) };
+    const e = { baseUrl: '', model: '', ...cfg.manager, ...saved, ...(stored ? { apiKey: stored } : {}) };
+    // A name saved before the restriction (or edited into the database) is not read: the default applies.
+    if (e.apiKeyEnv && !allowedKeyEnvs(cfg.manager?.apiKeyEnv).includes(e.apiKeyEnv)) e.apiKeyEnv = cfg.manager?.apiKeyEnv ?? '';
+    return e;
   };
   let manager: Manager | undefined;
   const rebuildManager = () => {
@@ -159,6 +162,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     if (model.length > 200) return 'model is too long';
     const env = typeof m.apiKeyEnv === 'string' ? m.apiKeyEnv.trim() : '';
     if (env && !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(env)) return 'apiKeyEnv must be the NAME of an environment variable (letters, digits, underscore), not a key';
+    if (env && !allowedKeyEnvs(cfg.manager?.apiKeyEnv).includes(env)) return `apiKeyEnv must be one of ${allowedKeyEnvs(cfg.manager?.apiKeyEnv).join(', ')} (another name can be set as manager.apiKeyEnv in the config file)`;
     if (m.maxChars !== undefined && m.maxChars !== null && m.maxChars !== '') {
       const n = Number(m.maxChars);
       if (!Number.isInteger(n) || n < 50 || n > 4000) return 'maxChars must be a whole number from 50 to 4000';
@@ -199,7 +203,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   auto.sync(); // the backlog is looked at on start when automatic sorting was left on
 
   // Authentication (docs/AUTH.md, stage 1): the same shared token (TROPILLA_TOKEN), now behind a login that sets an HttpOnly SameSite cookie.
-  const auth = new Auth({ token, store, allowedOrigins: cfg.allowedOrigins, onEvent: (kind, ip, detail) => store.audit.record(kind, { ip, detail }) });
+  const auth = new Auth({ token, store, allowedOrigins: cfg.allowedOrigins, trustedProxies: cfg.trustedProxies, onEvent: (kind, ip, detail) => store.audit.record(kind, { ip, detail }) });
   const maxBody = cfg.maxBodyBytes ?? 1_000_000, maxStreams = cfg.maxStreams ?? 100;
   let streams = 0;
   const baseHeaders = securityHeaders();
@@ -421,9 +425,18 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
       if (who.via === 'api-token' && who.readOnly && !['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? 'GET')) return json(res, 403, { error: 'this API token is read-only' });
       if (who.via === 'cookie' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? 'GET') && !auth.originOk(req)) return json(res, 403, { error: 'cross-origin request refused' });
+      // With no token nothing proves who is asking, so a state change must not come from another web page: no foreign Origin, no
+      // cross-site or same-site browser request, and a body must say it is JSON (which a page cannot send cross-origin without a preflight).
+      if (who.via === 'none' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? 'GET')) {
+        if (!auth.openRequestOk(req)) return json(res, 403, { error: 'cross-origin request refused' });
+        const hasBody = Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'] !== undefined;
+        if (hasBody && !/^application\/json\s*(;|$)/i.test(String(req.headers['content-type'] ?? ''))) return json(res, 415, { error: 'send content-type: application/json' });
+      }
       if (path.startsWith('/api/') && overLimit('api', req, res)) return;
       if (req.method === 'POST' && (path === '/api/runs' || path === '/api/tokens' || path.startsWith('/api/manage/')) && overLimit('write', req, res)) return;
 
+      // API tokens are for chatting and reading from scripts: the hub's settings, credentials and connection tests need the shared token or a browser session.
+      if (who.via === 'api-token' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? 'GET') && (path === '/api/settings' || path === '/api/manage/test' || path === '/api/update' || path === '/api/stats/settings' || /^\/api\/agents\/[\w-]+\/(secrets(\/\w+)?|settings)$/.test(path))) return json(res, 403, { error: 'an API token cannot change settings or credentials' });
       // API tokens for scripts: revocable, shown once, stored hashed. Managing them needs the shared token or a browser session, never another API token.
       if (path === '/api/tokens' || /^\/api\/tokens\/\d+$/.test(path)) {
         if (!auth.required) return json(res, 400, { error: 'API tokens are only available when the hub has an access token (TROPILLA_TOKEN)' });
@@ -674,6 +687,9 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           if (typeof m === 'string') return json(res, 400, { error: m });
           if (m.baseUrl) { try { await assertUrlAllowed(m.baseUrl, { passUnresolved: true }); } catch (e) { return json(res, 400, { error: (e as Error).message }); } }
           const k = (body.manager as Record<string, unknown>).apiKey; // a key typed in the form: stored encrypted; absent = unchanged, null = remove
+          // A stored key belongs to the server it was entered for: it never follows the address to another one.
+          const was = effectiveManager()?.baseUrl;
+          if (k !== null && !(typeof k === 'string' && k.trim()) && secrets.has('manager.apiKey') && m.baseUrl && was && !sameOrigin(was, m.baseUrl)) return json(res, 400, { error: 'the address changed: enter the key for the new server again, or remove the stored key' });
           if (typeof k === 'string' && k.trim()) { if (k.length > 4096) return json(res, 400, { error: 'the key is too long' }); secrets.set('manager.apiKey', k.trim()); audit('secret_set', req, who, 'Wrangler apiKey'); }
           else if (k === null) { secrets.delete('manager.apiKey'); audit('secret_cleared', req, who, 'Wrangler apiKey'); }
           store.setSetting('manager', JSON.stringify({ ...kept, ...m }));
@@ -689,7 +705,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (body.manager !== undefined) { // test the form as typed, before it is saved
           const c = checkManagerInput({ ...body.manager, enabled: true });
           if (typeof c === 'string') return json(res, 400, { error: c });
-          const typed = typeof body.manager.apiKey === 'string' && body.manager.apiKey.trim() ? body.manager.apiKey.trim() : secrets.tryGet('manager.apiKey');
+          const saved = effectiveManager()?.baseUrl;
+          const typed = typeof body.manager.apiKey === 'string' && body.manager.apiKey.trim() ? body.manager.apiKey.trim() : saved && sameOrigin(saved, c.baseUrl!) ? secrets.tryGet('manager.apiKey') : undefined; // the stored key only for the server it was saved for
           m = makeManager({ ...c, baseUrl: c.baseUrl!, model: c.model!, enabled: true, timeoutMs: 15_000, ...(typed ? { apiKey: typed } : {}) });
         }
         if (!m) return json(res, 503, { error: 'the Wrangler is not configured' });

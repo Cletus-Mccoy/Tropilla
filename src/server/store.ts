@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Stats } from './stats.ts';
@@ -69,8 +69,10 @@ export class Store {
   private pending = new Map<string, Map<string, Pending>>(); // threadId -> (message or tool call ref -> text so far)
 
   constructor(dataDir: string) {
-    if (dataDir !== ':memory:') mkdirSync(dataDir, { recursive: true });
+    if (dataDir !== ':memory:') mkdirSync(dataDir, { recursive: true, mode: 0o700 }); // a directory that exists keeps its mode
     this.db = new DatabaseSync(dataDir === ':memory:' ? ':memory:' : join(dataDir, 'hub.db'));
+    // The chats are private: the database (and with it its journal files) is readable by the hub's user only.
+    if (dataDir !== ':memory:') try { chmodSync(join(dataDir, 'hub.db'), 0o600); } catch { /* not ours to change (a mount without permissions) */ }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS threads (
         id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -496,6 +498,13 @@ export class Store {
     if (!r || r.expires_at < now) return false;
     if (now - r.last_seen > 86_400_000) this.db.prepare('UPDATE auth_sessions SET last_seen=?, expires_at=? WHERE id_hash=?').run(now, now + ttlMs, idHash);
     return true;
+  }
+  /** Every session signed out and every API token revoked (the access token changed). */
+  revokeAllAccess(now: number): { sessions: number; apiTokens: number } {
+    return {
+      sessions: Number(this.db.prepare('DELETE FROM auth_sessions').run().changes),
+      apiTokens: Number(this.db.prepare('UPDATE api_tokens SET revoked_at=? WHERE revoked_at IS NULL').run(now).changes),
+    };
   }
   deleteAuthSession(idHash: string): void { this.db.prepare('DELETE FROM auth_sessions WHERE id_hash=?').run(idHash); }
   authSessionCount(): number { return Number((this.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get() as { n: number }).n); }

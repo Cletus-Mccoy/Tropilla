@@ -21,6 +21,16 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { PRESETS, type RunParams } from './presets.ts';
 
+/** Is `url` at or below the allowed base: the same scheme, host and port, and a path inside the allowed one. A string prefix is not enough. */
+export function underBaseUrl(url: string, allowed: string): boolean {
+  try {
+    const u = new URL(url), a = new URL(allowed);
+    if (u.username || u.password || u.origin !== a.origin) return false;
+    const base = a.pathname.endsWith('/') ? a.pathname : `${a.pathname}/`;
+    return `${u.pathname}/`.startsWith(base);
+  } catch { return false; }
+}
+
 export const RUNNER_VERSION = '1';
 
 export type RunnerConfig = {
@@ -109,7 +119,7 @@ export function createRunner(cfg: RunnerConfig) {
     if (prompt.length > 200_000) throw new HttpError(413, 'prompt too large');
     const baseUrl = typeof b.baseUrl === 'string' ? b.baseUrl : '';
     if (!/^https?:\/\//.test(baseUrl)) throw new HttpError(400, 'baseUrl must be an http(s) URL');
-    if (cfg.allowedBaseUrls.length && !cfg.allowedBaseUrls.some((p) => baseUrl.startsWith(p))) throw new HttpError(403, 'baseUrl is not on the allow-list of this runner');
+    if (cfg.allowedBaseUrls.length && !cfg.allowedBaseUrls.some((p) => underBaseUrl(baseUrl, p))) throw new HttpError(403, 'baseUrl is not on the allow-list of this runner');
     const model = typeof b.model === 'string' ? b.model : '';
     if (!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/.test(model)) throw new HttpError(400, 'invalid model name');
     const apiKey = typeof b.apiKey === 'string' ? b.apiKey : '';

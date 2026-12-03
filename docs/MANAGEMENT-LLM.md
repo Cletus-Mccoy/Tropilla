@@ -8,6 +8,7 @@ An LLM connection the hub uses for its own housekeeping, separate from the agent
 
 - **Not a connector.** Connectors run chats and stream events. The Wrangler never runs a chat, has no tools and returns a suggestion. It has its own config block (`manager`) and its own interface in `src/core/manager.ts`, so nothing in the connector contract changes.
 - **OpenAI-compatible endpoint only.** `baseUrl` (with `/v1`), `model`, `apiKeyEnv`. With an LLM gateway such as LiteLLM, give the hub a **dedicated virtual key**, so its usage is visible and revocable on its own, and pick a small, cheap model rather than the big agent model.
+- **Which names the web page accepts:** `TROPILLA_MANAGER_KEY` (and the previous `REMUDA_MANAGER_KEY`), plus the name written as `manager.apiKeyEnv` in `config.json`. A key stored from the form is only sent to the server it was saved for.
 - **Key by reference.** The config holds the *name* of an env var (`apiKeyEnv`), never the key, and nothing key-like goes into the SQLite database. Your deployment supplies that env var, the same way it supplies the agent connectors' keys.
 - **Off by default.** No `manager` block, or `enabled: false`, means the routes answer 503 and the UI shows no management buttons. Nothing is sent anywhere until the owner turns it on.
 - **Data minimisation.** A task gets only what it needs: the chat title and the first few turns, each cut to `maxChars` (default 400), plus project *names*. No tool output, no reasoning, no other chats, no credentials. Say so in the UI next to the switch.

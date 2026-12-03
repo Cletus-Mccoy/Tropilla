@@ -119,6 +119,17 @@ export function managerKey(name: string | undefined, env: NodeJS.ProcessEnv = pr
   return env[name] ?? (name === DEFAULT_KEY_ENV ? env[DEPRECATED_KEY_ENV] : undefined);
 }
 
+/**
+ * The environment variables a setting made over the web may name as the Wrangler's key: the default (and its previous name) and the one
+ * the operator wrote in config.json. Anything else would let a web request send any variable of the hub to a server of its choosing.
+ */
+export const allowedKeyEnvs = (configured?: string): string[] => [DEFAULT_KEY_ENV, DEPRECATED_KEY_ENV, ...(configured ? [configured] : [])];
+
+/** Do two base URLs lead to the same server (scheme, host and port)? */
+export function sameOrigin(a: string, b: string): boolean {
+  try { return new URL(a).origin === new URL(b).origin; } catch { return false; }
+}
+
 /** Output token budgets for calls that need an answer: the first is plenty for a JSON verdict, the second is for reasoning models. */
 const TOKEN_BUDGETS = [1024, 4096];
 

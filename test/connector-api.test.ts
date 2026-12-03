@@ -132,7 +132,7 @@ test('a connector from a directory runs through the hub: options, secret, user, 
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   try {
-    const run = async () => { const r = await fetch(`${base}/api/runs`, { method: 'POST', body: JSON.stringify({ agentId: 'e1', message: 'ping' }) }); const { threadId } = (await r.json()) as { threadId: string }; for (let i = 0; i < 50 && !store.events(threadId).some((e: { type: string }) => e.type === 'RUN_FINISHED'); i++) await new Promise((x) => setTimeout(x, 20)); return store.events(threadId); };
+    const run = async () => { const r = await fetch(`${base}/api/runs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: 'e1', message: 'ping' }) }); const { threadId } = (await r.json()) as { threadId: string }; for (let i = 0; i < 50 && !store.events(threadId).some((e: { type: string }) => e.type === 'RUN_FINISHED'); i++) await new Promise((x) => setTimeout(x, 20)); return store.events(threadId); };
     const text = (evs: any[]) => evs.filter((e) => e.type === 'TEXT_MESSAGE_CONTENT').map((e) => e.delta).join('');
     assert.equal(text(await run()), 'hello ping key=17 user=owner n=1 optsKeys=greeting', 'defaults and options in, the secret only through ctx.secret, the hub user passed');
     assert.match(text(await run()), /n=2/, 'state persists between runs');

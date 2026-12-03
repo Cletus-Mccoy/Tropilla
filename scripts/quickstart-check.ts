@@ -82,6 +82,19 @@ async function withDocker() {
     for (let i = 0; i < 60 && health !== 'healthy'; i++) { health = execFileSync('docker', ['inspect', '--format', '{{.State.Health.Status}}', id], { encoding: 'utf8' }).trim(); if (health !== 'healthy') await sleep(1000); }
     if (health !== 'healthy') throw new Error(`the container health check says "${health}", not "healthy"`);
     log('the compose health check reports healthy');
+    // The README's one-line `docker run`: the image alone, no mounted config, must start too.
+    const image = execFileSync('docker', ['inspect', '--format', '{{.Image}}', id], { encoding: 'utf8' }).trim();
+    const bare = `${project}-bare`;
+    try {
+      execFileSync('docker', ['run', '-d', '--name', bare, '-e', 'TROPILLA_TOKEN', image], { stdio: 'ignore', env: { ...process.env, TROPILLA_TOKEN: token } });
+      let state = '';
+      for (let i = 0; i < 60 && state !== 'healthy' && !state.startsWith('exited'); i++) {
+        state = execFileSync('docker', ['inspect', '--format', '{{if .State.Running}}{{.State.Health.Status}}{{else}}exited{{end}}', bare], { encoding: 'utf8' }).trim();
+        if (state !== 'healthy') await sleep(1000);
+      }
+      if (state !== 'healthy') throw new Error(`the image started without a config says "${state}", not "healthy"`);
+      log('the image starts without a config');
+    } finally { try { execFileSync('docker', ['rm', '-f', bare], { stdio: 'ignore' }); } catch { /* best effort */ } }
   } finally {
     try { run('docker', ['compose', '-p', project, 'down', '-v', '--rmi', 'local']); } catch { /* best effort */ }
     for (const f of made) rmSync(join(root, f), { force: true });

@@ -21,7 +21,9 @@ RUN printf '{"commit":"%s","date":"%s"}' "$BUILD_COMMIT" "$BUILD_DATE" > /app/bu
 RUN apk upgrade --no-cache
 
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg \
- && mkdir -p /data && chown node:node /data
+ && mkdir -p /data && chown node:node /data \
+ && mkdir -p /config && echo '{}' > /config/config.json
+# /config/config.json is an empty default (the built-in demo agent), so a bare `docker run` starts; mount your own file over it.
 USER node
 ENV TROPILLA_HOST=0.0.0.0 \
     TROPILLA_PORT=8787 \

@@ -5,7 +5,7 @@
 Please report it **privately**, and do not open a public issue.
 
 - **Preferred:** use this repository's private vulnerability reporting: *Security → Report a vulnerability* (a GitHub security advisory). Only the maintainers can see it, and we can work on a fix with you in a private fork.
-- **By e-mail:** kasper.daems@kadanskonsult.be
+- **By e-mail:** security@kadanskonsult.be
 
 Include what you found, how to reproduce it (the smallest request, payload or config that shows it), the version (Settings → About, or `GET /api/version`) and what you think an attacker gains. Please do not test against a hub you do not own, and do not read or change other people's data.
 

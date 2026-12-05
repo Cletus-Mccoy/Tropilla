@@ -2,7 +2,7 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
-## Unreleased
+## 0.15.0
 
 - Runner preset `claude-code`: Claude Code, read-only or without tools, in a runner of its own (the runner refuses to mix it with other agents). Sign-in with an API key; for your own account on your own server a `claude setup-token` token works too. See docs/RUNNER.md.
 

@@ -57,3 +57,34 @@ jobs:
 
       - name: Container scan (skips when the runner has no Docker)
         run: cd /work && sh scripts/scan.sh
+
+  # Both images, built on the runner's `build` lane (one slot) so a slow build does not hold a test slot. Build only:
+  # nothing is pushed and the job holds no registry credential, since a pull_request run executes untrusted code.
+  # Releases are published by .github/workflows/release.yml. The job container is the runner's docker CLI image: sh and
+  # wget, no git or node, so the source comes as an archive.
+  image:
+    runs-on: build
+    steps:
+      - name: Fetch the source archive
+        run: |
+          set -eu
+          mkdir -p /work
+          wget -qO /tmp/src.tar.gz --header="Authorization: token ${{ github.token }}" \
+            "${FORGE_URL}/api/v1/repos/${{ github.repository }}/archive/${{ github.sha }}.tar.gz"
+          tar xzf /tmp/src.tar.gz --strip-components=1 -C /work
+
+      - name: Build tropilla
+        run: |
+          set -eu
+          docker build --build-arg BUILD_COMMIT="${{ github.sha }}" -f /work/Dockerfile -t "tropilla-ci-build:${{ github.run_id }}" /work
+
+      # The download cache of the runner reaches the build only as a build argument; without one, npm uses its default.
+      - name: Build tropilla-runner
+        run: |
+          set -eu
+          docker build ${NPM_CONFIG_REGISTRY:+--build-arg NPM_CONFIG_REGISTRY="$NPM_CONFIG_REGISTRY"} \
+            -f /work/Dockerfile.runner -t "tropilla-runner-ci-build:${{ github.run_id }}" /work
+
+      - name: Remove the built images
+        if: always()
+        run: docker image rm -f "tropilla-ci-build:${{ github.run_id }}" "tropilla-runner-ci-build:${{ github.run_id }}" >/dev/null 2>&1 || true

@@ -13,6 +13,8 @@ ARG CODEX_VERSION=0.167.1
 ARG QWEN_CODE_VERSION=0.27.2
 # renovate: datasource=npm depName=opencode-ai
 ARG OPENCODE_VERSION=1.19.5
+# renovate: datasource=npm depName=@anthropic-ai/claude-code
+ARG CLAUDE_CODE_VERSION=2.1.337
 
 # What the agents expect to find when they work on a project: git and ripgrep. (bubblewrap lets Codex start its own workspace-write
 # sandbox where the container allows user namespaces; where it does not, set permissions: full on the agent: the container is the boundary.)
@@ -24,8 +26,9 @@ RUN apt-get update \
 # were checked against. Nothing is installed at run time: the container needs no registry access.
 RUN npm install -g --omit=dev --no-audit --no-fund \
       @openai/codex@${CODEX_VERSION} @qwen-code/qwen-code@${QWEN_CODE_VERSION} opencode-ai@${OPENCODE_VERSION} \
+      @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
  && npm cache clean --force \
- && codex --version && qwen --version && opencode --version
+ && codex --version && qwen --version && opencode --version && claude --version
 
 WORKDIR /app
 ENV NODE_ENV=production

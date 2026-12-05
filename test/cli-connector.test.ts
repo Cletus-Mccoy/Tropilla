@@ -136,7 +136,7 @@ test('the manifest side: the connector declares what it does, has a schema with 
   const s = BUILTIN_SCHEMAS.cli!;
   assert.deepEqual(s.required, ['runnerUrl', 'runnerToken', 'preset', 'model', 'gatewayUrl']);
   assert.equal((s.properties.runnerToken as any)['x-secret'], true); assert.equal((s.properties.apiKey as any)['x-secret'], true); assert.equal((s.properties.apiKey as any)['x-scope'], 'user');
-  assert.deepEqual((s.properties.preset as any).enum, ['codex', 'qwen-code', 'opencode']);
+  assert.deepEqual((s.properties.preset as any).enum, ['codex', 'qwen-code', 'opencode', 'claude-code']);
 });
 
 test('the connector conforms against the real runner: three agents\' captured streams, agent errors that print the key, a dead gateway, a refused token, a stuck agent cancelled', async () => {

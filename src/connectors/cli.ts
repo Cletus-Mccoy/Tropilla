@@ -17,7 +17,7 @@ import { createParser, PRESET_IDS } from './cli-parsers.ts';
  * The agent keeps a session per chat where the CLI supports resuming: the first run's session id is remembered (in memory) per thread and
  * passed to the next run. When it is not known (the hub restarted), the earlier turns are put in front of the new message instead.
  *
- * options: runnerUrl (the runner, for example http://tropilla-runner:8790), runnerToken | runnerTokenEnv, preset (codex | qwen-code | opencode),
+ * options: runnerUrl (the runner, for example http://tropilla-runner:8790), runnerToken | runnerTokenEnv, preset (codex | qwen-code | opencode | claude-code, docs/RUNNER.md),
  * model (a model name your gateway serves), gatewayUrl (the OpenAI-compatible endpoint the CLI uses, including /v1), apiKey | apiKeyEnv (the
  * key for that gateway; a user-scope secret), project (the workspace folder name, default "default"), timeoutSeconds (default 900),
  * options (extra, preset-specific settings such as codex "wireApi").

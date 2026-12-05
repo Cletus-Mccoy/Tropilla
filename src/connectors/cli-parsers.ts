@@ -24,7 +24,7 @@ export interface Parser {
   fatal?: boolean;
 }
 
-export const PRESET_IDS = ['codex', 'qwen-code', 'opencode'];
+export const PRESET_IDS = ['codex', 'qwen-code', 'opencode', 'claude-code'];
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v));
 const cut = (s: string, n = 6000) => (s.length > n ? s.slice(0, n) + ' [cut]' : s);
@@ -149,7 +149,7 @@ class QwenParser extends Base implements Parser {
   private streamedBlocks = 0; // content blocks streamed and not yet matched by their whole `assistant` message (one follows each block, with an id of its own)
   private cur?: string; // the message id of the stream in progress
   private blocks = new Map<number, { kind: 'text' | 'tool' | 'thinking'; id: string; started?: boolean }>();
-  constructor(runId: string) { super(runId, 'cli:qwen-code'); }
+  constructor(runId: string, name = 'cli:qwen-code') { super(runId, name); }
   feed(line: string): HubEventBody[] {
     let d: any; try { d = JSON.parse(line); } catch { return this.raw(line); }
     if (typeof d?.session_id === 'string') this.sessionId = d.session_id;
@@ -231,6 +231,23 @@ class QwenParser extends Base implements Parser {
   end(): HubEventBody[] { return this.closeAll(); }
 }
 
+// ---- Claude Code: `claude -p --output-format stream-json --include-partial-messages` ----------------------------------------------
+// The format Qwen Code copied. Differences that matter here: the assistant message repeated after a block keeps the streamed id, and
+// usage counts cache writes apart from the input.
+class ClaudeCliParser extends QwenParser {
+  constructor(runId: string) { super(runId, 'cli:claude-code'); }
+  feed(line: string): HubEventBody[] {
+    let d: any; try { d = JSON.parse(line); } catch { return super.feed(line); }
+    if (d?.type !== 'result') return super.feed(line);
+    if (typeof d.session_id === 'string') this.sessionId = d.session_id;
+    const u = d.usage ?? {};
+    const input = Number(u.input_tokens ?? 0), cr = Number(u.cache_read_input_tokens ?? 0), cw = Number(u.cache_creation_input_tokens ?? 0);
+    if (input || u.output_tokens) this.addUsage(input + cr + cw, Number(u.output_tokens ?? 0), cr, cw, input);
+    if (d.is_error) this.error = str(d.error?.message ?? d.result) || 'the agent reported an error';
+    return [];
+  }
+}
+
 // ---- OpenCode: `opencode run --format json` -------------------------------------------------------------------------------------
 // One JSON object per line with the session id on every line: step_start, text (the whole text of a part, not token by token), reasoning,
 // tool_use (a tool part, already with its input and, once finished, its output), step_finish (tokens), error.
@@ -267,6 +284,7 @@ class OpenCodeParser extends Base implements Parser {
 export function createParser(preset: string, runId: string): Parser {
   if (preset === 'codex') return new CodexParser(runId);
   if (preset === 'qwen-code') return new QwenParser(runId);
+  if (preset === 'claude-code') return new ClaudeCliParser(runId);
   if (preset === 'opencode') return new OpenCodeParser(runId);
   throw new Error(`unknown preset ${JSON.stringify(preset.slice(0, 40))}`);
 }

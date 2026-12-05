@@ -53,6 +53,31 @@ services:
     mem_limit: 2g
     cpus: 2
 
+  # Claude Code has a runner to itself (docs/RUNNER.md, "Claude Code"): `docker compose --profile claude up -d --build`.
+  runner-claude:
+    profiles: ["claude"]
+    build:
+      context: .
+      dockerfile: Dockerfile.runner
+    environment:
+      RUNNER_TOKEN: ${CLAUDE_RUNNER_TOKEN:-}   # its own token, not the one of the other runner
+      RUNNER_PRESETS: claude-code
+      RUNNER_ALLOWED_BASE_URLS: https://api.anthropic.com
+      RUNNER_MAX_CONCURRENT: "2"
+    volumes:
+      - runner-claude-workspaces:/workspaces
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 2g
+    cpus: 2
+
 volumes:
   hub-data:
   runner-workspaces:
+  runner-claude-workspaces:

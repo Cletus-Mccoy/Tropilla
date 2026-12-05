@@ -19,7 +19,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
-import { PRESETS, type RunParams } from './presets.ts';
+import { EXCLUSIVE_PRESETS, PRESETS, type RunParams } from './presets.ts';
 
 /** Is `url` at or below the allowed base: the same scheme, host and port, and a path inside the allowed one. A string prefix is not enough. */
 export function underBaseUrl(url: string, allowed: string): boolean {
@@ -54,6 +54,13 @@ export type RunnerConfig = {
 
 const num = (v: string | undefined, d: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
 
+/** An agent with a credential of its own never shares a container with agents that run commands: they could read it. */
+function exclusive(presets: string[]): string[] {
+  const alone = presets.find((id) => EXCLUSIVE_PRESETS.includes(id));
+  if (alone && presets.length > 1) throw new Error(`RUNNER_PRESETS: ${alone} needs a runner of its own, set RUNNER_PRESETS=${alone}`);
+  return presets;
+}
+
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): RunnerConfig {
   const token = env.RUNNER_TOKEN || '';
   return {
@@ -67,7 +74,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): RunnerConfi
     idleSeconds: num(env.RUNNER_IDLE_SECONDS, 180),
     maxOutputBytes: num(env.RUNNER_MAX_OUTPUT_BYTES, 8 * 1024 * 1024),
     maxLineBytes: num(env.RUNNER_MAX_LINE_BYTES, 256 * 1024),
-    presets: (env.RUNNER_PRESETS || Object.keys(PRESETS).join(',')).split(',').map((s) => s.trim()).filter((s) => s in PRESETS),
+    presets: exclusive((env.RUNNER_PRESETS || Object.keys(PRESETS).filter((id) => !EXCLUSIVE_PRESETS.includes(id)).join(',')).split(',').map((s) => s.trim()).filter((s) => s in PRESETS)),
     allowedBaseUrls: (env.RUNNER_ALLOWED_BASE_URLS || '').split(',').map((s) => s.trim()).filter(Boolean),
     commands: Object.fromEntries(Object.keys(PRESETS).map((id) => [id, env[`RUNNER_CMD_${id.toUpperCase().replace(/-/g, '_')}`] || PRESETS[id]!.command])),
   };

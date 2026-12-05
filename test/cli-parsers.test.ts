@@ -19,7 +19,7 @@ function run(preset: string, name: string) {
 const types = (ev: HubEventBody[]) => ev.map((e) => e.type);
 const text = (ev: HubEventBody[]) => ev.filter((e) => e.type === 'TEXT_MESSAGE_CONTENT').map((e: any) => e.delta).join('');
 
-test('the preset list is the three agents', () => assert.deepEqual(PRESET_IDS, ['codex', 'qwen-code', 'opencode']));
+test('the preset list is the four agents', () => assert.deepEqual(PRESET_IDS, ['codex', 'qwen-code', 'opencode', 'claude-code']));
 
 test('codex: a shell call and the answer; the thread id is the session; usage counts cached tokens inside the prompt; the metadata notice is not an error', () => {
   const { p, ev } = run('codex', 'cli-codex-tool');
@@ -213,4 +213,19 @@ test('qwen code: a tool call after a streamed text block, each with its whole me
   assert.equal(messages(ev), 1);
   assert.equal(text(ev), 'Running it');
   assert.equal(ev.filter((e) => e.type === 'TOOL_CALL_START').length, 1);
+});
+
+// Captured 2026-12-05 from Claude Code 2.1.316 reading a two-line file (paths scrubbed).
+test('claude-code: a read call, the streamed answer once, the session id and usage with cache tokens', () => {
+  const { p, ev } = run('claude-code', 'cli-claude-tool');
+  assert.equal((ev.find((e) => e.type === 'TOOL_CALL_START') as any).name, 'Read');
+  assert.equal(ev.filter((e) => e.type === 'TOOL_CALL_START').length, 1, 'the repeated assistant message adds nothing');
+  assert.equal(ev.filter((e) => e.type === 'TEXT_MESSAGE_START').length, 1);
+  assert.match((ev.find((e) => e.type === 'TOOL_CALL_RESULT') as any).content, /alpha/);
+  assert.match(text(ev), /alpha[\s\S]*beta/);
+  assert.ok(p.sessionId);
+  assert.ok(p.usage!.completion_tokens > 0);
+  const u = p.usage!;
+  assert.equal(u.prompt_tokens, (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0));
+  assert.equal(p.error, undefined);
 });

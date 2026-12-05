@@ -80,7 +80,7 @@ export const BUILTIN_SCHEMAS: Record<string, ConfigSchema> = {
     properties: {
       runnerUrl: url('Runner URL', 'The Tropilla runner sidecar that starts the agent, for example http://tropilla-runner:8790 (docs/RUNNER.md). The hub starts no process itself.'),
       runnerToken: { type: 'string', 'x-secret': true, 'x-label': 'Runner token', 'x-help': 'The runner\'s RUNNER_TOKEN. Stored encrypted when set here.' },
-      preset: { type: 'string', enum: ['codex', 'qwen-code', 'opencode'], 'x-label': 'Agent', 'x-help': 'Which command-line agent the runner starts.' },
+      preset: { type: 'string', enum: ['codex', 'qwen-code', 'opencode', 'claude-code'], 'x-label': 'Agent', 'x-help': 'Which command-line agent the runner starts.' },
       model: { type: 'string', 'x-label': 'Model', 'x-help': 'A model name your gateway serves, for example chat or free-chat.' },
       gatewayUrl: url('Model gateway URL', 'The OpenAI-compatible endpoint the agent talks to, including /v1 (a LiteLLM gateway works). Codex needs it to offer /v1/responses.'),
       apiKey: { type: 'string', 'x-secret': true, 'x-scope': 'user', 'x-label': 'Gateway API key', 'x-help': 'The key for the model gateway, handed to the agent for the run only. Stored encrypted when set here.' },

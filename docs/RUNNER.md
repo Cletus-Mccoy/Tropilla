@@ -110,3 +110,21 @@ ACP (one connector for many agents), Claude Code as a CLI agent (Claude works to
 ## Licences
 
 The runner code is Apache-2.0 like the rest of the repository and has no dependencies. `Dockerfile.runner` installs three third-party programs into the image: **Codex CLI** (Apache-2.0), **Qwen Code** (Apache-2.0, per its LICENSE file) and **OpenCode** (MIT), plus git, ripgrep and bubblewrap from Debian (their own licences). They are not part of the hub image or of this repository's dependency report. Using Codex with your own gateway does not use OpenAI's service; check each vendor's terms for anything you point them at.
+
+## Claude Code
+
+Preset `claude-code`: Claude Code in its own runner. `RUNNER_PRESETS=claude-code` is required and nothing else may be listed next to it
+(the runner refuses to start), because an agent with a shell in the same container could read its credential. It is not part of the
+default presets. Start it with `docker compose --profile claude up -d --build`.
+
+- **Permissions:** `readonly` (default: read and search files in the workspace) or `none` (no tools). `workspace` and `full` are refused.
+- **Gateway URL:** `https://api.anthropic.com`, or a gateway that speaks the Anthropic Messages API (API keys only).
+- **API key:** an Anthropic API key from the Console. This is the supported way.
+- **Your own subscription:** the field also accepts the token printed by `claude setup-token`; it is passed to the unmodified Claude Code
+  binary and only ever sent to `https://api.anthropic.com`. Use it only for your own account on your own server, never for other users.
+  Anthropic's terms do not let a product offer subscription sign-in or route requests through other people's plans; read the current
+  terms and decide for yourself.
+- The credential is in the environment of the run. Reading `/proc` is denied to the file tools, but treat the container as able to see it.
+
+Add the agent with `"runnerUrl": "http://runner-claude:8790"`, `"preset": "claude-code"`, `"model": "sonnet"`,
+`"gatewayUrl": "https://api.anthropic.com"`, and allow the host `runner-claude`.

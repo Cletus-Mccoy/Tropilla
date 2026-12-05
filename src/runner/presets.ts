@@ -104,4 +104,41 @@ const opencode: Preset = {
   },
 };
 
-export const PRESETS: Record<string, Preset> = { codex, 'qwen-code': qwen, opencode };
+// Claude Code. Read-only or no tools at all, never a shell: its credential is worth more than a gateway key (it may be a subscription token
+// that lasts a year), so the runner also refuses to run it next to the agents that have one (see EXCLUSIVE_PRESETS).
+const ANTHROPIC_API = /^https:\/\/api\.anthropic\.com\/?$/;
+const claude: Preset = {
+  id: 'claude-code',
+  label: 'Claude Code',
+  command: 'claude',
+  build(p) {
+    const perms = p.extraOptions.permissions;
+    if (perms === 'workspace' || perms === 'full') throw new Error('claude-code runs read-only or without tools: set permissions to "readonly" or "none"');
+    const tools = perms === 'none' ? '' : 'Read,Glob,Grep';
+    if (!p.apiKey) throw new Error('claude-code needs a credential');
+    // An Anthropic API key, or the token printed by `claude setup-token`. The token only ever goes to Anthropic itself.
+    const subscription = p.apiKey.startsWith('sk-ant-oat');
+    const direct = ANTHROPIC_API.test(p.baseUrl);
+    if (subscription && !direct) throw new Error('a setup-token is only sent to https://api.anthropic.com');
+    const args = [
+      '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--tools', tools,
+      // /proc holds the environment, credential included.
+      ...(tools ? ['--allowedTools', tools, '--disallowedTools', 'Read(//proc/**)'] : []),
+      '--strict-mcp-config', '--setting-sources', '', '--model', p.model, ...(p.sessionId ? ['--resume', p.sessionId] : []), '--', p.prompt,
+    ];
+    return {
+      args,
+      env: {
+        ...(subscription ? { CLAUDE_CODE_OAUTH_TOKEN: p.apiKey } : { ANTHROPIC_API_KEY: p.apiKey }),
+        ...(direct ? {} : { ANTHROPIC_BASE_URL: safeUrl(p.baseUrl) }),
+        DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      },
+      files: {},
+    };
+  },
+};
+
+export const PRESETS: Record<string, Preset> = { codex, 'qwen-code': qwen, opencode, 'claude-code': claude };
+
+/** Presets that must have a runner to themselves. They are never part of the default set. */
+export const EXCLUSIVE_PRESETS = ['claude-code'];

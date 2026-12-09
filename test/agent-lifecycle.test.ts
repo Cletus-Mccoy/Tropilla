@@ -31,9 +31,9 @@ function probe(o: { slow?: boolean } = {}) {
   return { n, load: async () => { n.loads++; return factory; } };
 }
 
-async function hub(agents: HubConfig['agents'], loaders: Record<string, () => Promise<ConnectorFactory>>) {
-  const store = new Store(':memory:');
-  const { server } = await createHub({ host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents } as HubConfig, { store, loaders, updateDelayMs: 3_600_000 });
+async function hub(agents: HubConfig['agents'], loaders: Record<string, () => Promise<ConnectorFactory>>, o: { store?: Store; managed?: boolean } = {}) {
+  const store = o.store ?? new Store(':memory:');
+  const { server } = await createHub({ host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents, ...(o.managed ? { agentsDeclared: false } : {}) } as HubConfig, { store, loaders, updateDelayMs: 3_600_000 });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const call = async (method: string, path: string, body?: unknown) => {
@@ -128,4 +128,63 @@ test('the server reaches connector code only through the lazy loaders, which lis
     const src = readFileSync(join(dir, f), 'utf8');
     for (const m of src.matchAll(/from '\.\.\/connectors\/([\w.-]+)'/g)) assert.ok(['loaders.ts', 'schemas.ts'].includes(m[1]!), `${f} imports ../connectors/${m[1]}`);
   }
+});
+
+test('managed mode: the first start seeds the default list once; agents are added and removed from the page and survive a restart', async () => {
+  const store = new Store(':memory:'), p = probe(), demo = probe();
+  const loaders = { p: p.load, demo: demo.load };
+  const seed = () => [{ id: 'demo', name: 'Demo agent', type: 'demo', options: {} }];
+  let h = await hub(seed(), loaders, { store, managed: true });
+  try {
+    assert.equal((await h.call('GET', '/api/agent-mode')).j.mode, 'managed');
+    assert.equal((await h.call('POST', '/api/agents', { id: 'bad id', type: 'p' })).status, 400);
+    assert.equal((await h.call('POST', '/api/agents', { id: 'x', type: 'nope' })).status, 400, 'only a known connector type');
+    assert.equal((await h.call('POST', '/api/agents', { id: 'x', type: 'p', history: 'sometimes' })).status, 400);
+    const add = await h.call('POST', '/api/agents', { id: 'x', type: 'p', name: 'Xavier' });
+    assert.equal(add.status, 201); assert.equal(add.j.state, 'on'); assert.equal(add.j.name, 'Xavier');
+    assert.equal((await h.call('POST', '/api/agents', { id: 'x', type: 'p' })).status, 409, 'ids are unique');
+    assert.equal((await h.call('DELETE', '/api/agents/demo')).status, 200);
+  } finally { h.close(); }
+  h = await hub(seed(), loaders, { store, managed: true });
+  try {
+    assert.deepEqual((await h.call('GET', '/api/agents')).j.map((a: any) => a.id), ['x'], 'the stored list is the list: the removed demo agent is not seeded again');
+  } finally { h.close(); }
+});
+
+test('managed mode: removing an agent stops it, deletes its stored credential and switch, and keeps its chats read-only', async () => {
+  const slow = probe({ slow: true });
+  const h = await hub([], { slow: slow.load }, { managed: true });
+  try {
+    await h.call('POST', '/api/agents', { id: 'r', type: 'slow' });
+    assert.equal((await h.call('PUT', '/api/agents/r/secrets/apiKey', { value: 'removal-test-1234' })).status, 200);
+    await h.call('PUT', '/api/agents/r/enabled', { enabled: true });
+    const { j } = await h.call('POST', '/api/runs', { agentId: 'r', message: 'go' });
+    await new Promise((x) => setTimeout(x, 50));
+    assert.equal((await h.call('DELETE', '/api/agents/r')).status, 200);
+    assert.equal(await h.done(j.threadId), 'RUN_ERROR', 'its running reply was stopped');
+    assert.equal(h.store.getSecretRow('agent.r.apiKey'), undefined, 'the stored credential is gone');
+    assert.equal(h.store.getSetting('agentEnabled'), undefined, 'the switch is gone');
+    assert.ok(h.store.getThread(j.threadId), 'the chat is kept');
+    const r = await h.call('POST', '/api/runs', { agentId: 'r', threadId: j.threadId, message: 'hello?' });
+    assert.equal(r.status, 409); assert.match(r.j.error, /removed/);
+    assert.equal((await h.call('POST', '/api/agents', { id: 'r', type: 'slow' })).status, 409, 'an id with chats of a removed agent is not reused');
+    assert.equal((await h.call('DELETE', '/api/agents/r')).status, 404);
+  } finally { h.close(); }
+});
+
+test('declared mode: the page cannot add or remove agents', async () => {
+  const p = probe();
+  const h = await hub([{ id: 'a', type: 'p', options: {} }], { p: p.load });
+  try {
+    assert.equal((await h.call('GET', '/api/agent-mode')).j.mode, 'declared');
+    for (const [m, path, body] of [['POST', '/api/agents', { id: 'b', type: 'p' }], ['DELETE', '/api/agents/a', undefined]] as const) {
+      const r = await h.call(m, path, body); assert.equal(r.status, 409); assert.equal(r.j.code, 'AGENTS_DECLARED');
+    }
+  } finally { h.close(); }
+});
+
+test('the config marks whether it declares the agents', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tropilla-cfg-')), file = join(dir, 'config.json');
+  writeFileSync(file, JSON.stringify({ agents: [] })); assert.equal(loadConfig(file, {}).agentsDeclared, true, 'an empty list is still a declared list');
+  writeFileSync(file, JSON.stringify({ port: 8080 })); const c = loadConfig(file, {}); assert.equal(c.agentsDeclared, false); assert.equal(c.agents[0]!.type, 'demo');
 });

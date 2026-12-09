@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Stats } from './stats.ts';
 import { Audit } from './audit.ts';
-import type { ChatTurn } from '../core/connector.ts';
+import type { AgentConfig, ChatTurn } from '../core/connector.ts';
 import type { AnyStoredEvent } from '../core/events.ts';
 import { sectionsToText, unwrapHeading } from '../core/unwrap.ts';
 
@@ -83,6 +83,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT, type TEXT NOT NULL, options TEXT NOT NULL, history TEXT, color TEXT, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, envelope TEXT NOT NULL, hint TEXT NOT NULL, updated_at INTEGER NOT NULL);
     `);
     // Existing databases predate projects: add the column once.
@@ -295,6 +296,17 @@ export class Store {
     if (value === null) this.db.prepare('DELETE FROM settings WHERE key=?').run(key);
     else this.db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value').run(key, value);
   }
+
+  /** Agents added from the page (managed mode, docs/AGENT-LIFECYCLE-DESIGN.md). Options hold no secrets: those are in the secret store. */
+  listAgents(): AgentConfig[] {
+    const rows = this.db.prepare('SELECT id, name, type, options, history, color FROM agents ORDER BY created_at, id').all() as { id: string; name: string | null; type: string; options: string; history: string | null; color: string | null }[];
+    return rows.map((r) => ({ id: r.id, type: r.type, options: (() => { try { return JSON.parse(r.options) as Record<string, unknown>; } catch { return {}; } })(), ...(r.name ? { name: r.name } : {}), ...(r.history === 'none' || r.history === 'full' ? { history: r.history } : {}), ...(r.color ? { color: r.color } : {}) }));
+  }
+  putAgent(a: AgentConfig, now = Date.now()): void {
+    this.db.prepare('INSERT INTO agents (id, name, type, options, history, color, created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET name=excluded.name, type=excluded.type, options=excluded.options, history=excluded.history, color=excluded.color')
+      .run(a.id, a.name ?? null, a.type, JSON.stringify(a.options ?? {}), a.history ?? null, a.color ?? null, now);
+  }
+  deleteAgent(id: string): boolean { return this.db.prepare('DELETE FROM agents WHERE id=?').run(id).changes > 0; }
 
   getSecretRow(name: string) { return this.db.prepare('SELECT name, envelope, hint, updated_at FROM secrets WHERE name=?').get(name) as { name: string; envelope: string; hint: string; updated_at: number } | undefined; }
   listSecretRows() { return this.db.prepare('SELECT name, envelope, hint, updated_at FROM secrets ORDER BY name').all() as { name: string; envelope: string; hint: string; updated_at: number }[]; }

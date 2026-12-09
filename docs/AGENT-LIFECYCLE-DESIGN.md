@@ -1,6 +1,6 @@
 # Agent lifecycle: declared and managed agents, toggles, lazy connectors
 
-Status: approved design (card 28). Built in the first PR: the enabled state with its switch, lazy loading of the built-ins and failure isolation, which is the whole of declared mode. Managed mode (adding and removing agents from the UI) follows.
+Status: built (card 28). Declared mode (the switch, lazy built-ins, failure isolation) and managed mode (adding and removing agents from Settings).
 
 ## Goal
 

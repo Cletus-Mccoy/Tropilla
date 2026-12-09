@@ -7,6 +7,7 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 - Agents can be switched on and off in Settings, without a restart (card 28, docs/AGENT-LIFECYCLE-DESIGN.md). The config may start an agent off with `"enabled": false`; the switch overrides it and Reset to config removes the override. Switching an agent off stops its running reply and keeps its chats.
 - One broken agent no longer stops the hub: an unknown connector type, a module that fails to load or options a connector refuses put that agent in an error state, shown with the reason in Settings, and the other agents work. **Behaviour change:** a config with such an agent used to refuse to start.
 - Built-in connectors are loaded only when an agent that is on uses them.
+- Managed mode: a config without an `agents` key (or no config) lets Settings add and remove agents, stored in the database. The first start seeds the demo agent once. Removing an agent stops it and deletes its stored credentials; its chats are kept, read-only. With `agents` in the config (declared mode) the list stays the config's.
 
 ## 0.15.1
 

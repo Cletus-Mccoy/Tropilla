@@ -23,3 +23,18 @@ test('each Settings card has a labelled on/off switch, shows why an agent is not
   assert.match(f, /c\.state === 'error'[\s\S]*setAttribute\('role', 'alert'\)/, 'the reason is announced');
   assert.match(f, /if \(c\.state === 'on'\) check\(\); else/, 'no reachability check for an agent that is off or broken');
 });
+
+test('managed mode: an Add an agent form (id, name, connector, each labelled) and a two-step Remove that says the chats are kept; declared mode says the config owns the list', () => {
+  const f = fn('renderConnectors');
+  assert.match(f, /api\('\/api\/agent-mode'\)/);
+  assert.match(f, /mode === 'managed'\) list\.append\(addAgentBox/);
+  assert.match(f, /The agents come from the config file/);
+  assert.match(f, /'Really remove\? Chats are kept'/);
+  assert.match(f, /\/api\/agents\/\$\{c\.id\}`, \{ method: 'DELETE' \}/);
+  const i = html.indexOf('function addAgentBox('); assert.ok(i > 0);
+  const box = html.slice(i, html.indexOf('\nasync function ', i));
+  assert.match(box, /l\.htmlFor = id/, 'every input has a label');
+  assert.match(box, /api\('\/api\/agents', \{ method: 'POST'/);
+  assert.match(box, /err\.setAttribute\('role', 'alert'\)/);
+  assert.match(box, /connOpen\.add\(j\.id\)/, 'the new agent opens its settings form, where its settings are filled in');
+});

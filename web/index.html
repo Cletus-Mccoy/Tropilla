@@ -1879,6 +1879,10 @@ async function renderConnectors() {
     for (const f of types.failures) box.append(el('div', 'err', `${f.id ? f.id + ' (' + f.dir + ')' : f.dir}: ${f.error}`));
     list.append(box);
   }
+  // Declared mode: the config file owns the list. Managed mode: the page adds and removes agents (card 28, docs/AGENT-LIFECYCLE-DESIGN.md).
+  const mode = await api('/api/agent-mode').then((x) => (x.ok ? x.json() : { mode: 'declared' })).then((j) => j.mode).catch(() => 'declared');
+  if (mode === 'managed') list.append(addAgentBox(types.types ?? []));
+  else list.append(el('div', 'sub', 'The agents come from the config file. Switch them on or off here.'));
   for (const c of await r.json()) {
     const card = el('div', 'cn'); const hd = el('div', 'hd'); const t = el('div');
     t.append(el('h3', '', c.name), el('div', 'sub', `${c.label} · id ${c.id} · type ${c.type}`));
@@ -1904,7 +1908,17 @@ async function renderConnectors() {
     fillKv(c);
     const panel = el('div'); card.append(hd, chips, kv, panel); list.append(card);
     if (c.state === 'error') { const e = el('div', 'err', `Not available: ${c.error || 'unknown error'}`); e.setAttribute('role', 'alert'); card.insertBefore(e, chips); }
-    if (c.enabledSource === 'ui') { const rs = el('button', 'ghost', 'Reset to config'); rs.type = 'button'; rs.title = 'Use the on or off value from the config file'; rs.onclick = () => setEnabled('DELETE'); hd.querySelector('.sp')?.append(' ', rs); }
+    if (mode === 'managed') { // two steps, inline, no browser dialog; the chats stay
+      const rm = el('button', 'ghost', 'Remove'); rm.type = 'button'; let armed;
+      rm.onclick = async () => {
+        if (rm.textContent === 'Remove') { rm.textContent = 'Really remove? Chats are kept'; armed = setTimeout(() => { rm.textContent = 'Remove'; }, 4000); return; }
+        clearTimeout(armed); const x = await api(`/api/agents/${c.id}`, { method: 'DELETE' }); const j = await x.json().catch(() => ({}));
+        if (!x.ok) { card.append(el('div', 'err', j.error || 'Could not remove')); return; }
+        connOpen.delete(c.id); await refreshAgents(); renderConnectors();
+      };
+      hd.querySelector('.sp')?.append(' ', rm);
+    }
+    if (mode !== 'managed' && c.enabledSource === 'ui') { const rs = el('button', 'ghost', 'Reset to config'); rs.type = 'button'; rs.title = 'Use the on or off value from the config file'; rs.onclick = () => setEnabled('DELETE'); hd.querySelector('.sp')?.append(' ', rs); }
     const toggle = async (open) => { if (open) { connOpen.add(c.id); ed.setAttribute('aria-expanded', 'true'); ed.textContent = 'Close settings'; panel.replaceChildren(el('div', 'sub', 'Loading…')); panel.replaceChildren(await settingsForm(c, async () => { try { const all = await (await api('/api/connectors')).json(); const cur = all.find((x) => x.id === c.id); if (cur) fillKv(cur); } catch { /* the table refreshes on the next open */ } check(); })); } else { connOpen.delete(c.id); ed.setAttribute('aria-expanded', 'false'); ed.textContent = 'Settings'; panel.replaceChildren(); } };
     ed.onclick = () => toggle(!connOpen.has(c.id)); if (connOpen.has(c.id)) toggle(true);
     const check = async () => { badge.className = 'badge'; badge.textContent = 'checking…';
@@ -1914,6 +1928,25 @@ async function renderConnectors() {
     re.onclick = check;
     if (c.state === 'on') check(); else { badge.className = 'badge' + (c.state === 'error' ? ' bad' : ''); badge.textContent = c.state === 'error' ? 'not available' : 'off'; re.disabled = true; }
   }
+}
+
+/** Managed mode: add an agent by id, name and connector type; its settings are then filled in with the card's settings form, which opens. */
+function addAgentBox(types) {
+  const box = el('div', 'cn'), form = el('form'); form.noValidate = true; box.append(el('h3', '', 'Add an agent'), form);
+  const field = (label, input) => { const id = `add-${label.toLowerCase().replace(/\W+/g, '-')}`; input.id = id; const l = el('label', 'sub', label); l.htmlFor = id; form.append(l, ' ', input, ' '); return input; };
+  const idIn = field('Id', el('input')); idIn.placeholder = 'my-agent'; idIn.autocomplete = 'off'; idIn.spellcheck = false;
+  const nameIn = field('Name', el('input')); nameIn.autocomplete = 'off';
+  const typeIn = field('Connector', el('select')); typeIn.append(...types.map((t) => new Option(t.name || t.id, t.id)));
+  const go = el('button', '', 'Add'); go.type = 'submit'; form.append(go);
+  const err = el('div', 'err'); err.setAttribute('role', 'alert'); box.append(err);
+  form.onsubmit = async (e) => {
+    e.preventDefault(); err.textContent = ''; go.disabled = true;
+    const r = await api('/api/agents', { method: 'POST', body: JSON.stringify({ id: idIn.value.trim(), name: nameIn.value.trim() || undefined, type: typeIn.value }) });
+    const j = await r.json().catch(() => ({})); go.disabled = false;
+    if (!r.ok) { err.textContent = j.error || 'Could not add'; return; }
+    connOpen.add(j.id); await refreshAgents(); renderConnectors();
+  };
+  return box;
 }
 
 async function send() {

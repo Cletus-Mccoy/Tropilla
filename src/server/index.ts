@@ -68,6 +68,13 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     for (const f of r.failures) console.warn(`[tropilla] connector at ${f.dir} not loaded: ${f.error}`);
   }
   const store = opts.store ?? new Store(cfg.dataDir);
+  // Managed mode (no agents in the config file): the agents live in the database and the page adds and removes them. The first start seeds
+  // the default agent list once; after that the stored list is the list, so a removed demo agent stays removed (docs/AGENT-LIFECYCLE-DESIGN.md).
+  const managed = cfg.agentsDeclared === false;
+  if (managed) {
+    if (!store.getSetting('agentsSeeded')) { for (const a of cfg.agents) store.putAgent(a); store.setSetting('agentsSeeded', '1'); }
+    cfg.agents.splice(0, cfg.agents.length, ...store.listAgents());
+  }
   // Secrets set from the UI live encrypted in the database (AES-256-GCM, master key from TROPILLA_SECRET_KEY, a key file, or a generated file in the data dir).
   const secrets = new SecretStore(store, cfg.dataDir);
   const bad = secrets.unreadable();
@@ -649,6 +656,38 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         audit('agent_settings_changed', req, who, `${a.id}: ${Object.keys(next).join(', ')}`); // names only: a value may be an address with credentials
         return json(res, 200, view());
       }
+      if (req.method === 'GET' && path === '/api/agent-mode') return json(res, 200, { mode: managed ? 'managed' : 'declared' });
+      if (req.method === 'POST' && path === '/api/agents') { // managed mode: add an agent; its settings are filled in afterwards with the settings form
+        if (!managed) return json(res, 409, { error: 'the agents are declared in the config file', code: 'AGENTS_DECLARED' });
+        const b = await readBody(req);
+        const id = typeof b?.id === 'string' ? b.id.trim() : '', type = typeof b?.type === 'string' ? b.type : '', name = typeof b?.name === 'string' ? b.name.trim().slice(0, 60) : '';
+        if (!/^[A-Za-z0-9][\w-]{0,39}$/.test(id)) return json(res, 400, { error: 'id: letters, digits, - and _, at most 40, starting with a letter or digit' });
+        if (cfg.agents.some((a) => a.id === id)) return json(res, 409, { error: `an agent with id ${id} exists` });
+        if (store.listThreads().some((t) => t.agentId === id)) return json(res, 409, { error: `id ${id} still has chats of a removed agent; pick another id` });
+        if (!Object.hasOwn(loaders, type)) return json(res, 400, { error: `unknown connector type "${type}"` });
+        if (b.history !== undefined && b.history !== 'full' && b.history !== 'none') return json(res, 400, { error: 'history must be full or none' });
+        if (b.color !== undefined) { const c = typeof b.color === 'string' ? checkColor(b.color) : { error: 'color must be a string' }; if ('error' in c) return json(res, 400, { error: c.error }); }
+        const a: AgentConfig = { id, type, options: {}, ...(name ? { name } : {}), ...(b.history ? { history: b.history } : {}), ...(b.color ? { color: b.color } : {}) };
+        store.putAgent(a); cfg.agents.push(a);
+        const st = await bringUp(a); // usually 'error' until the required settings are filled in: the card says which
+        audit('agent_added', req, who, `${a.id} (${a.type})`);
+        return json(res, 201, { ...agentView(a), state: st.state });
+      }
+      const adel = path.match(/^\/api\/agents\/([\w-]+)$/);
+      if (adel && req.method === 'DELETE') { // managed mode: remove an agent; its chats stay, read-only
+        if (!managed) return json(res, 409, { error: 'the agents are declared in the config file', code: 'AGENTS_DECLARED' });
+        const i = cfg.agents.findIndex((x) => x.id === adel[1]); if (i < 0) return json(res, 404, { error: 'unknown agent' });
+        const a = cfg.agents[i]!;
+        for (const [tid] of [...active]) if (store.getThread(tid)?.agentId === a.id) { await stopRun(tid); await resetRun(tid, 'agent removed'); }
+        connectors.get(a.id)?.close?.(); connectors.delete(a.id); status.delete(a.id);
+        cfg.agents.splice(i, 1); store.deleteAgent(a.id);
+        for (const f of new Set([...secretFieldsOf(a), ...AGENT_SECRET_FIELDS])) secrets.delete(`agent.${a.id}.${f}`);
+        const ov = readOverlay(); delete ov[a.id]; writeOverlay(ov);
+        const en = readEnabled(); delete en[a.id]; writeEnabled(en);
+        const pr = readPrefs(); if (pr[a.id]) { delete pr[a.id]; store.setSetting('agentPrefs', Object.keys(pr).length ? JSON.stringify(pr) : null); }
+        audit('agent_removed', req, who, a.id);
+        return json(res, 200, { ok: true });
+      }
       const aen = path.match(/^\/api\/agents\/([\w-]+)\/enabled$/);
       if (aen && (req.method === 'PUT' || req.method === 'DELETE')) { // switch an agent on or off; DELETE goes back to the config's value
         const a = cfg.agents.find((x) => x.id === aen[1]); if (!a) return json(res, 404, { error: 'unknown agent' });
@@ -876,6 +915,9 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
       if (req.method === 'POST' && path === '/api/runs') {
         const { agentId, threadId: given, message, projectId } = await readBody(req);
+        if (typeof agentId === 'string' && !cfg.agents.some((a) => a.id === agentId) && typeof given === 'string' && store.getThread(given)?.agentId === agentId) {
+          return json(res, 409, { error: 'the agent of this chat was removed', code: 'AGENT_UNAVAILABLE' });
+        }
         if (typeof agentId === 'string' && !connectors.has(agentId) && cfg.agents.some((a) => a.id === agentId)) { // a known agent that is off or broken
           const st = status.get(agentId), name = cfg.agents.find((a) => a.id === agentId)!.name ?? agentId;
           return json(res, 409, { error: st?.state === 'error' ? `${name} is not available: ${st.error}` : `${name} is switched off`, code: 'AGENT_UNAVAILABLE' });

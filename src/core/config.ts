@@ -16,6 +16,9 @@ export type HubConfig = {
   /** A hub run younger than this (ms, default 15000) is never closed because the agent looks idle: the agent may not have started yet. */
   staleRunMs?: number;
   agents: AgentConfig[];
+  /** True when the config file lists the agents (declared mode: the UI only switches them on and off); false when it has no `agents` key
+   * (managed mode: the UI adds and removes agents). Unset counts as declared (docs/AGENT-LIFECYCLE-DESIGN.md). */
+  agentsDeclared?: boolean;
   /** A directory of out-of-tree connectors (each `<dir>/<name>/connector.json` plus its module), loaded at start without rebuilding the image; TROPILLA_CONNECTORS_DIR does the same. A broken one is reported in Settings → Connectors and skipped. */
   connectorsDir?: string;
   /** Origins (https://hub.example.com) allowed to make state-changing requests besides the one in the Host header, for proxies that rewrite Host. */
@@ -80,6 +83,7 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
     dataDir: envVar(env, 'DATA_DIR') ?? raw.dataDir ?? DEFAULTS.dataDir,
     // No config at all, or no agents key: the built-in demo agent, so a fresh install works with nothing to set up.
     agents: raw.agents ?? [{ id: 'demo', name: 'Demo agent', type: 'demo', options: {} }],
+    agentsDeclared: raw.agents !== undefined,
     // The token variable is named in the config; without one, TROPILLA_TOKEN (or the deprecated REMUDA_TOKEN) is used when it is set; the legacy AGENT_HUB_TOKEN wins, as for every other variable.
     tokenEnv: raw.tokenEnv ?? [`${LEGACY_ENV_PREFIX}_TOKEN`, `${ENV_PREFIX}_TOKEN`, `${DEPRECATED_ENV_PREFIX}_TOKEN`].find((n) => env[n]),
   };

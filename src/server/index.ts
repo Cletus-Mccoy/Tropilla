@@ -673,7 +673,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const a = cfg.agents.find((x) => x.id === aset[1]); if (!a) return json(res, 404, { error: 'unknown agent' });
         const schema = schemaOf(a);
         if (!schema) return json(res, 200, { agentId: a.id, type: a.type, schema: false, fields: [], other: Object.keys(a.options ?? {}).sort() }); // the older plugin route: no schema, nothing to draw
-        const view = () => ({ agentId: a.id, type: a.type, schema: true, fields: describeFields(schema, a.options ?? {}, readOverlay()[a.id] ?? {}, (f) => secretState(a, f)), other: otherOptions(schema, a.options ?? {}) });
+        const view = () => ({ agentId: a.id, type: a.type, schema: true, fields: describeFields(schema, a.options ?? {}, readOverlay()[a.id] ?? {}, (f) => secretState(a, f)), other: otherOptions(schema, a.options ?? {}), ...(usesManagedRunner(a) ? { runner: 'managed' } : {}) });
         if (req.method === 'GET') return json(res, 200, view());
         const body = await readBody(req);
         const changes = body?.options;
@@ -950,6 +950,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         ],
         failures: connectorFailures.map((f) => ({ id: f.id, dir: f.dir.split(/[\\/]/).slice(-1)[0], error: f.error })), // the folder name, not the path
       });
+      if (req.method === 'GET' && path === '/api/runners') { // the managed runners and their state, from the runner manager (Settings shows them on the agent cards)
+        if (!runnerMgr) return json(res, 200, { managed: false, runners: [] });
+        try { return json(res, 200, { managed: true, runners: (await runnerMgr.list()).map((r) => ({ agentId: r.agentId, preset: r.preset, image: r.image, state: r.state })) }); }
+        catch (e) { return json(res, 200, { managed: true, runners: [], error: redact(String((e as Error).message)).slice(0, 200) }); }
+      }
       if (req.method === 'GET' && path === '/api/connectors') return json(res, 200, cfg.agents.map((a) => ({ ...describeAgent(agentOptions(a), loadedManifests), ...lifecycleView(a.id) }))); // the options in force: the config file's, the page's edits over them, a stored credential counted as set (describeAgent only ever reports that, never the value)
       const chk = path.match(/^\/api\/connectors\/([\w-]+)\/check$/);
       if (req.method === 'GET' && chk) {

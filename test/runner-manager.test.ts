@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Card 27 (docs/RUNNER-MANAGER-DESIGN.md): one runner per command-line agent, started and stopped by the runner manager.
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -192,7 +192,7 @@ function fakeClient(o: { fail?: string } = {}) {
   const client: RunnerManagerClient = {
     async ensure(agentId, preset, fresh) { log.push(`ensure ${agentId} ${preset}${fresh ? ' fresh' : ''}`); if (state.fail) throw new Error(state.fail); return { url: `http://tropilla-runner-${agentId}:8790`, ...(fresh ? { token: `tok-${agentId}-${++n}-${'x'.repeat(16)}` } : {}) }; },
     async remove(agentId, volume) { log.push(`remove ${agentId}${volume ? ' volume' : ''}`); },
-    async list() { return []; },
+    async list() { return [{ agentId: 'c1', preset: 'codex', image: IMG, state: 'running' }]; },
   };
   return { client, log, state };
 }
@@ -298,4 +298,32 @@ test('hub: a managed agent that failed because the manager was not up yet comes 
     for (let i = 0; i < 100 && st !== 'on'; i++) { await new Promise((r) => setTimeout(r, 20)); st = (await h.agent('c1')).state; }
     assert.equal(st, 'on');
   } finally { h.close(); }
+});
+
+test('hub: /api/runners shows the managed runners, and the settings form hides the runner address and token of a managed agent', async () => {
+  const { client } = fakeClient(), cli = recordingCli();
+  const h = await hub([cliAgent('c1'), cliAgent('own', { runnerUrl: 'http://my-runner:8790' })], client, { cli: cli.load });
+  try {
+    const r = await h.call('GET', '/api/runners');
+    assert.deepEqual(r.j, { managed: true, runners: [{ agentId: 'c1', preset: 'codex', image: IMG, state: 'running' }] });
+    assert.equal((await h.call('GET', '/api/agents/c1/settings')).j.runner, 'managed');
+    assert.equal((await h.call('GET', '/api/agents/own/settings')).j.runner, undefined);
+    const conns = (await h.call('GET', '/api/connectors')).j;
+    assert.equal(conns.find((c: any) => c.id === 'c1').runner, 'managed');
+  } finally { h.close(); }
+  const h2 = await hub([cliAgent('x', { runner: 'manual' })], undefined as unknown as RunnerManagerClient, { cli: cli.load });
+  try { assert.deepEqual((await h2.call('GET', '/api/runners')).j, { managed: false, runners: [] }); } finally { h2.close(); }
+});
+
+test('Settings: a managed agent shows its runner row (state and short image) instead of the runner address and token', () => {
+  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const i = html.indexOf('async function renderConnectors('), f = html.slice(i, html.indexOf('\nasync function ', i + 10));
+  assert.match(f, /c\.runner === 'managed'\) \? await api\('\/api\/runners'\)/, 'the runner list is read only when an agent uses a managed runner');
+  assert.match(f, /\['runner', runnerText\(c\)\]/);
+  assert.match(f, /k === 'runnerUrl' \|\| k === 'runnerToken'/);
+  assert.match(html, /v\.runner === 'managed' && \(f\.name === 'runnerUrl' \|\| f\.name === 'runnerToken'\)/, 'the form hides the two fields');
+  const re = new RegExp(/const m = \/(.+)\/\.exec\(rn\.image\)/.exec(f)![1]!);
+  const short = (img: string) => { const m = re.exec(img)!; return `${m[1]!.split('/').slice(-1)[0]}@${m[2]}`; };
+  assert.equal(short(`docker.io/example/tropilla-runner@${DIGEST}`), 'tropilla-runner@aaaaaaaaaaaa');
+  assert.equal(short(`localhost:5055/team/runner:v1@${DIGEST}`), 'runner@aaaaaaaaaaaa');
 });

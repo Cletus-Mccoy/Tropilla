@@ -98,4 +98,4 @@ The hub gets `"runnerManager": { "url": "http://manager:8791", "tokenEnv": "TROP
 - **Retry.** A managed agent in the error state is tried again every 30 seconds, so the start order of hub and manager does not matter.
 - **Socket proxy:** `tecnativa/docker-socket-proxy` v0.5.0, pinned by digest. Checked against a real Docker 29: it refuses exec start, build, info and networks, and passes create, start, stop and remove under `/containers`. Its `ALLOW_STOP=0` does not restrict once `CONTAINERS=1`, so the example does not set it.
 - **Release:** the release workflow builds the runner image first and passes its digest to the hub image build, which writes `runner-images.json`.
-- **Not yet:** the runner's state on the agent card in Settings (the API has `runner: "managed"` in `/api/agents`; the card shows it next).
+- **Settings:** a managed agent's card has a runner row: managed, the container state from the manager (`GET /api/runners`), and the image's last path part with a short digest. The runner address and token are left out of the card and the form, because they are set for you.

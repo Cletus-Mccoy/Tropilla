@@ -1815,7 +1815,8 @@ async function settingsForm(c, onSaved) {
     status.textContent = note || '';
     const errs = new Map();
     const put = async (path, method, body) => { const r2 = await api(path, { method, body: body === undefined ? undefined : JSON.stringify(body) }); return { r: r2, j: await r2.json().catch(() => ({})) }; };
-    for (const f of v.fields) {
+    // A managed runner (card 27) gets its address and token from the runner manager: those two fields are for a runner of your own only.
+    for (const f of v.fields.filter((f) => !(v.runner === 'managed' && (f.name === 'runnerUrl' || f.name === 'runnerToken')))) {
       const row = el('div', 'srow'), id = `s-${c.id}-${f.name}`, ctl = el('div', 'sctl'), line = el('div', 'sline'), err = el('div', 'serr'); err.setAttribute('role', 'alert'); errs.set(f.name, err);
       const label = el(f.secret ? 'div' : 'label', f.secret ? 'slabel' : '', f.label + (f.required ? ' *' : '')); if (!f.secret) label.htmlFor = id; row.append(label);
       const helpId = `${id}-h`; let help = f.help || '';
@@ -1883,7 +1884,17 @@ async function renderConnectors() {
   const mode = await api('/api/agent-mode').then((x) => (x.ok ? x.json() : { mode: 'declared' })).then((j) => j.mode).catch(() => 'declared');
   if (mode === 'managed') list.append(addAgentBox(types.types ?? []));
   else list.append(el('div', 'sub', 'The agents come from the config file. Switch them on or off here.'));
-  for (const c of await r.json()) {
+  const conns = await r.json();
+  // Managed runners (card 27): their state comes from the runner manager, once per render, only when an agent uses one.
+  const runners = conns.some((c) => c.runner === 'managed') ? await api('/api/runners').then((x) => (x.ok ? x.json() : { runners: [] })).catch(() => ({ runners: [] })) : { runners: [] };
+  const runnerText = (c) => {
+    if (runners.error) return `managed · state unknown (${runners.error})`;
+    const rn = runners.runners.find((x) => x.agentId === c.id);
+    if (!rn) return c.state === 'on' ? 'managed · not found' : 'managed · stopped (starts when the agent is switched on)';
+    const m = /^(.*?)(?::[\w.-]+)?@sha256:([0-9a-f]{12})/.exec(rn.image); // repository and short digest
+    return `managed · ${rn.state}${m ? ` · ${m[1].split('/').slice(-1)[0]}@${m[2]}` : ''}`;
+  };
+  for (const c of conns) {
     const card = el('div', 'cn'); const hd = el('div', 'hd'); const t = el('div');
     t.append(el('h3', '', c.name), el('div', 'sub', `${c.label} · id ${c.id} · type ${c.type}`));
     // On and off (card 28): the switch is stored over the config's value; Reset to config removes it. An agent that is off or broken is not checked.
@@ -1897,7 +1908,8 @@ async function renderConnectors() {
     const kv = el('table', 'kv');
     const ap = el('tr', 'aprow'), apv = el('td'); apv.append(appearance(c)); ap.append(el('td', '', 'Appearance'), apv); // the same label column as the settings
     const fillKv = (c) => { // c: the connector as the API describes it now (it shadows the one the card was drawn with, so a save can redraw the table)
-      const rows = [['history', c.history === 'none' ? 'agent keeps its own session' : 'hub resends the conversation'], ...Object.entries(c.settings), ...Object.entries(c.credentials).map(([k, v]) => [k, v ? 'set (hidden)' : 'not set'])];
+      const managedRunner = c.runner === 'managed', mine = ([k]) => !(managedRunner && (k === 'runnerUrl' || k === 'runnerToken'));
+      const rows = [['history', c.history === 'none' ? 'agent keeps its own session' : 'hub resends the conversation'], ...(managedRunner ? [['runner', runnerText(c)]] : []), ...Object.entries(c.settings).filter(mine), ...Object.entries(c.credentials).filter(mine).map(([k, v]) => [k, v ? 'set (hidden)' : 'not set'])];
       kv.replaceChildren();
       for (const [k, v] of rows) {
         const tr = el('tr'), val = el('td', '', String(v)); tr.append(el('td', '', k), val); kv.append(tr);

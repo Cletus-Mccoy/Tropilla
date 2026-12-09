@@ -149,11 +149,20 @@ test('a connector from a directory runs through the hub: options, secret, user, 
   } finally { server.closeAllConnections(); server.close(); delete process.env.TROPILLA_CONN_TEST_KEY; }
 });
 
-test('a hub whose configured agent needs a connector that failed to load refuses to start, naming the type; a broken connector alone does not', async () => {
+test('an agent whose connector failed to load is in the error state naming the type; the hub still starts (card 28)', async () => {
   const dir = connectorsDir({ broken: { raw: '{' } });
-  const mk = (type: string) => ({ host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], connectorsDir: dir, agents: [{ id: 'a', type, options: {} }] }) as HubConfig;
-  await assert.rejects(() => createHub(mk('echo'), { store: new Store(':memory:') }), /unknown connector type "echo"/);
-  const ok = await createHub(mk('demo'), { store: new Store(':memory:') }); ok.server.close();
+  const mk = (type: string) => ({ host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], connectorsDir: dir, agents: [{ id: 'a', type, options: {} }, { id: 'b', type: 'demo', options: {} }] }) as HubConfig;
+  const { server } = await createHub(mk('echo'), { store: new Store(':memory:') });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  try {
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const agents = await (await fetch(`${base}/api/agents`)).json() as any[];
+    const a = agents.find((x) => x.id === 'a'), b = agents.find((x) => x.id === 'b');
+    assert.equal(a.state, 'error'); assert.match(a.error, /unknown connector type "echo"/);
+    assert.equal(b.state, 'on', 'the other agent works');
+    const r = await fetch(`${base}/api/runs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: 'a', message: 'hi' }) });
+    assert.equal(r.status, 409); assert.equal((await r.json()).code, 'AGENT_UNAVAILABLE');
+  } finally { server.closeAllConnections(); server.close(); }
 });
 
 import { builtinConnectors } from '../src/connectors/index.ts';

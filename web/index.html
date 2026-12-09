@@ -571,6 +571,8 @@ const ledState = (t) => (t.running ? 'run' : t.id !== threadId && t.lastSeq > (s
 const ledEl = (st) => { const i = el('i', 'led' + (st ? ' ' + st : '')); i.title = st === 'run' ? 'Working' : st === 'unread' ? 'New results' : ''; return i; };
 const collapsed = new Set((() => { try { return JSON.parse(store.get('collapsed') || '[]'); } catch { return []; } })());
 const agentName = (id) => agents.find((a) => a.id === id)?.name || id;
+/** Agents a new chat can use: the ones switched on and working (card 28). Old chats of the others stay readable. */
+const usable = () => agents.filter((a) => (a.state ?? 'on') === 'on');
 const ago = (ts) => { const s = Math.max(0, (Date.now() - ts) / 1000); if (s < 60) return 'just now'; if (s < 3600) return `${Math.floor(s / 60)}m ago`; if (s < 86400) return `${Math.floor(s / 3600)}h ago`; if (s < 172800) return 'yesterday'; if (s < 7 * 86400) return `${Math.floor(s / 86400)}d ago`; return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' }); };
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 // An agent's colour: the user's choice, else the config's, else one derived from its id. The letter is white or near-black, whichever reads better.
@@ -1767,7 +1769,7 @@ document.addEventListener('keydown', (e) => {
 /** An agent's colour or name changed: reload the list and repaint everything that shows it (sidebar rows, header, home cards, the picker). */
 async function refreshAgents() {
   const r = await api('/api/agents'); if (!r.ok) return; agents = await r.json();
-  const keep = $('agent').value; $('agent').replaceChildren(...agents.map((a) => new Option(a.name, a.id))); if (agents.some((a) => a.id === keep)) $('agent').value = keep; syncAgIcon();
+  const keep = $('agent').value; $('agent').replaceChildren(...usable().map((a) => new Option(a.name, a.id))); if (usable().some((a) => a.id === keep)) $('agent').value = keep; syncAgIcon();
   drawThreads(); if (threadId) $('sub').textContent = agentName(threadAgent);
   drawHome(); // the home cards, without rebuilding the page (Settings may be open)
 }
@@ -1880,8 +1882,13 @@ async function renderConnectors() {
   for (const c of await r.json()) {
     const card = el('div', 'cn'); const hd = el('div', 'hd'); const t = el('div');
     t.append(el('h3', '', c.name), el('div', 'sub', `${c.label} · id ${c.id} · type ${c.type}`));
+    // On and off (card 28): the switch is stored over the config's value; Reset to config removes it. An agent that is off or broken is not checked.
+    const sw = el('input'); sw.type = 'checkbox'; sw.id = `on-${c.id}`; sw.checked = c.enabled !== false; const swl = el('label', 'sub', 'On'); swl.htmlFor = sw.id; sw.setAttribute('aria-label', `${c.name} switched on`);
+    const setEnabled = async (method, body) => { sw.disabled = true; const r = await api(`/api/agents/${c.id}/enabled`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }); const j = await r.json().catch(() => ({})); if (!r.ok) { sw.disabled = false; sw.checked = !sw.checked; card.append(el('div', 'err', j.error || 'Could not switch')); return; } await refreshAgents(); renderConnectors(); };
+    sw.onchange = () => setEnabled('PUT', { enabled: sw.checked });
     const badge = el('span', 'badge', 'checking…'); const re = el('button', 'ghost', 'Check'); const ed = el('button', 'ghost', 'Settings'); ed.type = 'button'; ed.setAttribute('aria-expanded', 'false'); ed.setAttribute('aria-label', `Edit the settings of ${c.name}`); const sp = el('div', 'sp'); sp.append(badge, ' ', re, ' ', ed);
     hd.append(avatar(c.id), t, sp);
+    hd.querySelector('.sp')?.prepend(swl, ' ', sw, ' ');
     const chips = el('div', 'chips'); for (const s of c.streams) chips.append(el('span', 'chip', s));
     const kv = el('table', 'kv');
     const ap = el('tr', 'aprow'), apv = el('td'); apv.append(appearance(c)); ap.append(el('td', '', 'Appearance'), apv); // the same label column as the settings
@@ -1896,13 +1903,16 @@ async function renderConnectors() {
     };
     fillKv(c);
     const panel = el('div'); card.append(hd, chips, kv, panel); list.append(card);
+    if (c.state === 'error') { const e = el('div', 'err', `Not available: ${c.error || 'unknown error'}`); e.setAttribute('role', 'alert'); card.insertBefore(e, chips); }
+    if (c.enabledSource === 'ui') { const rs = el('button', 'ghost', 'Reset to config'); rs.type = 'button'; rs.title = 'Use the on or off value from the config file'; rs.onclick = () => setEnabled('DELETE'); hd.querySelector('.sp')?.append(' ', rs); }
     const toggle = async (open) => { if (open) { connOpen.add(c.id); ed.setAttribute('aria-expanded', 'true'); ed.textContent = 'Close settings'; panel.replaceChildren(el('div', 'sub', 'Loading…')); panel.replaceChildren(await settingsForm(c, async () => { try { const all = await (await api('/api/connectors')).json(); const cur = all.find((x) => x.id === c.id); if (cur) fillKv(cur); } catch { /* the table refreshes on the next open */ } check(); })); } else { connOpen.delete(c.id); ed.setAttribute('aria-expanded', 'false'); ed.textContent = 'Settings'; panel.replaceChildren(); } };
     ed.onclick = () => toggle(!connOpen.has(c.id)); if (connOpen.has(c.id)) toggle(true);
     const check = async () => { badge.className = 'badge'; badge.textContent = 'checking…';
       try { const x = await (await api(`/api/connectors/${c.id}/check`)).json();
         badge.className = 'badge ' + (x.ok ? 'ok' : 'bad'); badge.textContent = x.ok ? `reachable · ${x.ms} ms` : `unreachable${x.error ? ' · ' + x.error : ''}`; }
       catch { badge.className = 'badge bad'; badge.textContent = 'check failed'; } };
-    re.onclick = check; check();
+    re.onclick = check;
+    if (c.state === 'on') check(); else { badge.className = 'badge' + (c.state === 'error' ? ' bad' : ''); badge.textContent = c.state === 'error' ? 'not available' : 'off'; re.disabled = true; }
   }
 }
 
@@ -1926,8 +1936,8 @@ async function boot() {
   const r = await api('/api/agents');
   if (r.status === 401) return showLogin(signedIn ? 'Session ended, sign in again' : '');
   agents = await r.json();
-  $('agent').replaceChildren(...agents.map((a) => new Option(a.name, a.id)));
-  { const la = store.get('lastAgent'); if (la && agents.some((a) => a.id === la)) $('agent').value = la; }
+  $('agent').replaceChildren(...usable().map((a) => new Option(a.name, a.id)));
+  { const la = store.get('lastAgent'); if (la && usable().some((a) => a.id === la)) $('agent').value = la; }
   signedIn = true; $('login').style.display = 'none'; loadUpdate();
   await refreshThreads(); loadSettings();
   const h = location.hash;

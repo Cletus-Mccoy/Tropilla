@@ -9,7 +9,7 @@
     { "id": "demo", "name": "Demo agent", "type": "demo", "options": {} }
   ],
 
-  "_about": "Keys starting with an underscore are ignored by the hub: they are the commented-style examples. Copy one agent object into \"agents\" (and delete the demo agent when you no longer need it). Keys are never written here: an option ending in Env names an environment variable, which .env supplies.",
+  "_about": "Keys starting with an underscore are ignored by the hub: they are the commented-style examples. Copy one agent object into \"agents\" (and delete the demo agent when you no longer need it). An agent may set \"enabled\": false to start switched off; the switch in Settings overrides it. Keys are never written here: an option ending in Env names an environment variable, which .env supplies.",
 
   "_agentExamples": {
     "openai-compat (any OpenAI-style endpoint, including a LiteLLM gateway, vLLM, Ollama or a cloud API)": {

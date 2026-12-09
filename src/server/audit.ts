@@ -14,19 +14,19 @@ export type AuditKind =
   | 'login_ok' | 'login_failed' | 'login_locked' | 'auth_failed' | 'rate_limited' | 'logout'
   | 'token_created' | 'token_revoked'
   | 'secret_set' | 'secret_cleared'
-  | 'settings_changed' | 'agent_settings_changed' | 'agent_prefs_changed' | 'stats_cleared' | 'stats_retention_changed' | 'update_check_changed'
+  | 'settings_changed' | 'agent_settings_changed' | 'agent_enabled_changed' | 'agent_prefs_changed' | 'stats_cleared' | 'stats_retention_changed' | 'update_check_changed'
   | 'run_reset';
 
 export const AUDIT_KINDS: readonly AuditKind[] = [
   'login_ok', 'login_failed', 'login_locked', 'auth_failed', 'rate_limited', 'logout', 'token_created', 'token_revoked', 'secret_set', 'secret_cleared',
-  'settings_changed', 'agent_settings_changed', 'agent_prefs_changed', 'stats_cleared', 'stats_retention_changed', 'update_check_changed', 'run_reset',
+  'settings_changed', 'agent_settings_changed', 'agent_enabled_changed', 'agent_prefs_changed', 'stats_cleared', 'stats_retention_changed', 'update_check_changed', 'run_reset',
 ];
 /** The groups the viewer filters by. */
 export const AUDIT_GROUPS: Record<string, readonly AuditKind[]> = {
   access: ['login_ok', 'login_failed', 'login_locked', 'auth_failed', 'rate_limited', 'logout'],
   tokens: ['token_created', 'token_revoked'],
   secrets: ['secret_set', 'secret_cleared'],
-  changes: ['settings_changed', 'agent_settings_changed', 'agent_prefs_changed', 'stats_cleared', 'stats_retention_changed', 'update_check_changed', 'run_reset'],
+  changes: ['settings_changed', 'agent_settings_changed', 'agent_enabled_changed', 'agent_prefs_changed', 'stats_cleared', 'stats_retention_changed', 'update_check_changed', 'run_reset'],
 };
 const FOLD: readonly AuditKind[] = ['login_failed', 'login_locked', 'auth_failed', 'rate_limited'];
 export const AUDIT_MAX_ROWS = 20_000;

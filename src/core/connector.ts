@@ -55,6 +55,8 @@ export type AgentConfig = {
   name?: string;
   /** The avatar colour: a palette name or a hex colour; a user's own choice (Settings) overrides it. */
   color?: string;
+  /** Whether the agent starts switched on (default true). A switch from the page overrides it (docs/AGENT-LIFECYCLE-DESIGN.md). */
+  enabled?: boolean;
   /** Connector type, e.g. "openai-compat". */
   type: string;
   /** "full" resends history every turn; "none" relies on the agent's own session. */

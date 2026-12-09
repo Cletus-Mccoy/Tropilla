@@ -173,9 +173,13 @@ test('credentials of an agent: the schema decides which fields exist, a stored o
     { id: 'oa', type: 'openai-compat', options: { baseUrl: a.baseUrl, model: 'm' } },
     { id: 'az', type: 'agent-zero', options: { baseUrl: 'http://127.0.0.1:1', usernameEnv: 'TROPILLA_TEST_AZ_USER', passwordEnv: 'TROPILLA_TEST_AZ_PASS' } },
     { id: 'dm', type: 'demo', options: {} },
-  ] }).catch(() => undefined);
-  // agent-zero needs its login at construction: give it through the environment for the test
-  assert.equal(h, undefined, 'agent-zero without its login refuses to start, as before');
+  ] });
+  // agent-zero needs its login at construction: without it that agent is in the error state and the hub still starts (card 28)
+  try {
+    const az0 = (await h.call('GET', '/api/agents')).json.find((x: any) => x.id === 'az');
+    assert.equal(az0.state, 'error'); assert.ok(az0.error, 'the reason is shown');
+    assert.equal((await h.call('GET', '/api/agents')).json.find((x: any) => x.id === 'dm').state, 'on', 'the other agents work');
+  } finally { h.close(); }
   process.env.TROPILLA_TEST_AZ_USER = 'u-test-1234'; process.env.TROPILLA_TEST_AZ_PASS = 'p-test-5678';
   const h2 = await startHub(store, { agents: [
     { id: 'oa', type: 'openai-compat', options: { baseUrl: a.baseUrl, model: 'm' } },

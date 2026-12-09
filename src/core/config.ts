@@ -93,6 +93,7 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
   const ids = new Set<string>();
   for (const a of cfg.agents) {
     if (!a.id || !a.type) throw new Error('every agent needs id and type');
+    if (a.enabled !== undefined && typeof a.enabled !== 'boolean') throw new Error(`agent ${a.id}: enabled must be true or false`);
     if (ids.has(a.id)) throw new Error(`duplicate agent id: ${a.id}`);
     ids.add(a.id);
   }

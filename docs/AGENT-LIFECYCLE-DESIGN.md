@@ -1,6 +1,6 @@
 # Agent lifecycle: declared and managed agents, toggles, lazy connectors
 
-Status: approved design (card 28), being implemented.
+Status: approved design (card 28). Built in the first PR: the enabled state with its switch, lazy loading of the built-ins and failure isolation, which is the whole of declared mode. Managed mode (adding and removing agents from the UI) follows.
 
 ## Goal
 
@@ -47,7 +47,7 @@ In managed mode a fresh install with no stored agents gets the demo agent once, 
 ### Lazy connector loading
 
 - The built-in registry becomes a map of loaders, `type -> () => Promise<ConnectorFactory>`, so a module is imported the first time an enabled agent needs it. The schemas and capability lists stay static, because Settings needs them without loading code.
-- `connectorsDir`: manifests are still read at start (Settings lists them). A module is imported when an enabled agent first uses its type. `plugins` stay as they are (deployer-declared, imported at start).
+- `connectorsDir` and `plugins` stay as they are: the deployer declares them, and their modules are imported at start, so a broken one is reported in Settings at once. Only the built-ins load lazily.
 - Loading is cached per type. A failed import is reported per type and retried on the next enable, not on every request.
 
 ### Failure isolation

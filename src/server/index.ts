@@ -6,12 +6,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { builtinConnectors } from '../connectors/index.ts';
+import { builtinLoaders } from '../connectors/loaders.ts';
 import { isLoopback, loadConfig, resolveToken, type HubConfig, type ManagerConfig } from '../core/config.ts';
 import { CONNECTOR_API_VERSION, loadConnectorDir, type ConfigSchema, type ConnectorManifest, type LoadFailure } from '../core/connector-api.ts';
 import { checkValue, describeFields, missingRequired, otherOptions, secretNames, type SecretState } from '../core/agent-settings.ts';
 import { BUILTIN_SCHEMAS } from '../connectors/schemas.ts';
-import type { Connector, ConnectorFactory } from '../core/connector.ts';
+import type { AgentConfig, Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
 import { makeManager, allowedKeyEnvs, sameOrigin, managerKey, type Manager } from '../core/manager.ts';
 import { DEFAULT_RETENTION_DAYS } from './stats.ts';
@@ -35,14 +35,16 @@ const AGENT_SECRET_FIELDS = ['apiKey', 'token', 'password', 'username'];
 const MIN_PROPOSAL_MEMBERS = 3;
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
 
-export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions; fetchFn?: typeof fetch; updateDelayMs?: number } = {}): Promise<{ server: Server; store: Store }> {
+export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions; fetchFn?: typeof fetch; updateDelayMs?: number; loaders?: Record<string, () => Promise<ConnectorFactory>> } = {}): Promise<{ server: Server; store: Store }> {
   const token = opts.token ?? resolveToken(cfg.tokenEnv);
   if (!token && !isLoopback(cfg.host)) {
     throw new Error(`refusing to bind ${cfg.host} without auth: set tokenEnv in the config (or bind to 127.0.0.1)`);
   }
 
   setNetPolicy({ allowPrivate: cfg.allowPrivateUrls ?? envAllowsPrivate(), allowedHosts: cfg.allowedHosts ?? [] });
-  const factories: Record<string, ConnectorFactory> = { ...builtinConnectors };
+  // Connector types: a loader per type. Built-in modules are imported only when an agent that is switched on needs them; plugins and
+  // the connectors directory are declared by the deployer and loaded at start (docs/AGENT-LIFECYCLE-DESIGN.md).
+  const loaders: Record<string, () => Promise<ConnectorFactory>> = { ...(opts.loaders ?? builtinLoaders) };
   for (const a of cfg.agents ?? []) { // say at startup which configured URLs the guard will refuse, instead of leaving it to the first failed run
     for (const [k, v] of Object.entries(a.options ?? {})) { // the URLs live in options
       if (typeof v !== 'string' || !/^(https?|wss?):\/\//i.test(v)) continue;
@@ -52,14 +54,14 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
   for (const spec of (cfg as HubConfig & { plugins?: string[] }).plugins ?? []) {
     const mod = await import(spec);
-    Object.assign(factories, mod.connectors);
+    for (const [k, f] of Object.entries((mod.connectors ?? {}) as Record<string, ConnectorFactory>)) loaders[k] = async () => f;
   }
   // Connectors from a directory (connector.json + module): a broken one is reported in Settings → Connectors and skipped, never fatal.
   const loadedManifests: Record<string, ConnectorManifest> = {};
   let connectorFailures: LoadFailure[] = [];
   if (cfg.connectorsDir) {
-    const r = await loadConnectorDir(cfg.connectorsDir, { dataDir: cfg.dataDir, reserved: Object.keys(factories) });
-    Object.assign(factories, r.factories);
+    const r = await loadConnectorDir(cfg.connectorsDir, { dataDir: cfg.dataDir, reserved: Object.keys(loaders) });
+    for (const [k, f] of Object.entries(r.factories)) loaders[k] = async () => f;
     for (const l of r.loaded) loadedManifests[l.manifest.id] = l.manifest;
     connectorFailures = r.failures;
     for (const l of r.loaded) console.log(`[tropilla] connector ${l.manifest.id} ${l.manifest.version} loaded from ${l.dir}`);
@@ -95,12 +97,44 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const set = stored || typeof o[f] === 'string' && !!o[f] || (!!envName && !!process.env[envName]);
     return { set, source: stored ? 'stored' : envName ? 'env' : typeof o[f] === 'string' && o[f] ? 'config' : 'none', hint: secrets.hint(`agent.${a.id}.${f}`) ?? null, ...(envName && !stored ? { envName } : {}) };
   };
+  // Agents are switched on or off at runtime (docs/AGENT-LIFECYCLE-DESIGN.md): the config gives the starting value (`enabled`, default on),
+  // a switch from the page is stored over it. Only agents that are on have a connector. One that cannot be built (unknown type, a module
+  // that fails to load, options its factory refuses) is in the error state with a message; it never stops the hub.
   const connectors = new Map<string, Connector>();
-  for (const a of cfg.agents) {
-    const make = factories[a.type];
-    if (!make) throw new Error(`agent ${a.id}: unknown connector type "${a.type}"`);
-    connectors.set(a.id, make(agentOptions(a)));
+  type AgentStatus = { state: 'on' | 'off' | 'error'; error?: string };
+  const status = new Map<string, AgentStatus>();
+  const readEnabled = (): Record<string, boolean> => { try { const j = JSON.parse(store.getSetting('agentEnabled') ?? '{}'); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } };
+  const writeEnabled = (all: Record<string, boolean>) => store.setSetting('agentEnabled', Object.keys(all).length ? JSON.stringify(all) : null);
+  const isEnabled = (a: AgentConfig): boolean => { const v = readEnabled()[a.id]; return typeof v === 'boolean' ? v : a.enabled !== false; };
+  const factoryCache = new Map<string, Promise<ConnectorFactory>>();
+  /** The factory of a connector type, imported once. A failed import is not cached, so the next switch-on tries again. */
+  const factoryOf = (type: string): Promise<ConnectorFactory> => {
+    const load = Object.hasOwn(loaders, type) ? loaders[type] : undefined;
+    if (!load) return Promise.reject(new Error(`unknown connector type "${type}"`));
+    let p = factoryCache.get(type);
+    if (!p) { p = load(); factoryCache.set(type, p); p.catch(() => factoryCache.delete(type)); }
+    return p;
+  };
+  /** A new connector for the agent with the options in force; throws when its type is unknown, its module fails or it refuses them. */
+  const build = async (a: AgentConfig): Promise<Connector> => (await factoryOf(a.type))(agentOptions(a));
+  /** Make `c` the agent's connector and close the one it replaces. */
+  const install = (a: AgentConfig, c: Connector): AgentStatus => {
+    const old = connectors.get(a.id); connectors.set(a.id, c); if (old !== c) old?.close?.();
+    const st: AgentStatus = { state: 'on' }; status.set(a.id, st); return st;
+  };
+  /** Build the agent's connector (replacing and closing an older one), or record why it cannot run. Off agents get no connector. */
+  async function bringUp(a: AgentConfig): Promise<AgentStatus> {
+    const old = connectors.get(a.id);
+    if (!isEnabled(a)) { connectors.delete(a.id); old?.close?.(); const st: AgentStatus = { state: 'off' }; status.set(a.id, st); return st; }
+    try {
+      return install(a, await build(a));
+    } catch (e) {
+      connectors.delete(a.id); old?.close?.();
+      const st: AgentStatus = { state: 'error', error: redact(String((e as Error).message ?? e)).slice(0, 300) };
+      status.set(a.id, st); console.warn(`[tropilla] agent ${a.id} is not available: ${st.error}`); return st;
+    }
   }
+  for (const a of cfg.agents) await bringUp(a);
 
   // The management LLM: the config file gives the defaults, settings saved from the UI override them.
   // The key is only ever an env var name; it is read from the environment and never stored.
@@ -213,9 +247,14 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const readPrefs = (): Record<string, AgentPrefs> => { try { return JSON.parse(store.getSetting('agentPrefs') ?? '{}') as Record<string, AgentPrefs>; } catch { return {}; } };
   const configColor = (a: { id: string; color?: string }) => { if (a.color === undefined) return undefined; const c = checkColor(a.color); if ('error' in c) throw new Error(`agent ${a.id}: ${c.error}`); return c.hex; };
   for (const a of cfg.agents) configColor(a); // a bad colour in the config stops the start with a message, not a grey avatar
+  /** Whether an agent is switched on, what state it is in and why, and whether the page's switch overrides the config. */
+  const lifecycleView = (id: string) => {
+    const a = cfg.agents.find((x) => x.id === id), st = status.get(id) ?? { state: 'off' as const };
+    return { enabled: a ? isEnabled(a) : false, state: st.state, error: st.error ?? null, enabledSource: Object.hasOwn(readEnabled(), id) ? 'ui' : 'config' };
+  };
   const agentView = (a: { id: string; name?: string; type: string; color?: string }) => {
     const p = readPrefs()[a.id] ?? {}, base = a.name ?? a.id, def = configColor(a) ?? null;
-    return { id: a.id, name: p.name ?? base, baseName: base, type: a.type, color: p.color ?? def, defaultColor: def, custom: { color: !!p.color, name: !!p.name }, canSync: !!connectors.get(a.id)?.transcript };
+    return { id: a.id, name: p.name ?? base, baseName: base, type: a.type, color: p.color ?? def, defaultColor: def, custom: { color: !!p.color, name: !!p.name }, canSync: !!connectors.get(a.id)?.transcript, ...lifecycleView(a.id) };
   };
   const ver = runningVersion();
   const upd = new UpdateChecker({ current: ver.version, url: cfg.updateCheckUrl ?? DEFAULT_UPDATE_URL, envOff: /^(off|0|false|no)$/i.test(process.env.TROPILLA_UPDATE_CHECK ?? '') || /^(1|true|yes|on)$/i.test(process.env.TROPILLA_AIRGAPPED ?? ''), configOn: cfg.updateCheck !== false, get: (k) => store.getSetting(k), set: (k, v) => store.setSetting(k, v), ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}) });
@@ -571,7 +610,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
             secrets.set(`agent.${a.id}.${field}`, value);
             audit('secret_set', req, who, `${a.id} ${field}`);
           } else { secrets.delete(`agent.${a.id}.${field}`); audit('secret_cleared', req, who, `${a.id} ${field}`); }
-          const make = factories[a.type]!; connectors.get(a.id)?.close?.(); connectors.set(a.id, make(agentOptions(a))); // the connector picks the new value up now
+          await bringUp(a); // the connector picks the new value up now (an agent in the error state may come up with it)
           return json(res, 200, { field, set: secrets.has(`agent.${a.id}.${field}`), hint: secrets.hint(`agent.${a.id}.${field}`) ?? null });
         }
         return json(res, 404, { error: 'not found' });
@@ -600,11 +639,31 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const missing = missingRequired(schema, effective, (f) => secretState(a, f).set);
         if (missing.length) return json(res, 400, { error: `${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} required`, errors: Object.fromEntries(missing.map((m) => [m, 'required'])) });
         all[a.id] = mine; writeOverlay(all);
-        const make = factories[a.type]!, old = connectors.get(a.id);
-        try { connectors.set(a.id, make(agentOptions(a))); old?.close?.(); } // the connector is rebuilt with the new options now; one that refuses them leaves everything as it was
-        catch (e) { all[a.id] = before; writeOverlay(all); return json(res, 400, { error: redact(String((e as Error).message ?? e)) }); }
+        if (isEnabled(a)) { // the connector is rebuilt with the new options now
+          let c: Connector | undefined, err = '';
+          try { c = await build(a); } catch (e) { err = redact(String((e as Error).message ?? e)); }
+          if (c) install(a, c);
+          else if (connectors.has(a.id)) { all[a.id] = before; writeOverlay(all); return json(res, 400, { error: err }); } // a working agent keeps its connector and options
+          else status.set(a.id, { state: 'error', error: err.slice(0, 300) }); // a broken one stays broken, with the new reason
+        }
         audit('agent_settings_changed', req, who, `${a.id}: ${Object.keys(next).join(', ')}`); // names only: a value may be an address with credentials
         return json(res, 200, view());
+      }
+      const aen = path.match(/^\/api\/agents\/([\w-]+)\/enabled$/);
+      if (aen && (req.method === 'PUT' || req.method === 'DELETE')) { // switch an agent on or off; DELETE goes back to the config's value
+        const a = cfg.agents.find((x) => x.id === aen[1]); if (!a) return json(res, 404, { error: 'unknown agent' });
+        const all = readEnabled();
+        if (req.method === 'PUT') {
+          const { enabled } = await readBody(req);
+          if (typeof enabled !== 'boolean') return json(res, 400, { error: 'enabled must be true or false' });
+          all[a.id] = enabled;
+        } else delete all[a.id];
+        const wasOn = connectors.has(a.id);
+        writeEnabled(all);
+        if (wasOn && !isEnabled(a)) for (const [tid] of [...active]) if (store.getThread(tid)?.agentId === a.id) { await stopRun(tid); await resetRun(tid, 'agent switched off'); }
+        const st = await bringUp(a);
+        audit('agent_enabled_changed', req, who, `${a.id}: ${req.method === 'DELETE' ? 'config' : isEnabled(a) ? 'on' : 'off'} (${st.state})`);
+        return json(res, 200, { id: a.id, ...lifecycleView(a.id) });
       }
       const ap = path.match(/^\/api\/agents\/([\w-]+)\/prefs$/);
       if (ap && req.method === 'PUT') {
@@ -804,7 +863,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         ],
         failures: connectorFailures.map((f) => ({ id: f.id, dir: f.dir.split(/[\\/]/).slice(-1)[0], error: f.error })), // the folder name, not the path
       });
-      if (req.method === 'GET' && path === '/api/connectors') return json(res, 200, cfg.agents.map((a) => describeAgent(agentOptions(a), loadedManifests))); // the options in force: the config file's, the page's edits over them, a stored credential counted as set (describeAgent only ever reports that, never the value)
+      if (req.method === 'GET' && path === '/api/connectors') return json(res, 200, cfg.agents.map((a) => ({ ...describeAgent(agentOptions(a), loadedManifests), ...lifecycleView(a.id) }))); // the options in force: the config file's, the page's edits over them, a stored credential counted as set (describeAgent only ever reports that, never the value)
       const chk = path.match(/^\/api\/connectors\/([\w-]+)\/check$/);
       if (req.method === 'GET' && chk) {
         const agent = cfg.agents.find((a) => a.id === chk[1]);
@@ -817,6 +876,10 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
       if (req.method === 'POST' && path === '/api/runs') {
         const { agentId, threadId: given, message, projectId } = await readBody(req);
+        if (typeof agentId === 'string' && !connectors.has(agentId) && cfg.agents.some((a) => a.id === agentId)) { // a known agent that is off or broken
+          const st = status.get(agentId), name = cfg.agents.find((a) => a.id === agentId)!.name ?? agentId;
+          return json(res, 409, { error: st?.state === 'error' ? `${name} is not available: ${st.error}` : `${name} is switched off`, code: 'AGENT_UNAVAILABLE' });
+        }
         if (!connectors.has(agentId) || typeof message !== 'string' || !message.trim()) {
           return json(res, 400, { error: 'agentId and message are required' });
         }
@@ -867,7 +930,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (m[2] === 'nudge' && req.method === 'POST') {
           if (!active.has(threadId)) return json(res, 409, { error: 'nothing is running on this thread' });
           const agentId = store.getThread(threadId)!.agentId;
-          const c = connectors.get(agentId)!;
+          const c = connectors.get(agentId);
+          if (!c) return json(res, 409, { error: 'the agent of this chat is switched off', code: 'AGENT_UNAVAILABLE' });
           if (c.nudge) {
             try {
               await c.nudge(threadId);

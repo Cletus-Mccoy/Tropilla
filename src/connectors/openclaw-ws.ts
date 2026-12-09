@@ -215,6 +215,7 @@ export function mapAgentEvent(p: any): HubEventBody[] {
       out.push({ type: 'TOOL_CALL_START', toolCallId: id, name });
       if (d.args !== undefined) out.push({ type: 'TOOL_CALL_ARGS', toolCallId: id, delta: typeof d.args === 'string' ? d.args : JSON.stringify(d.args) });
     } else if (/^(update|progress|partial)/.test(phase)) return []; // partial output: the result event carries the whole output
+    else if (phase === 'input_delta') return []; // seen live 2026-12-09: the model still writing the call's arguments ({diff: {added, removed}}); the start event carries them
     else if (/^(result|end|ended|done|completed|finish|error|failed)/.test(phase)) {
       const res = d.result ?? d.output ?? d.error ?? d.partialResult;
       if (res !== undefined) out.push({ type: 'TOOL_CALL_RESULT', toolCallId: id, content: typeof res === 'string' ? res : contentText(res?.content) || JSON.stringify(res) });
@@ -229,6 +230,11 @@ export function mapAgentEvent(p: any): HubEventBody[] {
     return prompt !== undefined || completion !== undefined ? [{ type: 'CUSTOM', name: 'usage', value: { prompt_tokens: prompt ?? 0, completion_tokens: completion ?? 0 } }] : [{ type: 'RAW', source: 'openclaw:agent:usage', data: d }];
   }
   if (stream === 'plan' && typeof d.text === 'string') return [{ type: 'ACTIVITY', activity: d.text.slice(0, 200) }];
+  if (stream === 'plan' && d.phase === 'update') return []; // seen live: an update without text says nothing new
+  // Context compaction (seen live): {phase: "start", itemId}, then {phase: "end", itemId, completed, outcome?, willRetry?}. The start is a
+  // status line (it can take a while); a finished compaction says nothing new; one that did not complete is worth a line.
+  if (stream === 'compaction' && d.phase === 'start') return [{ type: 'ACTIVITY', activity: 'Compacting the conversation…' }];
+  if (stream === 'compaction' && d.phase === 'end') return d.completed === false ? [{ type: 'ACTIVITY', activity: `Compaction did not complete${d.willRetry ? ', retrying' : ''}`, detail: d }] : [];
   // Thinking (seen live with a thinking level set): {text: all so far, delta: the new part, itemId: one per thought}, then
   // {phase: "persisted", itemId, messageId} once the thought is stored. One reasoning block per thought; the marker says nothing new.
   if (stream === 'thinking') {

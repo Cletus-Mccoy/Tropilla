@@ -186,3 +186,14 @@ test('a final that repeats every segment of the turn (seen live) is not shown ag
   const more = await replayRun(rows("I'll check.\n\nAll good.\n\nOne more thing."));
   assert.equal(textOf(more), "I'll check.All good.One more thing.", 'only the part not shown yet');
 });
+
+test('mapAgentEvent: tool input deltas, compaction markers and text-less plan updates (seen live 2026-12-09) never reach the chat as RAW (card 34)', () => {
+  assert.deepEqual(mapAgentEvent({ stream: 'tool', data: { phase: 'input_delta', toolCallId: 'chatcmpl-tool-1', name: 'write', diff: { added: 3, removed: 0 } } }), []);
+  assert.deepEqual(mapAgentEvent({ stream: 'compaction', data: { phase: 'start', itemId: 'c04f63c1' } }), [{ type: 'ACTIVITY', activity: 'Compacting the conversation…' }]);
+  assert.deepEqual(mapAgentEvent({ stream: 'compaction', data: { phase: 'end', itemId: 'c04f63c1', completed: true, outcome: 'ok' } }), []);
+  const failed = mapAgentEvent({ stream: 'compaction', data: { phase: 'end', itemId: 'c', completed: false, willRetry: true } });
+  assert.equal(failed.length, 1); assert.equal((failed[0] as any).activity, 'Compaction did not complete, retrying');
+  assert.deepEqual(mapAgentEvent({ stream: 'plan', data: { phase: 'update' } }), []);
+  assert.equal(mapAgentEvent({ stream: 'compaction', data: { phase: 'other' } })[0]!.type, 'RAW', 'an unknown compaction shape stays RAW');
+  assert.equal(mapAgentEvent({ stream: 'tool', data: { phase: 'mystery', toolCallId: 'x' } })[0]!.type, 'RAW', 'an unknown tool phase stays RAW');
+});

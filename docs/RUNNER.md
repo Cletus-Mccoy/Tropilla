@@ -77,6 +77,41 @@ There are no approval prompts yet: a headless agent cannot ask, and none of the 
 
 `GET /api/connectors` shows the agent, and the check that the agent is reachable calls the runner's `/healthz`.
 
+## Managed runners: one per agent, started for you
+
+With Docker you can leave runners to the **runner manager** (design: docs/RUNNER-MANAGER-DESIGN.md). Each command-line agent then gets a runner container of its own, started when the agent is switched on and removed when it is switched off. An agent never shares a container, a token or a workspace with another agent, so one agent cannot read another's gateway key. With no command-line agents on, no runner runs.
+
+The hub never gets Docker. It asks the manager for "a runner for agent X with preset P" and gets back an address and a token, which it stores encrypted. The manager builds every container itself from one fixed template, with the same hardening as the compose runner: read-only root, no capabilities, `no-new-privileges`, process, memory and CPU limits, a tmpfs `/tmp`, and one named volume (`/workspaces`) as its only writable storage. A request cannot name an image, a mount, a flag or a command. The manager reaches Docker only through a socket proxy that passes the containers, images and volumes sections and refuses the rest (exec, build, networks, swarm, system).
+
+1. `docker compose --profile managed-runners up -d` (see `docker-compose.example.yml`), with these in `.env`:
+   - `RUNNER_MANAGER_TOKEN`: 16+ random characters; the hub and the manager both read it;
+   - `RUNNER_ALLOWED_BASE_URLS`: the model gateway the agents may use, passed to every runner.
+2. Add `"runnerManager": { "url": "http://runner-manager:8791" }` to `config.json` (`tokenEnv` names another variable than `RUNNER_MANAGER_TOKEN` if you need to).
+3. Add a `cli` agent with a preset, a model and a gateway, and no runner address. With a runner manager configured that means a managed runner. Set `"runner": "managed"` to say so explicitly, or `"runner": "manual"` to keep a runner of your own.
+
+| Event | What happens |
+|---|---|
+| Agent switched on | the manager pulls the image if needed, creates and starts `tropilla-runner-<agent>`, waits for its `/healthz`; the agent is on |
+| Agent switched off | its runner container is removed; its workspace volume `tropilla-ws-<agent>` is **kept** |
+| Agent removed (managed mode) | its runner, its workspace volume and its stored runner token are removed |
+| Preset or limits changed | the runner is recreated; a new model or gateway needs no new container |
+| Hub restarts | it asks again for every agent that is on; a healthy runner is kept |
+| Manager not reachable | the agent is in the error state with the reason, and the hub tries again every 30 seconds |
+| Manager restarts | runners no hub asks for within 10 minutes (`RUNNER_MANAGER_ORPHAN_GRACE_SECONDS`) are removed; volumes stay |
+
+**Images.** A release image of the hub carries `runner-images.json`: every preset maps to that release's runner image, pinned by digest. The manager starts nothing else. You can add or override entries with `RUNNER_MANAGER_IMAGES` in the manager's environment, for example for a third-party runner image: `{"<preset>": "<repository>@sha256:<digest>"}`. A tag without a digest is refused. A hub built from source has no list, so set `RUNNER_MANAGER_IMAGES` there. The list is the manager's own setting, never the hub's: a compromised hub cannot widen it.
+
+**Limits.** `RUNNER_MANAGER_MAX_MEMORY` (2g), `RUNNER_MANAGER_MAX_CPUS` (2) and `RUNNER_MANAGER_MAX_PIDS` (512) set every runner's limits; a request can only lower them. `RUNNER_MAX_CONCURRENT` (2) is passed to each runner.
+
+**Other settings:**
+- `RUNNER_MANAGER_NETWORK` (`tropilla-runners`): the network the hub, the manager and the runners share. The runners need it to reach the gateway as well, so it is not an internal network. Limiting what they reach beyond the gateway is your network's job.
+- `RUNNER_MANAGER_INSTANCE` (`default`): the `tropilla.manager` label on the containers it owns. Containers without its label are never touched.
+- `DOCKER_HOST` (`tcp://docker-proxy:2375`).
+
+**What the socket proxy does not do.** It filters by API section only. Within `/containers` it passes any call, and it cannot look inside a create request. A compromised manager could therefore create a container with the host's root mounted. Starting a command in an existing container (exec) and building images stay refused. Keep the manager's token as secret as the hub's.
+
+Without Docker (Kubernetes, Podman without a Docker-compatible socket, a managed platform), skip the manager and start runners yourself as in "Setting it up".
+
 ## Verified against
 
 The presets and parsers were written against real captures, not documentation: **Codex 0.167.1**, **Qwen Code 0.27.2** and **OpenCode 1.19.5**, each run headless against a mock OpenAI-compatible gateway that answered one shell tool call and then text (the mock speaks both `/v1/responses` and `/v1/chat/completions`). The captured streams are `fixtures/cli-*.jsonl` (paths and ids replaced), including a dead-gateway run for Codex and Qwen Code. Pinned versions are in `Dockerfile.runner`; these CLIs change fast, so a version bump means re-running a capture and the parser tests.
@@ -105,7 +140,7 @@ Run through a LiteLLM gateway with the hub and the runner in separate containers
 
 ## Not built yet
 
-ACP (one connector for many agents), Claude Code as a CLI agent (Claude works today through the Messages API connector with your own key), approvals, per-user containers (every user shares the runner's one container and one workspace volume, separated by directory only), egress filtering, and starting the agent in a user-chosen repository.
+ACP (one connector for many agents), Claude Code as a CLI agent (Claude works today through the Messages API connector with your own key), approvals, per-user containers (every user of an agent shares that agent's runner and workspace volume, separated by directory only), egress filtering, and starting the agent in a user-chosen repository.
 
 ## Licences
 

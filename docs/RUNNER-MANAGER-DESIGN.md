@@ -1,6 +1,6 @@
 # Runner manager: one runner per agent, started and stopped for you
 
-Status: approved design (cards 27 and 26), being built. Builds on the agent lifecycle (docs/AGENT-LIFECYCLE-DESIGN.md).
+Status: built (cards 27 and 26). The user guide is docs/RUNNER.md, "Managed runners". "As built" at the end lists where the build differs from the text above. Builds on the agent lifecycle (docs/AGENT-LIFECYCLE-DESIGN.md).
 
 ## Goal
 
@@ -89,3 +89,13 @@ The hub gets `"runnerManager": { "url": "http://manager:8791", "tokenEnv": "TROP
 1. Switching an agent off keeps its workspace volume; only removing the agent deletes it.
 2. The manager runs from the hub image with another command; no third image.
 3. The compose example uses a widely used third-party socket proxy, pinned by digest, with only the needed sections enabled, and documented as replaceable.
+
+## As built (2026-12-10)
+
+- **Names.** The manager is `src/runner-manager/` and its token is `RUNNER_MANAGER_TOKEN`. "Manager" alone already means the management LLM (`TROPILLA_MANAGER_KEY`), so the shorter name would have been confused with it. Containers and volumes are `tropilla-runner-<slug>-<hash>` and `tropilla-ws-<slug>-<hash>`: agent ids may hold capitals and `_`, and the hash keeps ids that differ only in those apart.
+- **Extra images and limits** are settings of the manager (`RUNNER_MANAGER_IMAGES`, `RUNNER_MANAGER_MAX_*`), not of the hub's config file. The manager enforces them, so a compromised hub cannot widen them.
+- **Managed by default.** A `cli` agent without a runner address is managed when the hub has a runner manager. `"runner": "managed"` or `"manual"` says it explicitly.
+- **Retry.** A managed agent in the error state is tried again every 30 seconds, so the start order of hub and manager does not matter.
+- **Socket proxy:** `tecnativa/docker-socket-proxy` v0.5.0, pinned by digest. Checked against a real Docker 29: it refuses exec start, build, info and networks, and passes create, start, stop and remove under `/containers`. Its `ALLOW_STOP=0` does not restrict once `CONTAINERS=1`, so the example does not set it.
+- **Release:** the release workflow builds the runner image first and passes its digest to the hub image build, which writes `runner-images.json`.
+- **Not yet:** the runner's state on the agent card in Settings (the API has `runner: "managed"` in `/api/agents`; the card shows it next).

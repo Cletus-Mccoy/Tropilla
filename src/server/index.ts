@@ -26,6 +26,7 @@ import { Auth, BodyTooLarge, inlineScriptHashes, securityHeaders } from './auth.
 import { auditRetentionDays, AUDIT_GROUPS } from './audit.ts';
 import { RateLimiter, limitsFromEnv } from './ratelimit.ts';
 import { Store } from './store.ts';
+import { runnerManagerClient, type RunnerManagerClient } from './runner-manager-client.ts';
 import { hintOf, redact, SecretStore } from './secrets.ts';
 
 /** Connector options that hold a credential: they can be set from the UI and are then stored encrypted. */
@@ -35,7 +36,7 @@ const AGENT_SECRET_FIELDS = ['apiKey', 'token', 'password', 'username'];
 const MIN_PROPOSAL_MEMBERS = 3;
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
 
-export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions; fetchFn?: typeof fetch; updateDelayMs?: number; loaders?: Record<string, () => Promise<ConnectorFactory>> } = {}): Promise<{ server: Server; store: Store }> {
+export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions; fetchFn?: typeof fetch; updateDelayMs?: number; loaders?: Record<string, () => Promise<ConnectorFactory>>; runnerManager?: RunnerManagerClient; runnerRetryMs?: number } = {}): Promise<{ server: Server; store: Store }> {
   const token = opts.token ?? resolveToken(cfg.tokenEnv);
   if (!token && !isLoopback(cfg.host)) {
     throw new Error(`refusing to bind ${cfg.host} without auth: set tokenEnv in the config (or bind to 127.0.0.1)`);
@@ -122,8 +123,40 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     if (!p) { p = load(); factoryCache.set(type, p); p.catch(() => factoryCache.delete(type)); }
     return p;
   };
+  // Managed runners (docs/RUNNER-MANAGER-DESIGN.md): the runner manager starts an agent's own runner when the agent is switched on and
+  // removes it when it is switched off. The hub only asks; it never touches Docker.
+  const runnerMgr: RunnerManagerClient | undefined = opts.runnerManager ?? (cfg.runnerManager?.url ? runnerManagerClient(cfg.runnerManager) : undefined);
+  const runnerHosts = new Set<string>();
+  /** The agent uses a managed runner: `runner: "managed"`, or a command-line agent with no runner address of its own while the hub has a manager. */
+  const usesManagedRunner = (a: AgentConfig): boolean => {
+    const o = agentOptions(a).options;
+    return o.runner === 'managed' || (a.type === 'cli' && o.runner !== 'manual' && !o.runnerUrl && !!runnerMgr);
+  };
+  /** Ask the manager for the agent's runner and hand its address and token to the connector. A new runner's token is stored encrypted. */
+  async function withManagedRunner(a: AgentConfig): Promise<AgentConfig> {
+    if (!runnerMgr) throw new Error('this agent uses a managed runner, but the hub has no runnerManager in its config (docs/RUNNER.md, "Managed runners")');
+    const preset = typeof a.options.preset === 'string' ? a.options.preset : '';
+    if (!preset) throw new Error('choose the command-line agent (preset) in this agent\'s settings');
+    const key = `agent.${a.id}.runnerToken`, stored = secrets.tryGet(key);
+    const r = await runnerMgr.ensure(a.id, preset, !stored); // no stored token: ask for a new runner, so the hub knows its token
+    if (r.token) secrets.set(key, r.token);
+    const runnerToken = r.token ?? stored;
+    if (!runnerToken) throw new Error('the runner manager kept a runner the hub has no token for');
+    try { const h = new URL(r.url).hostname; if (!runnerHosts.has(h)) { runnerHosts.add(h); setNetPolicy({ allowedHosts: [...(cfg.allowedHosts ?? []), ...runnerHosts] }); } } catch { /* ensure() checked the address */ }
+    const { runnerTokenEnv: _env, ...rest } = a.options;
+    return { ...a, options: { ...rest, runnerUrl: r.url, runnerToken } };
+  }
+  /** Remove the agent's managed runner (and, when the agent is removed, its workspace). A manager that cannot be reached is only logged. */
+  async function dropManagedRunner(a: AgentConfig, volume: boolean) {
+    if (!runnerMgr || !usesManagedRunner(a)) return;
+    try { await runnerMgr.remove(a.id, volume); } catch (e) { console.warn(`[tropilla] agent ${a.id}: could not remove its runner: ${redact(String((e as Error).message))}`); }
+  }
   /** A new connector for the agent with the options in force; throws when its type is unknown, its module fails or it refuses them. */
-  const build = async (a: AgentConfig): Promise<Connector> => (await factoryOf(a.type))(agentOptions(a));
+  const build = async (a: AgentConfig): Promise<Connector> => {
+    const factory = await factoryOf(a.type);
+    const eff = agentOptions(a);
+    return factory(usesManagedRunner(a) ? await withManagedRunner(eff) : eff);
+  };
   /** Make `c` the agent's connector and close the one it replaces. */
   const install = (a: AgentConfig, c: Connector): AgentStatus => {
     const old = connectors.get(a.id); connectors.set(a.id, c); if (old !== c) old?.close?.();
@@ -132,9 +165,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   /** Build the agent's connector (replacing and closing an older one), or record why it cannot run. Off agents get no connector. */
   async function bringUp(a: AgentConfig): Promise<AgentStatus> {
     const old = connectors.get(a.id);
-    if (!isEnabled(a)) { connectors.delete(a.id); old?.close?.(); const st: AgentStatus = { state: 'off' }; status.set(a.id, st); return st; }
+    if (!isEnabled(a)) { connectors.delete(a.id); old?.close?.(); await dropManagedRunner(a, false); const st: AgentStatus = { state: 'off' }; status.set(a.id, st); return st; }
     try {
-      return install(a, await build(a));
+      const c = await build(a);
+      if (!isEnabled(a)) { c.close?.(); return await bringUp(a); } // switched off while it was being built (a slow runner start): honour the switch
+      return install(a, c);
     } catch (e) {
       connectors.delete(a.id); old?.close?.();
       const st: AgentStatus = { state: 'error', error: redact(String((e as Error).message ?? e)).slice(0, 300) };
@@ -142,6 +177,17 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     }
   }
   for (const a of cfg.agents) await bringUp(a);
+  // A managed runner that could not be started (the manager was not up yet, Docker was busy) is tried again in the background, so the
+  // order the services start in does not matter. Only agents that are on, in the error state and use a managed runner.
+  const retrying = new Set<string>();
+  const runnerRetry = runnerMgr ? setInterval(() => {
+    for (const a of cfg.agents) {
+      if (status.get(a.id)?.state !== 'error' || retrying.has(a.id) || !isEnabled(a) || !usesManagedRunner(a)) continue;
+      retrying.add(a.id);
+      bringUp(a).then((st) => { if (st.state === 'on') console.log(`[tropilla] agent ${a.id}: its runner is up`); }).finally(() => retrying.delete(a.id));
+    }
+  }, opts.runnerRetryMs ?? 30_000) : undefined;
+  runnerRetry?.unref();
 
   // The management LLM: the config file gives the defaults, settings saved from the UI override them.
   // The key is only ever an env var name; it is read from the environment and never stored.
@@ -257,7 +303,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   /** Whether an agent is switched on, what state it is in and why, and whether the page's switch overrides the config. */
   const lifecycleView = (id: string) => {
     const a = cfg.agents.find((x) => x.id === id), st = status.get(id) ?? { state: 'off' as const };
-    return { enabled: a ? isEnabled(a) : false, state: st.state, error: st.error ?? null, enabledSource: Object.hasOwn(readEnabled(), id) ? 'ui' : 'config' };
+    return { enabled: a ? isEnabled(a) : false, state: st.state, error: st.error ?? null, enabledSource: Object.hasOwn(readEnabled(), id) ? 'ui' : 'config', ...(a && usesManagedRunner(a) ? { runner: 'managed' as const } : {}) };
   };
   const agentView = (a: { id: string; name?: string; type: string; color?: string }) => {
     const p = readPrefs()[a.id] ?? {}, base = a.name ?? a.id, def = configColor(a) ?? null;
@@ -680,6 +726,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const a = cfg.agents[i]!;
         for (const [tid] of [...active]) if (store.getThread(tid)?.agentId === a.id) { await stopRun(tid); await resetRun(tid, 'agent removed'); }
         connectors.get(a.id)?.close?.(); connectors.delete(a.id); status.delete(a.id);
+        await dropManagedRunner(a, true); // its runner and its workspace volume
+        secrets.delete(`agent.${a.id}.runnerToken`);
         cfg.agents.splice(i, 1); store.deleteAgent(a.id);
         for (const f of new Set([...secretFieldsOf(a), ...AGENT_SECRET_FIELDS])) secrets.delete(`agent.${a.id}.${f}`);
         const ov = readOverlay(); delete ov[a.id]; writeOverlay(ov);
@@ -1029,7 +1077,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       json(res, 500, { error: redact(String((err as Error).message ?? err)) });
     }
   });
-  server.on('close', () => { auto.stop(); clearInterval(pruneTimer); clearInterval(updTimer); clearTimeout(updFirst); for (const c of connectors.values()) c.close?.(); });
+  server.on('close', () => { clearInterval(runnerRetry); auto.stop(); clearInterval(pruneTimer); clearInterval(updTimer); clearTimeout(updFirst); for (const c of connectors.values()) c.close?.(); });
   return { server, store };
 }
 

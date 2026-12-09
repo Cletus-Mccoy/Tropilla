@@ -17,6 +17,13 @@ ARG BUILD_COMMIT=unknown
 ARG BUILD_DATE=unknown
 RUN printf '{"commit":"%s","date":"%s"}' "$BUILD_COMMIT" "$BUILD_DATE" > /app/build.json
 
+# The images the runner manager may start (docs/RUNNER.md, "Managed runners"): the release workflow builds the runner image first and
+# passes its digest here (repository@sha256:...). A local build without it has no list; RUNNER_MANAGER_IMAGES then supplies one.
+ARG RUNNER_IMAGE=
+RUN if [ -n "$RUNNER_IMAGE" ]; then \
+      printf '{"codex":"%s","qwen-code":"%s","opencode":"%s","claude-code":"%s"}' "$RUNNER_IMAGE" "$RUNNER_IMAGE" "$RUNNER_IMAGE" "$RUNNER_IMAGE" > /app/runner-images.json; \
+    fi
+
 # Take the fixed system packages even when the base image tag has not been rebuilt yet (the container scan in CI fails on them).
 RUN apk upgrade --no-cache
 

@@ -76,10 +76,11 @@ export const BUILTIN_SCHEMAS: Record<string, ConfigSchema> = {
     },
   },
   cli: {
-    type: 'object', required: ['runnerUrl', 'runnerToken', 'preset', 'model', 'gatewayUrl'],
+    type: 'object', required: ['preset', 'model', 'gatewayUrl'],
     properties: {
-      runnerUrl: url('Runner URL', 'The Tropilla runner sidecar that starts the agent, for example http://tropilla-runner:8790 (docs/RUNNER.md). The hub starts no process itself.'),
-      runnerToken: { type: 'string', 'x-secret': true, 'x-label': 'Runner token', 'x-help': 'The runner\'s RUNNER_TOKEN. Stored encrypted when set here.' },
+      runner: { type: 'string', enum: ['managed', 'manual'], 'x-label': 'Runner', 'x-help': 'managed: the hub\'s runner manager starts a runner for this agent alone when it is switched on and removes it when it is switched off (docs/RUNNER.md, "Managed runners"). manual: a runner you start yourself, at the Runner URL below. Empty: managed when the hub has a runner manager and no Runner URL is set.' },
+      runnerUrl: url('Runner URL', 'Manual runner only: the Tropilla runner sidecar that starts the agent, for example http://tropilla-runner:8790 (docs/RUNNER.md). The hub starts no process itself.'),
+      runnerToken: { type: 'string', 'x-secret': true, 'x-label': 'Runner token', 'x-help': 'Manual runner only: the runner\'s RUNNER_TOKEN. Stored encrypted when set here. A managed runner\'s token is set for you.' },
       preset: { type: 'string', enum: ['codex', 'qwen-code', 'opencode', 'claude-code'], 'x-label': 'Agent', 'x-help': 'Which command-line agent the runner starts.' },
       model: { type: 'string', 'x-label': 'Model', 'x-help': 'A model name your gateway serves, for example chat or free-chat.' },
       gatewayUrl: url('Model gateway URL', 'The OpenAI-compatible endpoint the agent talks to, including /v1 (a LiteLLM gateway works). Codex needs it to offer /v1/responses.'),

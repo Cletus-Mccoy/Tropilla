@@ -35,6 +35,9 @@ export type HubConfig = {
   rateLimits?: { api?: number; login?: number; write?: number };
   /** Optional LLM the hub itself uses for management tasks (see docs/MANAGEMENT-LLM.md). Absent or enabled:false = off. */
   manager?: ManagerConfig;
+  /** The runner manager that starts one runner per command-line agent (docs/RUNNER.md, "Managed runners"): its address and the env var
+   * holding its token (default RUNNER_MANAGER_TOKEN). Absent = every command-line agent uses a runner you start yourself. */
+  runnerManager?: { url: string; tokenEnv?: string };
 };
 
 export type ManagerConfig = {
@@ -94,6 +97,11 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
   if (proxies.length) cfg.trustedProxies = [...(cfg.trustedProxies ?? []), ...proxies];
   const cdir = envVar(env, 'CONNECTORS_DIR'); if (cdir) cfg.connectorsDir = cdir;
   if (cfg.manager && cfg.manager.enabled !== false && (!cfg.manager.baseUrl || !cfg.manager.model)) throw new Error('manager needs baseUrl and model');
+  if (cfg.runnerManager !== undefined) {
+    const rm = cfg.runnerManager as unknown;
+    if (!rm || typeof rm !== 'object' || typeof (rm as any).url !== 'string' || !/^https?:\/\//.test((rm as any).url)) throw new Error('runnerManager needs url (http:// or https://)');
+    if ((rm as any).tokenEnv !== undefined && (typeof (rm as any).tokenEnv !== 'string' || !/^[A-Z_][A-Z0-9_]*$/.test((rm as any).tokenEnv))) throw new Error('runnerManager.tokenEnv must be an environment variable name');
+  }
   const ids = new Set<string>();
   for (const a of cfg.agents) {
     if (!a.id || !a.type) throw new Error('every agent needs id and type');

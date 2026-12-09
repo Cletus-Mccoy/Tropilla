@@ -134,7 +134,7 @@ test('stop asks the runner to cancel the run, and aborting ends the run as cance
 test('the manifest side: the connector declares what it does, has a schema with the two secrets, and a user-scope key', () => {
   assert.deepEqual(BUILTIN_CAPABILITIES.cli, ['stream', 'reasoning', 'tools', 'stop', 'usage', 'history-hub']);
   const s = BUILTIN_SCHEMAS.cli!;
-  assert.deepEqual(s.required, ['runnerUrl', 'runnerToken', 'preset', 'model', 'gatewayUrl']);
+  assert.deepEqual(s.required, ['preset', 'model', 'gatewayUrl']); // the runner address and token: only for a runner of your own (a managed one gets both), so the connector checks them
   assert.equal((s.properties.runnerToken as any)['x-secret'], true); assert.equal((s.properties.apiKey as any)['x-secret'], true); assert.equal((s.properties.apiKey as any)['x-scope'], 'user');
   assert.deepEqual((s.properties.preset as any).enum, ['codex', 'qwen-code', 'opencode', 'claude-code']);
 });

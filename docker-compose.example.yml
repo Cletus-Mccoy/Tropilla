@@ -26,6 +26,7 @@ services:
       timeout: 3s
       retries: 3
       start_period: 10s
+    networks: [default, runners]   # runners: only used by managed runners (below); harmless otherwise
 
   # Command-line agents (Codex, Qwen Code, OpenCode): off unless you ask for it with `docker compose --profile runner up -d --build`.
   # The hub starts nothing itself; this sidecar does, with only the workspace volume writable. Read docs/RUNNER.md first: the agents run
@@ -76,6 +77,74 @@ services:
     pids_limit: 512
     mem_limit: 2g
     cpus: 2
+
+  # Managed runners (docs/RUNNER.md, "Managed runners"): one runner per command-line agent, started when you switch the agent on and
+  # removed when you switch it off. `docker compose --profile managed-runners up -d --build`, then add to config.json:
+  #   "runnerManager": { "url": "http://runner-manager:8791" }
+  # and set RUNNER_MANAGER_TOKEN (16+ characters) and RUNNER_ALLOWED_BASE_URLS in .env. Use this or the two runners above, not both.
+  # A build from source has no list of runner images (a release image carries one): set RUNNER_MANAGER_IMAGES, for example
+  #   RUNNER_MANAGER_IMAGES={"codex":"docker.io/cletusmccoy/tropilla-runner@sha256:<digest>"}
+  runner-manager:
+    profiles: ["managed-runners"]
+    build: .                    # the hub image, another command
+    command: ["node", "src/runner-manager/server.ts"]
+    environment:
+      RUNNER_MANAGER_TOKEN: ${RUNNER_MANAGER_TOKEN:-}               # the same value the hub reads (its env_file has it)
+      RUNNER_ALLOWED_BASE_URLS: ${RUNNER_ALLOWED_BASE_URLS:-}       # passed to every runner: the model gateways runs may use
+      RUNNER_MANAGER_IMAGES: ${RUNNER_MANAGER_IMAGES:-}
+      RUNNER_MANAGER_NETWORK: tropilla-runners
+      DOCKER_HOST: tcp://docker-proxy:2375
+    networks: [runners, docker-api]
+    depends_on: [docker-proxy]
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8791/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  # The only thing with the Docker socket. It passes the API sections the manager needs (containers, images to pull, volumes) and
+  # refuses the rest: running a command in a container (exec), build, networks, swarm, system, info. It works by section only, so within
+  # /containers it allows any call, and it cannot check what a new container looks like: the manager's fixed template does that.
+  # Any socket proxy with the same sections works; this one is pinned by digest, replace it as you like.
+  docker-proxy:
+    profiles: ["managed-runners"]
+    image: tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
+    environment:
+      POST: "1"                 # create, start, remove (any method other than GET; the sections below limit where)
+      CONTAINERS: "1"
+      ALLOW_START: "1"
+      IMAGES: "1"
+      VOLUMES: "1"
+      EXEC: "0"
+      BUILD: "0"
+      NETWORKS: "0"
+      SYSTEM: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker-api]
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp                    # it writes its HAProxy config here at start
+      - /run
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  default:
+  runners:
+    name: tropilla-runners      # the manager attaches every runner to it by this name
+  docker-api:
+    internal: true              # the proxy is reachable by the manager alone and reaches nothing itself
 
 volumes:
   hub-data:

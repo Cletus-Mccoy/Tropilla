@@ -44,7 +44,7 @@ browser ── hub ──(HTTP + manager token)──> manager ──> socket pr
 - **Remove (managed mode):** also deletes the workspace volume (`DELETE /v1/runners/<agentId>?volume=1`) and the stored runner token.
 - **Settings change** of the preset or limits: the runner is recreated. A change of model or gateway needs no new container, because those travel with each run.
 - **Hub restart:** the manager keeps the runners that exist; the hub asks it to ensure them again for every agent that is on, which is a no-op for a healthy runner.
-- **Manager restart:** it lists the containers it owns (a label `tropilla.manager=<instance>` set at creation) and removes the ones the hub has not ensured within a grace period, so nothing is left behind.
+- **Manager restart:** it lists the containers it owns (a label `tropilla.manager=<instance>` set at creation) and removes the ones the hub has not ensured within a grace period, so nothing is left behind. The hub asks again for every managed agent that is on every 2 minutes (heartbeat), well inside the grace period, so a manager restart keeps their runners; a runner that is gone anyway comes back with a new token and the agent's connector is rebuilt.
 
 ## Manager API (hub only)
 

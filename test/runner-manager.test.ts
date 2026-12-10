@@ -186,11 +186,11 @@ test('the manager\'s HTTP API needs its token, except /healthz', async () => {
 // ---- the hub with a fake manager ----
 
 function fakeClient(o: { fail?: string } = {}) {
-  const state = { fail: o.fail };
+  const state: { fail?: string; gone?: boolean } = { fail: o.fail };
   const log: string[] = [];
   let n = 0;
   const client: RunnerManagerClient = {
-    async ensure(agentId, preset, fresh) { log.push(`ensure ${agentId} ${preset}${fresh ? ' fresh' : ''}`); if (state.fail) throw new Error(state.fail); return { url: `http://tropilla-runner-${agentId}:8790`, ...(fresh ? { token: `tok-${agentId}-${++n}-${'x'.repeat(16)}` } : {}) }; },
+    async ensure(agentId, preset, fresh) { log.push(`ensure ${agentId} ${preset}${fresh ? ' fresh' : ''}`); if (state.fail) throw new Error(state.fail); const recreated = fresh || state.gone; state.gone = false; return { url: `http://tropilla-runner-${agentId}:8790`, ...(recreated ? { token: `tok-${agentId}-${++n}-${'x'.repeat(16)}` } : {}) }; },
     async remove(agentId, volume) { log.push(`remove ${agentId}${volume ? ' volume' : ''}`); },
     async list() { return [{ agentId: 'c1', preset: 'codex', image: IMG, state: 'running' }]; },
   };
@@ -204,9 +204,9 @@ function recordingCli() {
   return { built, load: async () => factory };
 }
 
-async function hub(agents: HubConfig['agents'], client: RunnerManagerClient, loaders: Record<string, () => Promise<ConnectorFactory>>, o: { store?: Store; managed?: boolean; retryMs?: number } = {}) {
+async function hub(agents: HubConfig['agents'], client: RunnerManagerClient, loaders: Record<string, () => Promise<ConnectorFactory>>, o: { store?: Store; managed?: boolean; retryMs?: number; beatMs?: number } = {}) {
   const store = o.store ?? new Store(':memory:');
-  const { server } = await createHub({ host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents, ...(o.managed ? { agentsDeclared: false } : {}) } as HubConfig, { store, loaders, runnerManager: client, updateDelayMs: 3_600_000, ...(o.retryMs ? { runnerRetryMs: o.retryMs } : {}) });
+  const { server } = await createHub({ host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents, ...(o.managed ? { agentsDeclared: false } : {}) } as HubConfig, { store, loaders, runnerManager: client, updateDelayMs: 3_600_000, ...(o.retryMs ? { runnerRetryMs: o.retryMs } : {}), ...(o.beatMs ? { runnerHeartbeatMs: o.beatMs } : {}) });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const call = async (method: string, path: string, body?: unknown) => {
@@ -243,6 +243,21 @@ test('hub: a command-line agent gets its own runner when on, loses it when off, 
   try {
     assert.deepEqual(log, ['ensure c1 codex'], 'a hub restart asks again, which keeps a healthy runner');
     assert.match(String(cli.built.at(-1)!.options.runnerToken), /^tok-c1-1-/, 'the stored token is used');
+  } finally { h.close(); }
+});
+
+test('hub heartbeat: agents that are on are asked for again (a restarted manager keeps their runners); a runner that is gone comes back with a new token', async () => {
+  const { client, log, state } = fakeClient(), cli = recordingCli();
+  const h = await hub([cliAgent('c1'), { ...cliAgent('off1'), enabled: false }], client, { cli: cli.load }, { beatMs: 20 });
+  try {
+    const waitFor = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(ok()); };
+    await waitFor(() => log.filter((l) => l === 'ensure c1 codex').length >= 2);
+    assert.ok(!log.some((l) => l.startsWith('ensure off1')), 'an agent that is off is not asked for');
+    const first = String(cli.built.at(-1)!.options.runnerToken);
+    state.gone = true; // the next ensure finds no runner and creates one with a new token
+    await waitFor(() => String(cli.built.at(-1)!.options.runnerToken) !== first);
+    assert.match(String(cli.built.at(-1)!.options.runnerToken), /^tok-c1-2-/, 'the connector is rebuilt with the new runner token');
+    assert.equal((await h.agent('c1')).state, 'on');
   } finally { h.close(); }
 });
 

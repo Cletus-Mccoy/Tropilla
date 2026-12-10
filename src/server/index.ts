@@ -36,7 +36,7 @@ const AGENT_SECRET_FIELDS = ['apiKey', 'token', 'password', 'username'];
 const MIN_PROPOSAL_MEMBERS = 3;
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
 
-export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions; fetchFn?: typeof fetch; updateDelayMs?: number; loaders?: Record<string, () => Promise<ConnectorFactory>>; runnerManager?: RunnerManagerClient; runnerRetryMs?: number } = {}): Promise<{ server: Server; store: Store }> {
+export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions; fetchFn?: typeof fetch; updateDelayMs?: number; loaders?: Record<string, () => Promise<ConnectorFactory>>; runnerManager?: RunnerManagerClient; runnerRetryMs?: number; runnerHeartbeatMs?: number } = {}): Promise<{ server: Server; store: Store }> {
   const token = opts.token ?? resolveToken(cfg.tokenEnv);
   if (!token && !isLoopback(cfg.host)) {
     throw new Error(`refusing to bind ${cfg.host} without auth: set tokenEnv in the config (or bind to 127.0.0.1)`);
@@ -188,6 +188,29 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     }
   }, opts.runnerRetryMs ?? 30_000) : undefined;
   runnerRetry?.unref();
+  // Heartbeat: the manager removes owned runners no hub asked for within its grace period after it started (orphan sweep), and it
+  // keeps that list in memory. So the hub asks again for every managed agent that is on, well inside the grace period: after a manager
+  // restart its runners are claimed again instead of swept. A runner that is gone (swept, removed by hand) comes back with a new token,
+  // and the agent's connector is rebuilt with it. A manager that cannot be reached is only logged; the runner may still be fine.
+  const runnerBeat = runnerMgr ? setInterval(() => {
+    for (const a of cfg.agents) {
+      if (status.get(a.id)?.state !== 'on' || retrying.has(a.id) || !isEnabled(a) || !usesManagedRunner(a)) continue;
+      const preset = typeof a.options.preset === 'string' ? a.options.preset : '';
+      const key = `agent.${a.id}.runnerToken`;
+      if (!preset || !secrets.tryGet(key)) continue;
+      retrying.add(a.id);
+      runnerMgr.ensure(a.id, preset, false)
+        .then(async (r) => {
+          if (!r.token) return;
+          secrets.set(key, r.token);
+          console.log(`[tropilla] agent ${a.id}: its runner was gone and is started again`);
+          await bringUp(a);
+        })
+        .catch((e) => console.warn(`[tropilla] agent ${a.id}: runner heartbeat failed: ${redact(String((e as Error).message))}`))
+        .finally(() => retrying.delete(a.id));
+    }
+  }, opts.runnerHeartbeatMs ?? 120_000) : undefined;
+  runnerBeat?.unref();
 
   // The management LLM: the config file gives the defaults, settings saved from the UI override them.
   // The key is only ever an env var name; it is read from the environment and never stored.
@@ -1082,7 +1105,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       json(res, 500, { error: redact(String((err as Error).message ?? err)) });
     }
   });
-  server.on('close', () => { clearInterval(runnerRetry); auto.stop(); clearInterval(pruneTimer); clearInterval(updTimer); clearTimeout(updFirst); for (const c of connectors.values()) c.close?.(); });
+  server.on('close', () => { clearInterval(runnerRetry); clearInterval(runnerBeat); auto.stop(); clearInterval(pruneTimer); clearInterval(updTimer); clearTimeout(updFirst); for (const c of connectors.values()) c.close?.(); });
   return { server, store };
 }
 

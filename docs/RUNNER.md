@@ -97,7 +97,8 @@ The hub never gets Docker. It asks the manager for "a runner for agent X with pr
 | Preset or limits changed | the runner is recreated; a new model or gateway needs no new container |
 | Hub restarts | it asks again for every agent that is on; a healthy runner is kept |
 | Manager not reachable | the agent is in the error state with the reason, and the hub tries again every 30 seconds |
-| Manager restarts | runners no hub asks for within 10 minutes (`RUNNER_MANAGER_ORPHAN_GRACE_SECONDS`) are removed; volumes stay |
+| Manager restarts | the hub asks again for every managed agent that is on every 2 minutes, so their runners stay; runners no hub asks for within 10 minutes (`RUNNER_MANAGER_ORPHAN_GRACE_SECONDS`) are removed; volumes stay |
+| A runner is gone while its agent is on | the next heartbeat (within 2 minutes) starts a new one and the agent uses it |
 
 **Images.** A release image of the hub carries `runner-images.json`: every preset maps to that release's runner image, pinned by digest. The manager starts nothing else. You can add or override entries with `RUNNER_MANAGER_IMAGES` in the manager's environment, for example for a third-party runner image: `{"<preset>": "<repository>@sha256:<digest>"}`. A tag without a digest is refused. A hub built from source has no list, so set `RUNNER_MANAGER_IMAGES` there. The list is the manager's own setting, never the hub's: a compromised hub cannot widen it.
 

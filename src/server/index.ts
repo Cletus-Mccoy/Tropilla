@@ -195,12 +195,16 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const runnerBeat = runnerMgr ? setInterval(() => {
     for (const a of cfg.agents) {
       if (status.get(a.id)?.state !== 'on' || retrying.has(a.id) || !isEnabled(a) || !usesManagedRunner(a)) continue;
-      const preset = typeof a.options.preset === 'string' ? a.options.preset : '';
+      // The options in force (config plus what Settings saved), as withManagedRunner uses: an agent added in Settings has its preset
+      // only there, and a preset changed in Settings must not make each beat recreate the runner with the old one.
+      const o = agentOptions(a).options;
+      const preset = typeof o.preset === 'string' ? o.preset : '';
       const key = `agent.${a.id}.runnerToken`;
       if (!preset || !secrets.tryGet(key)) continue;
       retrying.add(a.id);
       runnerMgr.ensure(a.id, preset, false)
         .then(async (r) => {
+          if (!cfg.agents.includes(a)) { await runnerMgr.remove(a.id, true); return; } // removed while we asked: undo what the ask made
           if (!r.token) return;
           secrets.set(key, r.token);
           console.log(`[tropilla] agent ${a.id}: its runner was gone and is started again`);

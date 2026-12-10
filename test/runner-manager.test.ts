@@ -293,6 +293,18 @@ test('hub (managed mode): removing an agent removes its runner, its workspace an
   } finally { h.close(); }
 });
 
+test('hub heartbeat (managed mode): uses the preset saved in Settings, so an agent added there keeps its runner and is not recreated each beat', async () => {
+  const { client, log } = fakeClient(), cli = recordingCli();
+  const h = await hub([], client, { cli: cli.load }, { managed: true, beatMs: 20 });
+  try {
+    assert.equal((await h.call('POST', '/api/agents', { id: 'c3', type: 'cli' })).status, 201);
+    assert.equal((await h.call('PUT', '/api/agents/c3/settings', { options: { preset: 'codex', model: 'chat', gatewayUrl: 'http://127.0.0.1:4000/v1' } })).status, 200);
+    const waitFor = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(ok(), `log: ${log.join(' | ')}`); };
+    await waitFor(() => log.filter((l) => l === 'ensure c3 codex').length >= 2);
+    assert.equal(log.filter((l) => l.startsWith('ensure c3') && !l.startsWith('ensure c3 codex')).length, 0, 'every ask uses the saved preset');
+  } finally { h.close(); }
+});
+
 test('config: runnerManager needs an http(s) url and a valid env name', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rmc-')), f = join(dir, 'c.json');
   writeFileSync(f, JSON.stringify({ runnerManager: { url: 'http://runner-manager:8791' } }));

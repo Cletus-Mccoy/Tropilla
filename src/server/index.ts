@@ -168,6 +168,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     if (!isEnabled(a)) { connectors.delete(a.id); old?.close?.(); await dropManagedRunner(a, false); const st: AgentStatus = { state: 'off' }; status.set(a.id, st); return st; }
     try {
       const c = await build(a);
+      if (!cfg.agents.includes(a)) { c.close?.(); if (!cfg.agents.some((x) => x.id === a.id)) { await dropManagedRunner(a, true); secrets.delete(`agent.${a.id}.runnerToken`); } return { state: 'off' }; } // removed meanwhile
       if (!isEnabled(a)) { c.close?.(); return await bringUp(a); } // switched off while it was being built (a slow runner start): honour the switch
       return install(a, c);
     } catch (e) {
@@ -204,7 +205,10 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       retrying.add(a.id);
       runnerMgr.ensure(a.id, preset, false)
         .then(async (r) => {
-          if (!cfg.agents.includes(a)) { await runnerMgr.remove(a.id, true); return; } // removed while we asked: undo what the ask made
+          if (!cfg.agents.includes(a)) { // removed while we asked: undo what the ask made, unless a new agent already took the id
+            if (!cfg.agents.some((x) => x.id === a.id)) { await runnerMgr.remove(a.id, true); secrets.delete(key); }
+            return;
+          }
           if (!r.token) return;
           secrets.set(key, r.token);
           console.log(`[tropilla] agent ${a.id}: its runner was gone and is started again`);
@@ -751,11 +755,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (!managed) return json(res, 409, { error: 'the agents are declared in the config file', code: 'AGENTS_DECLARED' });
         const i = cfg.agents.findIndex((x) => x.id === adel[1]); if (i < 0) return json(res, 404, { error: 'unknown agent' });
         const a = cfg.agents[i]!;
+        cfg.agents.splice(i, 1); store.deleteAgent(a.id); // first, before any await: a heartbeat or build in flight then sees it is gone
         for (const [tid] of [...active]) if (store.getThread(tid)?.agentId === a.id) { await stopRun(tid); await resetRun(tid, 'agent removed'); }
         connectors.get(a.id)?.close?.(); connectors.delete(a.id); status.delete(a.id);
         await dropManagedRunner(a, true); // its runner and its workspace volume
         secrets.delete(`agent.${a.id}.runnerToken`);
-        cfg.agents.splice(i, 1); store.deleteAgent(a.id);
         for (const f of new Set([...secretFieldsOf(a), ...AGENT_SECRET_FIELDS])) secrets.delete(`agent.${a.id}.${f}`);
         const ov = readOverlay(); delete ov[a.id]; writeOverlay(ov);
         const en = readEnabled(); delete en[a.id]; writeEnabled(en);

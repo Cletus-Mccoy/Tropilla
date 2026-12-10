@@ -186,12 +186,12 @@ test('the manager\'s HTTP API needs its token, except /healthz', async () => {
 // ---- the hub with a fake manager ----
 
 function fakeClient(o: { fail?: string } = {}) {
-  const state: { fail?: string; gone?: boolean } = { fail: o.fail };
+  const state: { fail?: string; gone?: boolean; delayMs?: number; removeDelayMs?: number } = { fail: o.fail };
   const log: string[] = [];
   let n = 0;
   const client: RunnerManagerClient = {
-    async ensure(agentId, preset, fresh) { log.push(`ensure ${agentId} ${preset}${fresh ? ' fresh' : ''}`); if (state.fail) throw new Error(state.fail); const recreated = fresh || state.gone; state.gone = false; return { url: `http://tropilla-runner-${agentId}:8790`, ...(recreated ? { token: `tok-${agentId}-${++n}-${'x'.repeat(16)}` } : {}) }; },
-    async remove(agentId, volume) { log.push(`remove ${agentId}${volume ? ' volume' : ''}`); },
+    async ensure(agentId, preset, fresh) { log.push(`ensure ${agentId} ${preset}${fresh ? ' fresh' : ''}`); if (state.fail) throw new Error(state.fail); if (state.delayMs) await new Promise((r) => setTimeout(r, state.delayMs)); const recreated = fresh || state.gone; state.gone = false; return { url: `http://tropilla-runner-${agentId}:8790`, ...(recreated ? { token: `tok-${agentId}-${++n}-${'x'.repeat(16)}` } : {}) }; },
+    async remove(agentId, volume) { log.push(`remove ${agentId}${volume ? ' volume' : ''}`); if (state.removeDelayMs) await new Promise((r) => setTimeout(r, state.removeDelayMs)); },
     async list() { return [{ agentId: 'c1', preset: 'codex', image: IMG, state: 'running' }]; },
   };
   return { client, log, state };
@@ -302,6 +302,27 @@ test('hub heartbeat (managed mode): uses the preset saved in Settings, so an age
     const waitFor = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(ok(), `log: ${log.join(' | ')}`); };
     await waitFor(() => log.filter((l) => l === 'ensure c3 codex').length >= 2);
     assert.equal(log.filter((l) => l.startsWith('ensure c3') && !l.startsWith('ensure c3 codex')).length, 0, 'every ask uses the saved preset');
+  } finally { h.close(); }
+});
+
+test('hub heartbeat (managed mode): an agent removed while a heartbeat ask is in flight keeps no runner, token or connector', async () => {
+  const { client, log, state } = fakeClient(), cli = recordingCli();
+  const store = new Store(':memory:');
+  const h = await hub([], client, { cli: cli.load }, { store, managed: true, beatMs: 20 });
+  try {
+    assert.equal((await h.call('POST', '/api/agents', { id: 'c4', type: 'cli' })).status, 201);
+    assert.equal((await h.call('PUT', '/api/agents/c4/settings', { options: { preset: 'codex', model: 'chat', gatewayUrl: 'http://127.0.0.1:4000/v1' } })).status, 200);
+    const builds = cli.built.length;
+    state.gone = true; state.delayMs = 80; state.removeDelayMs = 150; // the next heartbeat ask finds no runner and answers late, with a new token, while the removal still waits on the manager
+    const waitFor = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(ok(), `log: ${log.join(' | ')}`); };
+    const asks = log.length;
+    await waitFor(() => log.length > asks); // a heartbeat ask is now waiting on the manager
+    assert.equal((await h.call('DELETE', '/api/agents/c4')).status, 200);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(log.at(-1), 'remove c4 volume', `the late answer is undone: ${log.join(' | ')}`);
+    assert.equal(cli.built.length, builds, 'no connector is built for the removed agent');
+    assert.equal(store.getSecretRow('agent.c4.runnerToken'), undefined, 'no runner token is kept for it');
+    assert.equal(await h.agent('c4'), undefined);
   } finally { h.close(); }
 });
 

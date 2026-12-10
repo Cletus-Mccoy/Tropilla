@@ -8,9 +8,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtinLoaders } from '../connectors/loaders.ts';
 import { isLoopback, loadConfig, resolveToken, type HubConfig, type ManagerConfig } from '../core/config.ts';
-import { CONNECTOR_API_VERSION, loadConnectorDir, type ConfigSchema, type ConnectorManifest, type LoadFailure } from '../core/connector-api.ts';
+import { CONNECTOR_API_VERSION, loadConnectorDir, type ConfigField, type ConfigSchema, type ConnectorManifest, type LoadFailure } from '../core/connector-api.ts';
 import { checkValue, describeFields, missingRequired, otherOptions, secretNames, type SecretState } from '../core/agent-settings.ts';
-import { BUILTIN_SCHEMAS } from '../connectors/schemas.ts';
+import { BUILTIN_CHAT_SCHEMAS, BUILTIN_SCHEMAS } from '../connectors/schemas.ts';
 import type { AgentConfig, Connector, ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
 import { makeManager, allowedKeyEnvs, sameOrigin, managerKey, type Manager } from '../core/manager.ts';
@@ -176,6 +176,46 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       const st: AgentStatus = { state: 'error', error: redact(String((e as Error).message ?? e)).slice(0, 300) };
       status.set(a.id, st); console.warn(`[tropilla] agent ${a.id} is not available: ${st.error}`); return st;
     }
+  }
+  // Per-chat options: the connector declares them (`chatConfig`) and knows what they mean; the hub stores, checks, shows and passes them on.
+  type ChatOptions = Record<string, unknown>;
+  const chatSchemaOf = (a: AgentConfig): ConfigSchema | undefined => (loadedManifests[a.type] ? loadedManifests[a.type]!.chatConfig : BUILTIN_CHAT_SCHEMAS[a.type]);
+  /** The chat schema with the values the agent offers right now; a field with nothing to choose is left out. `failed`: fields the agent could not be asked about. */
+  async function liveChatSchema(a: AgentConfig): Promise<{ schema: ConfigSchema; failed: Set<string> }> {
+    const c = connectors.get(a.id), declared = c ? chatSchemaOf(a) : undefined, failed = new Set<string>();
+    const fields = await Promise.all(Object.entries(declared?.properties ?? {}).map(async ([name, f]): Promise<[string, ConfigField] | undefined> => {
+      let choices: (string | number)[] | undefined;
+      try { choices = await c!.chatChoices?.(name, AbortSignal.timeout(4000)); } catch (e) { failed.add(name); console.warn(`[tropilla] agent ${a.id}: no choices for ${name}: ${redact(String((e as Error).message ?? e)).slice(0, 200)}`); return [name, f]; }
+      return !choices ? [name, f] : choices.length ? [name, { ...f, enum: choices }] : undefined;
+    }));
+    return { schema: { type: 'object', properties: Object.fromEntries(fields.filter((x) => x !== undefined)) }, failed };
+  }
+  /** What the page draws: each field with its choices, the agent's own value (the default for a chat) and the chat's. */
+  async function chatOptionsView(a: AgentConfig | undefined, saved: ChatOptions) {
+    if (!a) return { fields: [] };
+    const { schema, failed } = await liveChatSchema(a), own = agentOptions(a).options, credentials = new Set([...secretFieldsOf(a), ...AGENT_SECRET_FIELDS]);
+    const set = Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== null));
+    // a field whose choices are unknown right now is shown only when the chat has a value for it, with that value as the one choice
+    for (const name of failed) if (name in set) schema.properties[name] = { ...schema.properties[name]!, enum: [set[name] as string] }; else delete schema.properties[name];
+    const defaults = Object.fromEntries(Object.keys(schema.properties).filter((k) => !credentials.has(k) && own[k] !== undefined).map((k) => [k, own[k]]));
+    return { fields: describeFields(schema, defaults, {}, () => ({ set: false, source: 'none', hint: null })).map((f) => ({ name: f.name, type: f.type, label: f.label, ...(f.help ? { help: f.help } : {}), ...(f.enum ? { enum: f.enum } : {}), default: f.secret ? null : f.value, value: set[f.name] ?? null })) };
+  }
+  /** Check a change to a chat's options; `null` goes back to the agent's own value. */
+  async function checkChatOptions(a: AgentConfig, changes: unknown): Promise<{ ok: true; options: ChatOptions } | { ok: false; code: number; error: string }> {
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return { ok: false, code: 400, error: 'options must be an object' };
+    const { schema, failed } = await liveChatSchema(a), options: ChatOptions = {};
+    for (const [name, v] of Object.entries(changes)) {
+      const declared = chatSchemaOf(a)?.properties ?? {};
+      if (!Object.hasOwn(declared, name)) return { ok: false, code: 400, error: `"${name}" is not a chat option of this agent` };
+      if (v === null) { options[name] = null; continue; }
+      const f = Object.hasOwn(schema.properties, name) ? schema.properties[name]! : undefined, label = declared[name]!['x-label'] ?? name;
+      if (failed.has(name)) return { ok: false, code: 502, error: `${label}: the agent could not be asked what it offers` };
+      if (!f || v === '') return { ok: false, code: 400, error: `${label}: this agent offers nothing to choose` };
+      const c = await checkValue(name, f, v);
+      if (!c.ok) return { ok: false, code: 400, error: c.error };
+      options[name] = c.value;
+    }
+    return { ok: true, options };
   }
   for (const a of cfg.agents) await bringUp(a);
   // A managed runner that could not be started (the manager was not up yet, Docker was busy) is tried again in the background, so the
@@ -362,13 +402,14 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const history = agent.history === 'none' ? [] : store.history(threadId).slice(0, -1); // exclude the message just stored
     // Generation stats: time, first output, size and tool calls are measured here; tokens come from the connector's usage event when it
     // sends one, otherwise they are estimated from the text (characters / 4) and flagged as such.
-    const t0 = Date.now(); let ttft: number | null = null, toolCalls = 0; let usage: { prompt?: number; completion?: number } | undefined;
+    const t0 = Date.now(); let ttft: number | null = null, toolCalls = 0; let usage: { prompt?: number; completion?: number } | undefined, usedModel: string | undefined;
     const chars = new Map<string, number>();
     const measure = (ev: HubEventBody) => {
       if ((ev.type === 'TEXT_MESSAGE_CONTENT' || ev.type === 'REASONING_CONTENT' || ev.type === 'TEXT_MESSAGE_SNAPSHOT') && ttft === null) ttft = Date.now() - t0;
       if (ev.type === 'TEXT_MESSAGE_CONTENT') chars.set(ev.messageId, (chars.get(ev.messageId) ?? 0) + ev.delta.length);
       else if (ev.type === 'TEXT_MESSAGE_SNAPSHOT') chars.set(ev.messageId, ev.text.length);
       else if (ev.type === 'TOOL_CALL_START') toolCalls++;
+      else if (ev.type === 'CUSTOM' && ev.name === 'model' && typeof ev.value === 'string' && ev.value) usedModel = ev.value.slice(0, 200); // the connector says which model this run uses
       else if (ev.type === 'CUSTOM' && ev.name === 'usage' && ev.value && typeof ev.value === 'object') {
         const u = ev.value as { prompt_tokens?: unknown; completion_tokens?: unknown };
         if (typeof u.prompt_tokens === 'number' || typeof u.completion_tokens === 'number') usage = { prompt: Number(u.prompt_tokens), completion: Number(u.completion_tokens) };
@@ -379,7 +420,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const outChars = [...chars.values()].reduce((n, v) => n + v, 0);
         const exact = usage && Number.isFinite(usage.completion);
         store.stats.recordRun({
-          runId, threadId, agentId, ts: t0, model: modelOf(agent), durationMs: Date.now() - t0, ttftMs: ttft, outChars,
+          runId, threadId, agentId, ts: t0, model: usedModel ?? modelOf(agent), durationMs: Date.now() - t0, ttftMs: ttft, outChars,
           promptTokens: exact && Number.isFinite(usage!.prompt) ? usage!.prompt! : null, completionTokens: exact ? usage!.completion! : outChars ? Math.ceil(outChars / 4) : null,
           estimated: !exact && outChars > 0, toolCalls, status,
         });
@@ -387,9 +428,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         store.stats.recordActivity(status === 'ok' ? 'run_ok' : status === 'cancelled' ? 'run_cancelled' : 'run_failed', agentId, threadId, `${secs}s`);
       } catch { /* bookkeeping never fails a run */ }
     };
+    // Only what the connector still declares: an option of an older connector version stays stored but is not passed on.
+    const known = chatSchemaOf(agent)?.properties ?? {}, chatOptions = Object.fromEntries(Object.entries(store.chatOptions(threadId)).filter(([k]) => Object.hasOwn(known, k)));
     push({ type: 'RUN_STARTED' });
     try {
-      for await (const ev of connectors.get(agentId)!.run({ threadId, runId, message, history, signal: ac.signal, userId: 'owner' })) { measure(ev); push(ev); }
+      for await (const ev of connectors.get(agentId)!.run({ threadId, runId, message, history, signal: ac.signal, userId: 'owner', ...(Object.keys(chatOptions).length ? { chatOptions } : {}) })) { measure(ev); push(ev); }
       finish('ok');
       push({ type: 'RUN_FINISHED' });
     } catch (err) {
@@ -647,6 +690,27 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (hasDismiss) store.setAutoDismissed(tp[1]!, body.autoDismissed as boolean);
         if (hasTitle) store.setThreadTitle(tp[1]!, (body.title as string).trim()); // a rename by hand: the auto-titler never overwrites it
         return json(res, 200, store.getThread(tp[1]!));
+      }
+      // Per-chat options: of a chat, and (GET only) what a new chat with an agent could set.
+      const co = path.match(/^\/api\/threads\/([\w-]+)\/options$/);
+      if (co && (req.method === 'GET' || req.method === 'PUT')) {
+        const th = store.getThread(co[1]!); if (!th) return json(res, 404, { error: 'unknown thread' });
+        const a = cfg.agents.find((x) => x.id === th.agentId);
+        if (req.method === 'PUT') {
+          if (!a || !connectors.has(a.id)) return json(res, 409, { error: 'the agent of this chat is not available', code: 'AGENT_UNAVAILABLE' });
+          const r = await checkChatOptions(a, (await readBody(req))?.options);
+          if (!r.ok) return json(res, r.code, { error: r.error });
+          const before = store.chatOptions(th.id); // read after the check, which may have waited for the agent
+          // Going back to the default is kept as null once a value was set: a connector that put the choice on the agent's own session can undo it.
+          for (const [k, v] of Object.entries(r.options)) if (v !== null || k in before) before[k] = v;
+          store.setChatOptions(th.id, before);
+        }
+        return json(res, 200, await chatOptionsView(a, store.chatOptions(th.id)));
+      }
+      const aco = path.match(/^\/api\/agents\/([\w-]+)\/chat-options$/);
+      if (aco && req.method === 'GET') {
+        const a = cfg.agents.find((x) => x.id === aco[1]); if (!a) return json(res, 404, { error: 'unknown agent' });
+        return json(res, 200, await chatOptionsView(a, {}));
       }
       // Read-through sync (0.7.6, docs/SYNC.md): messages typed or produced directly in an agent that keeps its own session.
       const sy = path.match(/^\/api\/threads\/([\w-]+)\/sync(?:\/(undo))?$/);
@@ -976,8 +1040,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (req.method === 'GET' && path === '/api/connector-types') return json(res, 200, {
         apiVersion: CONNECTOR_API_VERSION,
         types: [
-          ...Object.keys(BUILTIN_CAPABILITIES).map((id) => ({ id, name: CONNECTOR_INFO[id]?.label ?? id, builtin: true, capabilities: BUILTIN_CAPABILITIES[id], ...(BUILTIN_SCHEMAS[id] ? { config: BUILTIN_SCHEMAS[id] } : {}) })),
-          ...Object.values(loadedManifests).map((m) => ({ id: m.id, name: m.name, version: m.version, builtin: false, capabilities: m.capabilities, ...(m.config ? { config: m.config } : {}) })),
+          ...Object.keys(BUILTIN_CAPABILITIES).map((id) => ({ id, name: CONNECTOR_INFO[id]?.label ?? id, builtin: true, capabilities: BUILTIN_CAPABILITIES[id], ...(BUILTIN_SCHEMAS[id] ? { config: BUILTIN_SCHEMAS[id] } : {}), ...(BUILTIN_CHAT_SCHEMAS[id] ? { chatConfig: BUILTIN_CHAT_SCHEMAS[id] } : {}) })),
+          ...Object.values(loadedManifests).map((m) => ({ id: m.id, name: m.name, version: m.version, builtin: false, capabilities: m.capabilities, ...(m.config ? { config: m.config } : {}), ...(m.chatConfig ? { chatConfig: m.chatConfig } : {}) })),
         ],
         failures: connectorFailures.map((f) => ({ id: f.id, dir: f.dir.split(/[\\/]/).slice(-1)[0], error: f.error })), // the folder name, not the path
       });
@@ -998,7 +1062,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
 
       if (req.method === 'POST' && path === '/api/runs') {
-        const { agentId, threadId: given, message, projectId } = await readBody(req);
+        const { agentId, threadId: given, message, projectId, chatOptions } = await readBody(req);
         if (typeof agentId === 'string' && !cfg.agents.some((a) => a.id === agentId) && typeof given === 'string' && store.getThread(given)?.agentId === agentId) {
           return json(res, 409, { error: 'the agent of this chat was removed', code: 'AGENT_UNAVAILABLE' });
         }
@@ -1010,6 +1074,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           return json(res, 400, { error: 'agentId and message are required' });
         }
         let threadId: string = given;
+        if (threadId && chatOptions !== undefined) return json(res, 400, { error: 'chatOptions is for a new chat; change an existing one with PUT /api/threads/:id/options' });
         if (threadId) {
           const t = store.getThread(threadId);
           if (!t || t.agentId !== agentId) return json(res, 404, { error: 'unknown thread' });
@@ -1022,8 +1087,12 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           if (projectId != null && (typeof projectId !== 'string' || !store.getProject(projectId))) {
             return json(res, 400, { error: 'unknown project' });
           }
+          const first = chatOptions === undefined ? undefined : await checkChatOptions(cfg.agents.find((a) => a.id === agentId)!, chatOptions);
+          if (first && !first.ok) return json(res, first.code, { error: first.error });
+          if (!connectors.has(agentId)) return json(res, 409, { error: 'the agent was switched off', code: 'AGENT_UNAVAILABLE' }); // while its choices were read
           threadId = randomUUID();
           store.createThread(threadId, agentId, message, projectId ?? null);
+          if (first) store.setChatOptions(threadId, Object.fromEntries(Object.entries(first.options).filter(([, v]) => v !== null)));
           try { store.stats.recordActivity('chat_created', agentId, threadId); } catch { /* bookkeeping only */ }
         }
         const runId = randomUUID();

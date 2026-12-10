@@ -224,7 +224,9 @@
   .card:hover { transform:translateY(-2px); border-color:var(--acc); } .card .av { margin-bottom:8px; width:34px; height:34px; } .card b { display:block; } .card small { color:var(--mut); }
 
   footer { padding:10px 18px 16px; } footer .col { display:flex; gap:8px; align-items:flex-end; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:8px; box-shadow:var(--shadow); }
-  footer textarea { flex:1; resize:none; border:0; background:none; box-shadow:none !important; max-height:200px; padding:8px 10px; }
+  footer .col { flex-wrap:wrap; } #copts { order:9; flex:0 0 100%; display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; padding:0 4px; font-size:12.5px; color:var(--mut); } #copts[hidden] { display:none; }
+  #copts label { display:inline-flex; align-items:center; gap:6px; min-width:0; } #copts select, #copts input:not([type=checkbox]) { height:28px; max-width:min(260px, 60vw); padding:0 8px; border:1px solid var(--line); border-radius:8px; background-color:var(--bg); color:var(--fg); font:inherit; } #copts select { padding:0 26px 0 8px; background-position:right 8px center; } #copts .err { margin:0; }
+  footer textarea { flex:1; min-width:0; resize:none; border:0; background:none; box-shadow:none !important; max-height:200px; padding:8px 10px; }
   footer button { border-radius:12px; }
 
   .cn { border:1px solid var(--line); border-radius:14px; background:var(--card); padding:16px; margin:0 0 14px; box-shadow:var(--shadow); }
@@ -528,6 +530,7 @@
     <div id="tgtwrap" class="tgtwrap" hidden><button id="target" class="tgt" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Project for the new chat"><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2c0-.9.7-1.6 1.6-1.6h3.3l1.7 2h6.8c.9 0 1.6.7 1.6 1.6v6c0 .9-.7 1.6-1.6 1.6H4.1c-.9 0-1.6-.7-1.6-1.6z"/></svg><span id="tgttx"></span><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="tgtpop" class="tgtpop" hidden><div class="tgtsearch" hidden><input id="tgtq" placeholder="Filter projects" aria-label="Filter projects" autocomplete="off" spellcheck="false"></div><div id="tgtlist" class="tgtlist" role="listbox" tabindex="-1" aria-label="Projects"></div><div id="tgthint" class="tgthint" hidden></div></div></div>
     <textarea id="input" rows="1" placeholder="Message the agent" title="Enter sends, Shift+Enter starts a new line"></textarea>
     <button id="send" class="primary">Send</button><button id="nudge" hidden title="Poke the agent if it looks stuck">Nudge</button><button id="stop" hidden>Stop</button><button id="reset" hidden title="Clears this chat on the hub if it is stuck. The agent is not told to stop.">Reset</button>
+    <div id="copts" role="group" aria-label="Options for this chat" hidden></div>
   </div>
   <div id="fab">
   <div id="fabcard" role="dialog" aria-label="New chat" hidden>
@@ -954,7 +957,7 @@ function newChat(projectId) {
   }
   bar.append(seg);
   const cards = el('div', 'cards'); cards.id = 'homecards'; hero.append(bar);
-  hero.append(cards); $('msgs').append(hero); drawHome(); $('input').focus();
+  hero.append(cards); $('msgs').append(hero); drawHome(); loadChatOpts(); $('input').focus();
 }
 // ---- home: one card per agent (state, last activity, today's numbers) and a board of the same cards ----
 // The home view is one choice, remembered in the browser: cards | board | timeline. The old Board checkbox ('homeBoard') becomes the Board tab once.
@@ -968,7 +971,7 @@ const homeState = (o) => reach[o.agentId] && reach[o.agentId].ok === false ? 'un
 function markPicked() { // the agent the next message starts a chat with keeps its highlight once the pointer moves away (card 24)
   for (const c of document.querySelectorAll('#homecards .hc')) { const on = c.dataset.agent === $('agent').value; c.classList.toggle('sel', on); c.querySelector('.hcpick')?.setAttribute('aria-pressed', String(on)); }
 }
-function startChatWith(id) { $('agent').value = id; syncAgIcon(); markPicked(); $('input').focus(); }
+function startChatWith(id) { $('agent').value = id; syncAgIcon(); markPicked(); loadChatOpts(); $('input').focus(); }
 function homeCard(o, compact) {
   const a = agents.find((x) => x.id === o.agentId); if (!a) return null;
   const st = homeState(o), c = el('div', 'card hc ' + st); c.dataset.agent = a.id;
@@ -1042,7 +1045,7 @@ function paintTimeline() {
 function openThread(t) {
   history.replaceState(null, '', '#t=' + t.id);
   threadId = t.id; threadAgent = t.agentId; clearLog(t.agentId);
-  $('title').textContent = t.title; $('sub').textContent = agentName(t.agentId); setView('chat'); syncMove(t); markActive(); follow(t.id, t.agentId); armSync();
+  $('title').textContent = t.title; $('sub').textContent = agentName(t.agentId); setView('chat'); syncMove(t); markActive(); follow(t.id, t.agentId); armSync(); loadChatOpts();
 }
 function markActive() { for (const b of document.querySelectorAll('.th')) b.classList.toggle('on', b.dataset.id === threadId); }
 const patchThread = (id, projectId, via) => api(`/api/threads/${id}`, { method: 'PATCH', body: JSON.stringify({ projectId, ...(via ? { via } : {}) }) });
@@ -1393,7 +1396,7 @@ $('syncundo').onclick = async () => {
   showSync(r.ok ? 'Undone: those messages are hidden here and will not come back.' : 'Nothing to undo.');
   if (r.ok) { const t = threadList.find((x) => x.id === id); if (t) openThread(t); }
 };
-$('syncfresh').onclick = () => { const a = threadAgent, p = threadList.find((x) => x.id === threadId)?.projectId; newChat(p || undefined); if (a) { $('agent').value = a; } };
+$('syncfresh').onclick = () => { const a = threadAgent, p = threadList.find((x) => x.id === threadId)?.projectId; newChat(p || undefined); if (a) { $('agent').value = a; loadChatOpts(); } };
 
 // ---- version and updates: the running version, and one quiet line when a newer release is known (docs/OPERATIONS.md, Updates) ----
 async function loadVersion() {
@@ -1845,12 +1848,7 @@ async function settingsForm(c, onSaved) {
         entry.append(inp, ok, cancel); line.append(st, replace, remove); ctl.append(line, entry);
         if (f.scope === 'user') help = (help ? help + ' ' : '') + 'Each user will set their own once there are accounts.';
       } else {
-        let inp;
-        if (f.type === 'boolean') { inp = el('input'); inp.type = 'checkbox'; inp.checked = f.value === true; }
-        else if (f.enum) { inp = el('select'); for (const o of f.enum) inp.append(new Option(String(o), String(o))); inp.value = String(f.value ?? ''); }
-        else { inp = el('input'); inp.type = f.type === 'number' ? 'number' : 'text'; if (f.type === 'number') inp.min = '0'; inp.autocomplete = 'off'; inp.spellcheck = false;
-          inp.value = f.type === 'array' ? (f.value || []).join(', ') : f.value == null ? '' : String(f.value); if (/url$/i.test(f.name)) inp.inputMode = 'url'; if (f.default !== undefined) inp.placeholder = String(f.default); }
-        inp.id = id; inp.setAttribute('aria-describedby', helpId); inputs.set(f.name, { inp, f, initial: f.type === 'boolean' ? f.value === true : inp.value });
+        const inp = fieldInput(f); inp.id = id; inp.setAttribute('aria-describedby', helpId); inputs.set(f.name, { inp, f, initial: f.type === 'boolean' ? f.value === true : inp.value });
         const reset = el('button', 'ghost mini', f.source === 'saved' ? 'Reset' : ''); reset.type = 'button'; reset.hidden = f.source !== 'saved'; reset.title = 'Remove your edit: config.json or the default applies again'; reset.setAttribute('aria-label', `Reset ${f.label}`);
         reset.onclick = async () => { const { r: r2, j } = await put(`/api/agents/${c.id}/settings`, 'PUT', { options: { [f.name]: null } }); if (!r2.ok) { err.textContent = j.error || 'Could not reset'; return; } onSaved(); await draw(`${f.label} reset`); };
         line.append(inp, el('span', 'ssrc', SRC[f.source] || ''), reset); ctl.append(line);
@@ -1861,7 +1859,7 @@ async function settingsForm(c, onSaved) {
     }
     if (v.other.length) form.append(el('div', 'sother', `Also set in config.json, edited there: ${v.other.join(', ')}`));
     const bar = el('div', 'sbar'), save = el('button', 'primary', 'Save settings'); save.type = 'button';
-    const value = ({ inp, f }) => f.type === 'boolean' ? inp.checked : f.type === 'number' ? (inp.value.trim() === '' ? null : Number(inp.value)) : f.type === 'array' ? inp.value.split(',').map((x) => x.trim()).filter(Boolean) : inp.value;
+    const value = ({ inp, f }) => fieldValue(f, inp);
     save.onclick = async () => {
       for (const e of errs.values()) e.textContent = '';
       const options = {}; for (const [name, it] of inputs) { const cur = it.f.type === 'boolean' ? it.inp.checked : it.inp.value; if (cur !== it.initial) options[name] = value(it); }
@@ -1875,6 +1873,48 @@ async function settingsForm(c, onSaved) {
   }
   await draw();
   return form;
+}
+/** The control for one non-secret field of a schema, with its value in it: the settings form and the per-chat options both draw with it. `none` adds an empty first choice with that text. */
+function fieldInput(f, none) {
+  let inp;
+  if (f.type === 'boolean') { inp = el('input'); inp.type = 'checkbox'; inp.checked = f.value === true; }
+  else if (f.enum) { inp = el('select'); if (none !== undefined) inp.append(new Option(none, '')); for (const o of f.enum) inp.append(new Option(String(o), String(o))); inp.value = String(f.value ?? ''); }
+  else { inp = el('input'); inp.type = f.type === 'number' ? 'number' : 'text'; if (f.type === 'number') inp.min = '0'; inp.autocomplete = 'off'; inp.spellcheck = false;
+    inp.value = f.type === 'array' ? (f.value || []).join(', ') : f.value == null ? '' : String(f.value); if (/url$/i.test(f.name)) inp.inputMode = 'url'; if (f.default != null) inp.placeholder = String(f.default); }
+  return inp;
+}
+/** What a control holds, as the server wants it. */
+function fieldValue(f, inp) { return f.type === 'boolean' ? inp.checked : f.type === 'number' ? (inp.value.trim() === '' ? null : Number(inp.value)) : f.type === 'array' ? inp.value.split(',').map((x) => x.trim()).filter(Boolean) : inp.value; }
+
+/**
+ * The options of this chat (the model, for example), under the message box. The agent's connector declares them and the server sends the fields;
+ * the page knows no option by name. An agent without any shows nothing. A change counts from the next message on. A new chat keeps its choices
+ * here until the first message creates it.
+ */
+let chatOpts = {}, chatOptsSeq = 0;
+async function loadChatOpts() {
+  const box = $('copts'), id = threadId, agent = id ? threadAgent : $('agent').value, seq = ++chatOptsSeq;
+  chatOpts = {}; box.hidden = true; box.replaceChildren(); if (!agent) return;
+  const r = await api(id ? `/api/threads/${id}/options` : `/api/agents/${agent}/chat-options`).catch(() => undefined);
+  const v = r?.ok ? await r.json().catch(() => undefined) : undefined;
+  if (seq !== chatOptsSeq || !v?.fields?.length) return; // another chat or agent was opened meanwhile, or there is nothing to choose
+  const err = el('span', 'err'); err.setAttribute('role', 'alert');
+  for (const f of v.fields) {
+    const own = f.enum && f.default != null && f.enum.includes(f.default); // the agent's own value is one of the choices: preselect it, so the menu holds nothing but the names
+    if (f.enum && f.value != null && !f.enum.includes(f.value)) f.enum = [f.value, ...f.enum]; // chosen earlier and no longer offered: still shown, the next reply says so
+    const inp = fieldInput((own || f.type === 'boolean') && f.value == null ? { ...f, value: f.default } : f, own ? undefined : 'Agent decides'), label = el('label'); inp.title = f.help || '';
+    label.append(el('span', '', f.label), inp); box.append(label);
+    let last = f.type === 'boolean' ? inp.checked : inp.value;
+    inp.onchange = async () => {
+      const raw = fieldValue(f, inp), val = raw === '' || (own && raw === String(f.default)) || (Array.isArray(raw) && !raw.length) ? null : f.enum && f.type === 'number' ? Number(raw) : raw; err.textContent = '';
+      if (!id) { if (val === null) delete chatOpts[f.name]; else chatOpts[f.name] = val; return; }
+      inp.disabled = true; const r2 = await api(`/api/threads/${id}/options`, { method: 'PUT', body: JSON.stringify({ options: { [f.name]: val } }) }).catch(() => undefined); inp.disabled = false;
+      if (r2?.ok) { last = f.type === 'boolean' ? inp.checked : inp.value; return; }
+      if (f.type === 'boolean') inp.checked = last; else inp.value = last; // not saved: show what is in force
+      err.textContent = (await r2?.json().catch(() => ({})))?.error || 'Could not save';
+    };
+  }
+  box.append(err); box.hidden = false;
 }
 
 async function renderConnectors() {
@@ -1937,7 +1977,7 @@ async function renderConnectors() {
       hd.querySelector('.sp')?.append(' ', rm);
     }
     if (mode !== 'managed' && c.enabledSource === 'ui') { const rs = el('button', 'ghost', 'Reset to config'); rs.type = 'button'; rs.title = 'Use the on or off value from the config file'; rs.onclick = () => setEnabled('DELETE'); hd.querySelector('.sp')?.append(' ', rs); }
-    const toggle = async (open) => { if (open) { connOpen.add(c.id); ed.setAttribute('aria-expanded', 'true'); ed.textContent = 'Close settings'; panel.replaceChildren(el('div', 'sub', 'Loading…')); panel.replaceChildren(await settingsForm(c, async () => { try { const all = await (await api('/api/connectors')).json(); const cur = all.find((x) => x.id === c.id); if (cur) fillKv(cur); } catch { /* the table refreshes on the next open */ } check(); })); } else { connOpen.delete(c.id); ed.setAttribute('aria-expanded', 'false'); ed.textContent = 'Settings'; panel.replaceChildren(); } };
+    const toggle = async (open) => { if (open) { connOpen.add(c.id); ed.setAttribute('aria-expanded', 'true'); ed.textContent = 'Close settings'; panel.replaceChildren(el('div', 'sub', 'Loading…')); panel.replaceChildren(await settingsForm(c, async () => { try { const all = await (await api('/api/connectors')).json(); const cur = all.find((x) => x.id === c.id); if (cur) fillKv(cur); } catch { /* the table refreshes on the next open */ } check(); if (c.id === (threadId ? threadAgent : $('agent').value)) loadChatOpts(); })); } else { connOpen.delete(c.id); ed.setAttribute('aria-expanded', 'false'); ed.textContent = 'Settings'; panel.replaceChildren(); } };
     ed.onclick = () => toggle(!connOpen.has(c.id)); if (connOpen.has(c.id)) toggle(true);
     const check = async () => { badge.className = 'badge'; badge.textContent = 'checking…';
       try { const x = await (await api(`/api/connectors/${c.id}/check`)).json();
@@ -1971,12 +2011,12 @@ async function send() {
   const message = $('input').value.trim(); if (!message || runOpen) return;
   $('input').value = ''; autosize();
   const fresh = !threadId; if (fresh) remember();
-  const r = await api('/api/runs', { method: 'POST', body: JSON.stringify({ agentId: fresh ? $('agent').value : threadAgent, threadId, message, projectId: fresh ? ($('proj').value || null) : undefined }) });
+  const r = await api('/api/runs', { method: 'POST', body: JSON.stringify({ agentId: fresh ? $('agent').value : threadAgent, threadId, message, projectId: fresh ? ($('proj').value || null) : undefined, ...(fresh && Object.keys(chatOpts).length ? { chatOptions: chatOpts } : {}) }) });
   if (r.status === 401) return showLogin('Session ended, sign in again');
   const out = await r.json();
   if (!r.ok) return $('msgs').append(el('div', 'err', out.error));
   if (fresh) {
-    threadAgent = $('agent').value; clearLog(threadAgent); threadId = out.threadId; setView('chat'); follow(threadId, threadAgent); armSync(); // the New chat button appears with the first message
+    threadAgent = $('agent').value; clearLog(threadAgent); threadId = out.threadId; setView('chat'); follow(threadId, threadAgent); armSync(); loadChatOpts(); // the New chat button appears with the first message
     await refreshThreads(); const t = threadList.find((x) => x.id === threadId);
     if (t) { $('title').textContent = t.title; $('sub').textContent = agentName(t.agentId); setView('chat'); syncMove(t); }
   }
@@ -2078,6 +2118,7 @@ $('tgtpop').addEventListener('keydown', (e) => {
 $('target').addEventListener('keydown', (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); if (!tgtOpen()) openTgt(); } });
 document.addEventListener('pointerdown', (e) => { if (tgtOpen() && !$('tgtwrap').contains(e.target)) closeTgt(); });
 $('proj').addEventListener('change', drawTarget);
+$('agent').addEventListener('change', () => { if (!threadId) loadChatOpts(); });
 const remember = () => { store.set('lastAgent', $('agent').value); store.set('lastProj', $('proj').value); };
 let fabTimer = 0;
 const syncAgIcon = () => { if ($('agent').value) $('agIcon').replaceChildren(avatar($('agent').value)); };

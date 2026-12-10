@@ -121,7 +121,7 @@ test('the settings of an agent: the form data, an edit that applies at once and 
   try {
     const g = await h.call('GET', '/api/agents/oa/settings');
     assert.equal(g.status, 200); assert.equal(g.json.schema, true);
-    const names = g.json.fields.map((f: any) => f.name); assert.deepEqual(names, ['baseUrl', 'model', 'apiKey', 'streamUsage']);
+    const names = g.json.fields.map((f: any) => f.name); assert.deepEqual(names, ['baseUrl', 'model', 'chatModels', 'apiKey', 'streamUsage']);
     assert.deepEqual(g.json.other, ['headers'], 'an option the schema does not list is named, not shown');
     assert.ok(!g.text.includes('x-extra') && !g.text.includes('"v"'));
     assert.equal(g.json.fields.find((f: any) => f.name === 'baseUrl').source, 'config');

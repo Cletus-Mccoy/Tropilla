@@ -15,6 +15,7 @@ export const BUILTIN_SCHEMAS: Record<string, ConfigSchema> = {
     properties: {
       baseUrl: url('Base URL', 'The OpenAI-compatible endpoint including /v1, for example http://host:8000/v1.'),
       model: { type: 'string', 'x-label': 'Model', 'x-help': 'The model name sent with each request. Defaults to the agent id.' },
+      chatModels: { type: 'array', 'x-label': 'Models to choose from', 'x-help': 'Optional, comma-separated: model names the endpoint serves. Each chat can then pick one; the model above stays the default.' },
       apiKey: { type: 'string', 'x-secret': true, 'x-label': 'API key', 'x-help': 'Sent as a Bearer token. Stored encrypted when set here.' },
       streamUsage: { type: 'boolean', 'x-label': 'Ask for exact token usage', 'x-help': 'Adds stream_options to the request. Turn it on only if the server accepts it; the usage numbers are then exact instead of estimated.' },
     },
@@ -67,6 +68,7 @@ export const BUILTIN_SCHEMAS: Record<string, ConfigSchema> = {
     properties: {
       apiKey: { type: 'string', 'x-secret': true, 'x-scope': 'user', 'x-label': 'Anthropic API key', 'x-help': 'Your own API key from the Anthropic Console (a Claude subscription login cannot be used here). Stored encrypted when set here; or name an environment variable in config.json with apiKeyEnv.' },
       model: { type: 'string', 'x-label': 'Model', 'x-help': 'The model id, for example claude-sonnet-5-5, claude-opus-5-5 or claude-haiku-5-5 (see the model list in the Anthropic docs).', default: 'claude-sonnet-5-5' },
+      chatModels: { type: 'array', 'x-label': 'Models to choose from', 'x-help': 'Optional, comma-separated: model ids a chat can pick from; the model above stays the default.' },
       maxTokens: { type: 'number', 'x-label': 'Longest answer (tokens)', 'x-help': 'The most the model may write in one answer. Default 8192.', default: 8192 },
       system: { type: 'string', 'x-label': 'System prompt', 'x-help': 'Optional instructions sent with every request.' },
       thinkingBudget: { type: 'number', 'x-label': 'Thinking budget (tokens)', 'x-help': '0 turns extended thinking off. Otherwise at least 1024 and below the longest answer; the thinking shows in the Thinking block. Models that no longer take a fixed budget get adaptive thinking instead, with the effort derived from this number.', default: 0 },
@@ -83,6 +85,7 @@ export const BUILTIN_SCHEMAS: Record<string, ConfigSchema> = {
       runnerToken: { type: 'string', 'x-secret': true, 'x-label': 'Runner token', 'x-help': 'Manual runner only: the runner\'s RUNNER_TOKEN. Stored encrypted when set here. A managed runner\'s token is set for you.' },
       preset: { type: 'string', enum: ['codex', 'qwen-code', 'opencode', 'claude-code'], 'x-label': 'Agent', 'x-help': 'Which command-line agent the runner starts.' },
       model: { type: 'string', 'x-label': 'Model', 'x-help': 'A model name your gateway serves, for example chat or free-chat.' },
+      chatModels: { type: 'array', 'x-label': 'Models to choose from', 'x-help': 'Optional, comma-separated: model names a chat can pick from; the model above stays the default. The gateway key must be allowed to use each of them.' },
       gatewayUrl: url('Model gateway URL', 'The OpenAI-compatible endpoint the agent talks to, including /v1 (a LiteLLM gateway works). Codex needs it to offer /v1/responses.'),
       apiKey: { type: 'string', 'x-secret': true, 'x-scope': 'user', 'x-label': 'Gateway API key', 'x-help': 'The key for the model gateway, handed to the agent for the run only. Stored encrypted when set here.' },
       project: { type: 'string', 'x-label': 'Workspace folder', 'x-help': 'The folder name (letters, digits, dot, dash, underscore) below your workspace where the agent works. Default "default".', default: 'default' },
@@ -95,4 +98,17 @@ export const BUILTIN_SCHEMAS: Record<string, ConfigSchema> = {
       delayMs: { type: 'number', 'x-label': 'Delay between chunks (ms)', 'x-help': 'How fast the canned answers stream. Default 18.', default: 18 },
     },
   },
+};
+
+/**
+ * What a user can set per chat (a connector's `chatConfig`). The values of these fields come from the agent or its options at runtime
+ * (`chatChoices`); a connector type that is not listed has nothing to choose per chat, and its chats show no control.
+ */
+const chatModel: ConfigSchema = { type: 'object', properties: { model: { type: 'string', 'x-label': 'Model', 'x-help': 'The model that answers in this chat. It can change halfway; the next message uses it.' } } };
+export const BUILTIN_CHAT_SCHEMAS: Record<string, ConfigSchema> = {
+  'openai-compat': chatModel,
+  hermes: chatModel,
+  claude: chatModel,
+  cli: chatModel,
+  'agent-zero': { type: 'object', properties: { preset: { type: 'string', 'x-label': 'Model preset', 'x-help': 'The Agent Zero model preset this chat uses. It can change halfway; the next message uses it.' } } },
 };

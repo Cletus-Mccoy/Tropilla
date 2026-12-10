@@ -90,6 +90,21 @@ export default {
 
 Settings → Connectors → *Settings* draws one control per field of the `config` schema, so a connector with a schema needs no UI code: `x-label` and `x-help` become the label and the help text, `enum` becomes a choice, `default` the placeholder and the value shown when nothing is set, `required` the asterisk and a refusal to save an empty value. A field with `x-secret` is a **credential** and is write-only: the form shows whether it is set and where from, never the value; the value you type goes to the encrypted store and your connector reads it with `ctx.secret(name)`. A credential can have any name (`accessKey`, `token`), as long as the schema declares it `x-secret`. Edits to the other fields are saved as an overlay on `config.json` (which the hub never rewrites) and the connector is created again with the new `ctx.options`: **throw from `create` with a plain sentence when an option combination is not supported** and the form shows it and keeps the old settings. Options your schema does not list stay in `config.json`.
 
+### Options per chat
+
+Some options make sense per conversation, the model above all. Declare them in the manifest as `chatConfig`, the same schema subset as `config`, without `required` and without `x-secret` (both are refused: a chat must work without any choice, and chat options are readable):
+
+```json
+"chatConfig": { "type": "object", "properties": { "model": { "type": "string", "x-label": "Model" } } }
+```
+
+The hub draws the fields under the message box, checks and stores the values with the chat, and passes them to `run` as `chatOptions`. The agent's own options stay the default.
+
+- **`chatChoices(field, signal)`** (optional, on the connector) returns the values a field can have right now, when only the agent knows them. `undefined`: the schema says it all; an empty array: nothing to choose, so the field is not shown; throw when you cannot find out.
+- In `run`, `chatOptions.model` is the chosen value, **missing** when the chat never had one, and **`null`** when it went back to the default. Treat missing and `null` alike, unless your agent remembers the choice itself: then `null` means undo it.
+- The choice may have disappeared since. Never fall back silently: say so with an `ACTIVITY` event, or throw with a plain sentence.
+- When a choice changed the model, yield `{ type: 'CUSTOM', name: 'model', value: '<name>' }`, so the stats record the right one.
+
 ## 4. Rules
 
 - Do not emit `RUN_STARTED` / `RUN_FINISHED`; throw to fail (the hub emits `RUN_ERROR`).

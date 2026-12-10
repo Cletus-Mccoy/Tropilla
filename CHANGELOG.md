@@ -2,6 +2,12 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- Options per chat, first used for the model: a small choice under the message box, remembered with the chat. The agent's own setting stays the default, a chat without a choice behaves as before, and nothing shows when there is nothing to choose. OpenAI-compatible, Claude and command-line agents offer the names in the new option `chatModels`; Hermes offers its own model routes; Agent Zero its model presets. A choice that is no longer available never fails silently: the chat says what was used instead, or the run stops with the reason.
+- The stats record the model the connector reports for a run, which can now differ from the agent's setting.
+- Connector API: an optional `chatConfig` in the manifest and an optional `chatChoices` in the connector (docs/WRITING-A-CONNECTOR.md "Options per chat"). Existing connectors need no change.
+
 ## 0.16.0
 
 - Agents can be switched on and off in Settings, without a restart (card 28, docs/AGENT-LIFECYCLE-DESIGN.md). The config may start an agent off with `"enabled": false`; the switch overrides it and Reset to config removes the override. Switching an agent off stops its running reply and keeps its chats.

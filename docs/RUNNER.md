@@ -11,7 +11,7 @@ browser ── hub (read-only container, no CLIs) ── HTTP + token ──> ru
 
 ## What works with which model
 
-All three agents talk to **any OpenAI-compatible gateway** (a LiteLLM proxy, vLLM, OpenRouter), so you can test and use them **without a vendor subscription**: point `gatewayUrl` at your gateway and `model` at a model it serves. Nothing in the hub or the runner calls OpenAI, Alibaba or anyone else; what you are billed for is whatever sits behind your gateway.
+All three agents talk to **any OpenAI-compatible gateway** (a LiteLLM proxy, vLLM, OpenRouter), so you can test and use them **without a vendor subscription**: point `gatewayUrl` at your gateway and `model` at a model it serves. Nothing in the hub or the runner calls OpenAI, Alibaba or anyone else; what you are billed for is whatever sits behind your gateway. With `chatModels` on the agent, people pick a model per chat; a gateway key limited to certain models must allow every name in that list.
 
 | Agent | Preset | What the gateway must offer | Session resume | Output the hub reads |
 | --- | --- | --- | --- | --- |

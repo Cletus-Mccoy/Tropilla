@@ -2,7 +2,7 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
-## Unreleased
+## 0.16.0
 
 - Agents can be switched on and off in Settings, without a restart (card 28, docs/AGENT-LIFECYCLE-DESIGN.md). The config may start an agent off with `"enabled": false`; the switch overrides it and Reset to config removes the override. Switching an agent off stops its running reply and keeps its chats.
 - One broken agent no longer stops the hub: an unknown connector type, a module that fails to load or options a connector refuses put that agent in an error state, shown with the reason in Settings, and the other agents work. **Behaviour change:** a config with such an agent used to refuse to start.

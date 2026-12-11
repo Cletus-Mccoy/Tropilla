@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Tropilla</title>
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16.png">
@@ -24,6 +24,7 @@
   } }
   * { box-sizing:border-box; }
   html,body { height:100%; overflow-x:hidden; }
+  body { height:var(--app-h, 100%); } /* --app-h: the part of the screen the on-screen keyboard leaves, set while it is open */
   body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; display:flex; -webkit-font-smoothing:antialiased; }
   select, button, textarea, input { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 12px; outline:none; }
   select:focus, textarea:focus, input:focus, button:focus-visible { border-color:var(--acc); box-shadow:0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent); }
@@ -2082,6 +2083,18 @@ function fab(open) {
 }
 $('fabcard').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) { e.preventDefault(); $('new').click(); } };
 if (typeof ResizeObserver === 'function') new ResizeObserver(() => document.documentElement.style.setProperty('--foot-h', $('foot').offsetHeight + 'px')).observe($('foot'));
+(() => { // the message box moves up with the on-screen keyboard (card 23). Browsers that honour interactive-widget=resizes-content
+  // (Chrome, Firefox on Android) shrink the page themselves and this does nothing; Safari on iOS only shrinks the visual viewport,
+  // so the page is fitted to it while the keyboard is open.
+  const vv = window.visualViewport; if (!vv) return;
+  const root = document.documentElement;
+  const fit = () => {
+    const kb = vv.scale < 1.01 && root.clientHeight - vv.height > 100; // zooming in also shrinks the visual viewport: that is not a keyboard
+    if (kb) { root.style.setProperty('--app-h', Math.round(vv.height) + 'px'); if (vv.offsetTop > 0) window.scrollTo(0, 0); }
+    else root.style.removeProperty('--app-h');
+  };
+  vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit);
+})();
 $('fabbtn').onclick = () => fab($('fabcard').hidden);
 $('agent').onchange = () => { remember(); syncAgIcon(); markPicked(); }; $('proj').onchange = remember;
 document.addEventListener('pointerdown', (e) => { if (!$('fabcard').hidden && !$('fab').contains(e.target)) fab(false); });

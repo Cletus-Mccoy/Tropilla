@@ -21,10 +21,10 @@ const notes = (ev: HubEventBody[]) => ev.filter((e) => e.type === 'ACTIVITY').ma
 
 /** An OpenAI-compatible server that records each request's model; with `models` it also answers /v1/models the way Hermes does. */
 async function chatServer(models?: { id: string; parent: string | null }[]) {
-  const s = { asked: [] as string[], models, modelsStatus: 200 };
+  const s = { asked: [] as string[], models, modelsStatus: 200, listed: 0 };
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
-    if (req.url === '/v1/models' && s.models) { res.writeHead(s.modelsStatus, { 'content-type': 'application/json' }); return void res.end(JSON.stringify({ object: 'list', data: s.models })); }
+    if (req.url === '/v1/models' && s.models) { s.listed++; res.writeHead(s.modelsStatus, { 'content-type': 'application/json' }); return void res.end(JSON.stringify({ object: 'list', data: s.models })); }
     if (req.url !== '/v1/chat/completions') return void res.writeHead(404).end();
     s.asked.push(JSON.parse(raw).model);
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -36,7 +36,7 @@ async function chatServer(models?: { id: string; parent: string | null }[]) {
 
 /** Agent Zero's preset API (its _model_config plugin): contexts exist once created, and an override sits on the context. */
 async function presetA0(presets = ['Default', 'Fast']) {
-  const s = { contexts: new Map<string, string | null>(), writes: [] as string[], allowed: true, logs: [] as object[], autoCreate: true };
+  const s = { contexts: new Map<string, string | null>(), writes: [] as string[], allowed: true, logs: [] as object[], autoCreate: true, failMessage: false };
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
     const send = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
@@ -54,6 +54,8 @@ async function presetA0(presets = ['Default', 'Fast']) {
       return send(200, { ok: true });
     }
     if (req.url === '/api/chat_create') { s.contexts.set(b.new_context, null); s.writes.push('create'); return send(200, { ok: true }); }
+    if (req.url === '/api/chat_remove') { s.contexts.delete(b.context); s.writes.push('remove'); return send(200, { message: 'Context removed.' }); }
+    if (req.url === '/api/message_async' && s.failMessage) return send(500, 'busy');
     if (req.url === '/api/pause' && s.autoCreate && !s.contexts.has(b.context)) s.contexts.set(b.context, null);
     if (req.url === '/api/message_async') { s.writes.push('message'); s.logs.push({ no: s.logs.length, type: 'user', content: b.text }, { no: s.logs.length + 1, type: 'response', content: 'ok', kvps: { finished: true } }); }
     send(200, { ok: true, logs: s.logs, active: false, paused: false });
@@ -108,7 +110,7 @@ test('claude and cli send the chosen model in their own request', async () => {
 test('hermes: the choices are its model routes; a route it does not have is never sent, because Hermes would silently use its default', async () => {
   const api = await chatServer([{ id: 'hermes-agent', parent: null }, { id: 'big', parent: 'hermes-agent' }, { id: 'small', parent: 'hermes-agent' }]);
   try {
-    const c = make('hermes', { baseUrl: api.baseUrl, model: 'hermes-agent' });
+    const c = make('hermes', { baseUrl: api.baseUrl, model: 'hermes-agent', routesCacheSeconds: 0 });
     assert.deepEqual(await c.chatChoices!('model'), ['big', 'small'], 'the routes, without the agent itself');
     assert.equal(used(await collect(c.run(input({ model: 'small' })))), 'small');
     api.s.models = [{ id: 'hermes-agent', parent: null }];
@@ -118,6 +120,31 @@ test('hermes: the choices are its model routes; a route it does not have is neve
     assert.match(notes(await collect(c.run(input({ model: 'small' }))))[0]!, /did not say which models/);
     assert.deepEqual(api.s.asked, ['small', 'hermes-agent', 'hermes-agent']);
   } finally { api.close(); }
+});
+
+test('hermes: the routes are kept for a while, so a chat with a choice does not ask Hermes for them on every message', async () => {
+  const api = await chatServer([{ id: 'hermes-agent', parent: null }, { id: 'big', parent: 'hermes-agent' }]);
+  try {
+    const c = make('hermes', { baseUrl: api.baseUrl, model: 'hermes-agent' });
+    assert.deepEqual(await c.chatChoices!('model'), ['big']);
+    api.s.models = [{ id: 'hermes-agent', parent: null }]; // removed in Hermes: still offered until the kept list is a minute old
+    assert.equal(used(await collect(c.run(input({ model: 'big' })))), 'big');
+    assert.equal(used(await collect(c.run(input({ model: 'big' })))), 'big');
+    assert.equal(api.s.listed, 1, 'one look at the routes for the menu and two messages');
+    assert.deepEqual(await make('hermes', { baseUrl: api.baseUrl, model: 'hermes-agent', routesCacheSeconds: 0 }).chatChoices!('model'), [], 'without the cache the change shows at once');
+  } finally { api.close(); }
+});
+
+test('agent-zero: a chat made only to carry its preset is removed again when the message cannot be sent', async () => {
+  const a0 = await presetA0();
+  try {
+    const c = make('agent-zero', a0.options); a0.s.autoCreate = false; a0.s.failMessage = true;
+    await assert.rejects(collect(c.run(input({ preset: 'Fast' }))));
+    assert.deepEqual(a0.s.writes.splice(0), ['create', 'Fast', 'remove']); assert.equal(a0.s.contexts.has('t1'), false, 'no empty chat left in Agent Zero');
+    a0.s.contexts.set('t1', null);
+    await assert.rejects(collect(c.run(input({ preset: 'Fast' }))));
+    assert.deepEqual(a0.s.writes.splice(0), ['Fast'], 'a chat Agent Zero already had is never removed');
+  } finally { a0.close(); }
 });
 
 test('agent-zero: the preset is set before the message, only when it differs; a change made in Agent Zero is reported; the default clears it', async () => {
@@ -179,7 +206,7 @@ test('the hub: a choice is checked, stored with the chat, passed to every run, r
 
 test('the hub: an agent that cannot be asked hides an unset option, keeps showing a set one, and refuses a change it cannot check', async () => {
   const api = await chatServer([{ id: 'hermes-agent', parent: null }, { id: 'small', parent: 'hermes-agent' }]), store = new Store(':memory:');
-  const h = await startHub(store, [{ id: 'he', type: 'hermes', options: { baseUrl: api.baseUrl, model: 'hermes-agent' } }]);
+  const h = await startHub(store, [{ id: 'he', type: 'hermes', options: { baseUrl: api.baseUrl, model: 'hermes-agent', routesCacheSeconds: 0 } }]);
   try {
     const { threadId: id } = (await h.call('POST', '/api/runs', { agentId: 'he', message: 'one', chatOptions: { model: 'small' } })).json; await h.idle(id);
     api.s.modelsStatus = 503;

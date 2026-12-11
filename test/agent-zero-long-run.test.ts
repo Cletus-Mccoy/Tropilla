@@ -35,7 +35,11 @@ test('a failed poll mid-run is retried instead of ending the run (card 21: fetch
   try {
     const c = agentZero({ id: 'a0', type: 'agent-zero', history: 'none', options: { baseUrl: a0.baseUrl, username: 'u', password: 'p', pollMs: 10, maxSeconds: 5 } });
     const run = drain(c.run(input('t3') as never));
-    await sleep(80);
+    // fail polls only once the run is in its poll loop (the poll before the message is not retried, by design): on a slow CI runner a fixed
+    // sleep was not always long enough
+    const inLoop = () => { const m = a0.s.calls.indexOf('message_async'); return m >= 0 && a0.s.calls.lastIndexOf('poll') > m; };
+    for (let i = 0; i < 500 && !inLoop(); i++) await sleep(10);
+    assert.ok(a0.s.calls.indexOf('message_async') >= 0, 'the message was sent');
     a0.failNext(3); // the next polls answer 502, like a proxy while A0 restarts
     await sleep(120);
     a0.s.logs.push({ no: a0.s.logs.length, type: 'response', content: 'survived', kvps: { finished: true } }); a0.s.active = false;

@@ -155,11 +155,7 @@ default presets. Start it with `docker compose --profile claude up -d --build`.
 
 - **Permissions:** `readonly` (default: read and search files in the workspace) or `none` (no tools). `workspace` and `full` are refused.
 - **Gateway URL:** `https://api.anthropic.com`, or a gateway that speaks the Anthropic Messages API (API keys only).
-- **API key:** an Anthropic API key from the Console. This is the supported way.
-- **Your own subscription:** the field also accepts the token printed by `claude setup-token`; it is passed to the unmodified Claude Code
-  binary and only ever sent to `https://api.anthropic.com`. Use it only for your own account on your own server, never for other users.
-  Anthropic's terms do not let a product offer subscription sign-in or route requests through other people's plans; read the current
-  terms and decide for yourself.
+- **API key:** an Anthropic API key from the Console.
 - The credential is in the environment of the run. Reading `/proc` is denied to the file tools, but treat the container as able to see it.
 
 Add the agent with `"runnerUrl": "http://runner-claude:8790"`, `"preset": "claude-code"`, `"model": "sonnet"`,

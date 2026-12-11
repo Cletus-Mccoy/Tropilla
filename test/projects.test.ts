@@ -133,3 +133,20 @@ test('threads report lastSeq and whether a run is active (for the status LED)', 
   assert.ok(after.lastSeq > during.lastSeq, 'finishing the run added events');
   server.closeAllConnections(); server.close(); slow.closeAllConnections(); slow.close();
 });
+
+test('chats are listed by latest activity, not by creation date (card 7)', () => {
+  const s = new Store(':memory:');
+  s.createThread('old', 'a', 'created first');
+  s.createThread('new', 'a', 'created later');
+  s.createThread('quiet', 'a', 'never used');
+  const db = (s as unknown as { db: DatabaseSync }).db;
+  db.prepare("UPDATE threads SET created_at=? WHERE id='old'").run(1000);
+  db.prepare("UPDATE threads SET created_at=? WHERE id='new'").run(2000);
+  db.prepare("UPDATE threads SET created_at=? WHERE id='quiet'").run(3000);
+  const say = (id: string, ts: number) =>
+    s.append({ type: 'USER_MESSAGE', text: 'hi', seq: s.nextSeq(id), threadId: id, runId: 'r', ts } as Parameters<Store['append']>[0]);
+  say('new', 2500);
+  say('old', 5000); // the oldest chat got a message last
+  assert.deepEqual(s.listThreads().map((t) => t.id), ['old', 'quiet', 'new']);
+  assert.equal(s.listThreads()[0]?.lastAt, 5000);
+});

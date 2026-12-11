@@ -1053,7 +1053,7 @@ function syncMove(t) { // header picker + new-chat picker follow the current dat
 }
 function threadBtn(t) {
   const b = el('button', 'th'); b.dataset.id = t.id; b.draggable = true;
-  const sm = el('small', '', `${agentName(t.agentId)} · ${new Date(t.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`);
+  const sm = el('small', '', `${agentName(t.agentId)} · ${new Date(t.lastAt || t.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`); // the list is sorted by latest activity
   if (t.projectSource === 'auto') { const a = el('span', 'autotag', 'auto'); a.title = 'The Wrangler sorted this chat here. Undo it in Projects, Organize.'; sm.append(' ', a); }
   const tt = el('div', 't'); tt.append(el('span', '', t.title), sm);
   const w = el('span', 'avw'); w.append(avatar(t.agentId), ledEl(ledState(t))); b.append(w, tt); b.onclick = () => openThread(t);

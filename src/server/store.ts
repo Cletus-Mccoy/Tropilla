@@ -661,8 +661,12 @@ export class Store {
     return r ? toThread(r) : undefined;
   }
 
+  /** Chats by latest activity (their newest event), newest first; a chat without events counts from its creation. */
   listThreads(): ThreadRow[] {
-    return this.db.prepare(`SELECT ${THREAD_COLS} FROM threads ORDER BY created_at DESC LIMIT 500`).all().map(toThread);
+    return this.db
+      .prepare(`SELECT ${THREAD_COLS} FROM threads ORDER BY MAX(lastAt, createdAt) DESC, createdAt DESC LIMIT 500`)
+      .all()
+      .map(toThread);
   }
 
   /** The newest run-level event of a chat: a RUN_STARTED with nothing after it is a run that never closed. */

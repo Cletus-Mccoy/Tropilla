@@ -39,7 +39,7 @@ test('the new-chat card folds on a click away and on Esc, starts on Enter, and r
   assert.match(html, /store\.set\('lastAgent', \$\('agent'\)\.value\); store\.set\('lastProj', \$\('proj'\)\.value\)/);
   assert.match(html, /store\.get\('lastAgent'\)/);
   assert.match(html, /store\.get\('lastProj'\)/);
-  assert.match(html, /\$\('agent'\)\.onchange = \(\) => \{ remember\(\); syncAgIcon\(\); \}/, 'the agent icon follows the choice');
+  assert.match(html, /\$\('agent'\)\.onchange = \(\) => \{ remember\(\); syncAgIcon\(\); markPicked\(\); \}/, 'the agent icon and the marked home card follow the choice');
   assert.match(html, /body\.nav #fab, body:not\(\.inchat\) #fab \{ display:none; \}/, 'hidden while the phone sidebar is open');
 });
 

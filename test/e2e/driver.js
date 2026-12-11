@@ -160,6 +160,16 @@
       await waitFor('the brand mark', () => document.querySelector('.brandmark')?.complete);
       await waitFor('the demo agent card', () => text($('msgs')).includes('Demo agent'));
     });
+    await step('a picked agent card stays marked after the pointer leaves it and the cards repaint (card 24)', async () => {
+      const card = await waitFor('the demo agent card', () => document.querySelector('#homecards .hc[data-agent]'));
+      card.querySelector('.hcpick').click();
+      document.body.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 1, clientY: 1 }));
+      await tick();
+      const now = () => document.querySelector(`#homecards .hc[data-agent="${card.dataset.agent}"]`);
+      if (!now().classList.contains('sel') || now().querySelector('.hcpick').getAttribute('aria-pressed') !== 'true') throw new Error('the picked card is not marked');
+      paintHome(); // the overview repaints every few seconds: the mark must survive it
+      if (!now().classList.contains('sel')) throw new Error('the mark was lost on a repaint');
+    });
     await step('starts a chat and streams the introduction', async () => {
       await newChat('hello there');
       await waitFor('the answer', () => text($('msgs')).includes('built-in demo agent'));

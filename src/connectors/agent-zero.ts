@@ -194,8 +194,9 @@ export function itemsAfterNewUserMessage(logs: LogItem[], usersBefore: number): 
  * Agent Zero over its web API (message_async + poll). Uses the hub thread id as the A0 context,
  * so A0 keeps its own memory per thread: set `history: "none"` on the agent.
  *
- * options: baseUrl, username | usernameEnv, password | passwordEnv, pollMs (700), maxSeconds (900),
- * idleSeconds (3: A0 idle this long without a finish marker closes the run), notTakenSeconds (8)
+ * options: baseUrl, username | usernameEnv, password | passwordEnv, pollMs (700), maxSeconds (900: the longest SILENCE, a run is
+ * ended only when A0's log shows nothing new for this long, so a long task that keeps working is not cut off), idleSeconds (3: A0 idle
+ * this long without a finish marker closes the run), notTakenSeconds (8)
  */
 export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
   const o = agent.options;
@@ -241,15 +242,28 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
 
       const mapper = new A0LogMapper(input.runId);
       const started = Date.now();
+      // maxSeconds counts silence, not run length (card 21): every change in A0's log or progress line is a sign of life. A poll that
+      // fails (a dropped connection, A0 busy restarting) is tried again until the silence limit, instead of ending a long task at once.
+      let heard = started, seen = '', failed: unknown;
       // The run normally ends on A0's "finished" marker. When someone else finished or took over the turn (the owner typed into A0 itself),
       // that marker may never come: A0 then reports `active: false` while we still wait. A few idle polls in a row close the run.
       let idle = 0, idleSince = 0;
       while (!mapper.finished) {
         if (input.signal.aborted) throw new Error('cancelled'); // the hub then calls stop()
-        if (Date.now() - started > maxMs) throw new Error('agent-zero run timed out');
+        if (Date.now() - heard > maxMs) {
+          const why = failed ? `; the last poll failed: ${failed instanceof Error ? failed.message : String(failed)}` : '';
+          throw new Error(`agent-zero run timed out: nothing new from Agent Zero for ${Math.round(maxMs / 1000)} s${why}`);
+        }
         await new Promise((r) => setTimeout(r, pollMs));
-        const p = await session.call('poll', { context, log_from: 0 }, input.signal);
-        const logs = Array.isArray(p.logs) ? p.logs : [];
+        let p;
+        try { p = await session.call('poll', { context, log_from: 0 }, input.signal); failed = undefined; } catch (e) {
+          if (input.signal.aborted) throw new Error('cancelled');
+          failed = e; continue;
+        }
+        const logs: LogItem[] = Array.isArray(p.logs) ? p.logs : [];
+        let size = 0; for (const it of logs) size += (it.content?.length ?? 0) + (it.kvps ? JSON.stringify(it.kvps).length : 0); // items grow in place
+        const mark = `${logs.length}|${size}|${String(p.log_progress ?? '')}`;
+        if (mark !== seen) { seen = mark; heard = Date.now(); }
         yield* mapper.push(itemsAfterNewUserMessage(logs, usersBefore));
         if (mapper.finished) break;
         if (p.active === false && !p.paused) { if (!idle++) idleSince = Date.now(); } else idle = 0;

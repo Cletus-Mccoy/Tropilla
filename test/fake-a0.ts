@@ -7,7 +7,7 @@ type Item = { no: number; type: string; content: string; heading?: string; kvps?
  * another client, so no finish marker ever appears); 'ignore' drops the message; 'stuck' logs it and works forever.
  */
 export async function fakeA0(mode: 'normal' | 'taken' | 'ignore' | 'stuck' = 'normal') {
-  const s = { logs: [] as Item[], active: false, paused: false, mode, calls: [] as string[], answerMs: 40 };
+  const s = { logs: [] as Item[], active: false, paused: false, mode, calls: [] as string[], answerMs: 40, fail: 0 };
   const add = (type: string, content: string, kvps?: Record<string, unknown>) => { s.logs.push({ no: s.logs.length, type, content, ...(kvps ? { kvps } : {}), timestamp: Date.now() / 1000 }); };
   const server = createServer((req, res) => {
     let raw = ''; req.on('data', (c) => (raw += c));
@@ -16,6 +16,7 @@ export async function fakeA0(mode: 'normal' | 'taken' | 'ignore' | 'stuck' = 'no
       if (req.url === '/api/csrf_token') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ok: true, token: 'csrf' })); }
       const name = req.url?.match(/^\/api\/(\w+)$/)?.[1]; const body = raw ? JSON.parse(raw) : {};
       if (name) s.calls.push(name);
+      if (name === 'poll' && s.fail > 0) { s.fail--; res.writeHead(502); return res.end('bad gateway'); }
       if (name === 'message_async') {
         if (s.mode !== 'ignore') add('user', String(body.text));
         if (s.mode === 'normal') { s.active = true; setTimeout(() => { add('response', `answer to ${body.text}`, { finished: true }); s.active = false; }, s.answerMs); }
@@ -32,6 +33,8 @@ export async function fakeA0(mode: 'normal' | 'taken' | 'ignore' | 'stuck' = 'no
     s, baseUrl,
     /** The owner types into Agent Zero's own UI and A0 answers. */
     external(text: string, reply: string) { add('user', text); add('response', reply, { finished: true }); },
+    /** The next n polls fail with 502. */
+    failNext(n: number) { s.fail = n; },
     close: () => { server.closeAllConnections(); server.close(); },
   };
 }

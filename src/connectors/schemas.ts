@@ -36,7 +36,7 @@ export const BUILTIN_SCHEMAS: Record<string, ConfigSchema> = {
       username: { type: 'string', 'x-secret': true, 'x-label': 'Username', 'x-help': 'The web UI login. Stored encrypted when set here.' },
       password: { type: 'string', 'x-secret': true, 'x-label': 'Password', 'x-help': 'The web UI password. Stored encrypted when set here.' },
       pollMs: { type: 'number', 'x-label': 'Poll interval (ms)', 'x-help': 'How often the log is read while a run is open. Default 700.', default: 700 },
-      maxSeconds: { type: 'number', 'x-label': 'Longest run (seconds)', 'x-help': 'A run open longer than this is ended. Default 900.', default: 900 },
+      maxSeconds: { type: 'number', 'x-label': 'Longest silence (seconds)', 'x-help': 'A run whose Agent Zero log shows nothing new for this long is ended; a long run that keeps working is not. Default 900.', default: 900 },
       idleSeconds: { type: 'number', 'x-label': 'Idle before closing (seconds)', 'x-help': 'Agent Zero idle this long without a finish marker closes the run. Default 3.', default: 3 },
       notTakenSeconds: { type: 'number', 'x-label': 'Message not taken after (seconds)', 'x-help': 'Agent Zero idle and showing no new message this long means it did not take the message. Default 8.', default: 8 },
     },

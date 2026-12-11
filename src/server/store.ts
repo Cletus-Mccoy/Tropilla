@@ -96,6 +96,8 @@ export class Store {
     // Auto-title (0.6.8): who named a chat, the state last asked about, and an audit log of automatic renames.
     if (!cols.some((c) => c.name === 'title_source')) this.db.exec('ALTER TABLE threads ADD COLUMN title_source TEXT');
     if (!cols.some((c) => c.name === 'title_checked_seq')) this.db.exec('ALTER TABLE threads ADD COLUMN title_checked_seq INTEGER');
+    // Per-chat options: the connector's chatConfig values set for this chat, as JSON (NULL: none).
+    if (!cols.some((c) => c.name === 'chat_options')) this.db.exec('ALTER TABLE threads ADD COLUMN chat_options TEXT');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS title_changes (
         id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, thread_id TEXT NOT NULL, old_title TEXT NOT NULL, new_title TEXT NOT NULL, undone_at INTEGER);
@@ -659,6 +661,16 @@ export class Store {
   getThread(id: string): ThreadRow | undefined {
     const r = this.db.prepare(`SELECT ${THREAD_COLS} FROM threads WHERE id=?`).get(id);
     return r ? toThread(r) : undefined;
+  }
+
+  /** The options set for a chat; what they mean is the connector's business. */
+  chatOptions(threadId: string): Record<string, unknown> {
+    const r = this.db.prepare('SELECT chat_options AS o FROM threads WHERE id=?').get(threadId) as { o: string | null } | undefined;
+    try { const j = JSON.parse(r?.o ?? '{}'); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; }
+  }
+
+  setChatOptions(threadId: string, options: Record<string, unknown>): void {
+    this.db.prepare('UPDATE threads SET chat_options=? WHERE id=?').run(Object.keys(options).length ? JSON.stringify(options) : null, threadId);
   }
 
   /** Chats by latest activity (their newest event), newest first; a chat without events counts from its creation. */

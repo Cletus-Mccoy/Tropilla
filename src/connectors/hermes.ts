@@ -3,7 +3,7 @@ import { secret } from '../core/config.ts';
 import { guardedFetch } from '../core/netguard.ts';
 import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
-import { makeOpenaiCompat, type NamedEventHandler } from './openai-compat.ts';
+import { makeOpenaiCompat, type NamedEventHandler, type PickModel } from './openai-compat.ts';
 import { rowsToTurns, type TimedTurn } from './transcript-util.ts';
 
 /**
@@ -12,6 +12,11 @@ import { rowsToTurns, type TimedTurn } from './transcript-util.ts';
  * real capture (fixtures/hermes-tool-progress.jsonl). Reasoning arrives as reasoning_content.
  *
  * options: baseUrl (http://host:8642/v1), model ("hermes-agent"), apiKey | apiKeyEnv, session? (see below)
+ *
+ * Model per chat: Hermes honours a request's `model` only when it is one of its `model_routes` aliases, and silently answers on its default
+ * otherwise. `GET /v1/models` lists the aliases (entries with a `parent`), so that list is the choice, and a choice Hermes no longer lists is
+ * reported instead of sent. The stream itself does not say which model answered. The list is kept for `routesCacheSeconds` (60; 0 asks
+ * every time), so a chat with a choice does not cost one more request per message.
  *
  * Agent-held session (`session: true`, docs/SYNC.md): the hub thread id is the Hermes session id (`X-Hermes-Session-Id`, which the API
  * server never remaps), only the new message is sent, and `transcript()` reads `GET /api/sessions/{id}/messages` back so messages typed
@@ -82,9 +87,36 @@ export function failInterrupted(run: (input: RunInput) => AsyncIterable<HubEvent
 
 export const hermes: ConnectorFactory = (agent: AgentConfig): Connector => {
   const o = agent.options;
-  if (o.session !== true) { const base = makeOpenaiCompat(agent, hermesProgress); return { ...base, run: failInterrupted((i) => base.run(i)) }; }
   const root = String(o.baseUrl ?? '').replace(/\/$/, '').replace(/\/v1$/, '');
   const apiKey = secret(o, 'apiKey');
+  const own = String(o.model ?? agent.id);
+  /**
+   * The model routes of this Hermes: the names a request may ask for. Kept for a minute, so a chat with a choice does not cost one more
+   * request per message; a route removed from Hermes is gone from the menu and the run-time check within that minute.
+   */
+  const routesTtlMs = Math.max(0, Number(o.routesCacheSeconds ?? 60)) * 1000; // option routesCacheSeconds, 60 by default
+  let routesCache: { at: number; names: string[] } | undefined;
+  async function routes(signal?: AbortSignal): Promise<string[]> {
+    if (routesCache && Date.now() - routesCache.at < routesTtlMs) return routesCache.names;
+    const names = await fetchRoutes(signal);
+    routesCache = { at: Date.now(), names };
+    return names;
+  }
+  async function fetchRoutes(signal?: AbortSignal): Promise<string[]> {
+    const res = await guardedFetch(`${root}/v1/models`, { signal, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} });
+    if (!res.ok) { await res.body?.cancel(); throw new Error(`hermes models: ${res.status}`); }
+    const body = (await res.json()) as { data?: { id?: unknown; parent?: unknown }[] };
+    return (Array.isArray(body?.data) ? body.data : []).filter((m) => m && typeof m.id === 'string' && m.id && m.parent).map((m) => m.id as string);
+  }
+  const pickModel: PickModel = async (input) => {
+    const want = input.chatOptions?.model;
+    if (typeof want !== 'string' || !want) return { model: own };
+    let offered: string[];
+    try { offered = await routes(input.signal); } catch (e) { if (input.signal.aborted) throw e; return { model: own, note: `Hermes did not say which models it offers, so this reply uses its default instead of ${want}` }; }
+    return offered.includes(want) ? { model: want, chosen: want } : { model: own, note: `Hermes does not offer ${want} (no such model route): this reply uses its default model` };
+  };
+  const chatChoices = async (field: string, signal?: AbortSignal) => (field === 'model' ? routes(signal) : undefined);
+  if (o.session !== true) { const base = makeOpenaiCompat(agent, hermesProgress, undefined, pickModel); return { ...base, chatChoices, run: failInterrupted((i) => base.run(i)) }; }
   const pageSize = Math.max(1, Math.min(1000, Number(o.pageSize ?? 200)));
   const get = (threadId: string, signal?: AbortSignal, qs = '') =>
     guardedFetch(`${root}/api/sessions/${encodeURIComponent(threadId)}/messages${qs}`, { signal, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} });
@@ -108,9 +140,10 @@ export const hermes: ConnectorFactory = (agent: AgentConfig): Connector => {
       if (known.has(threadId)) return false;
       try { const missing = (await get(threadId, signal)).status === 404; known.add(threadId); return missing; } catch { return false; } // once per chat, then the session exists
     },
-  });
+  }, pickModel);
   return {
     ...base,
+    chatChoices,
     // After a turn, Hermes' own record of the reply carries its exact token count (`token_count` on the assistant row): report it as usage,
     // so the generation stats are exact for Hermes. A failure to read it never fails the run.
     async *run(input) {

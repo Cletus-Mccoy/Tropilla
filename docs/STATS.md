@@ -15,7 +15,7 @@ A "reply" here is one agent run: everything the agent produced between your mess
 | Number | Source |
 | --- | --- |
 | Duration, time to first output, tool calls, output size | Measured by the hub from the connector's event stream. Time to first output is the first text or reasoning delta; speed uses the generation phase only (duration minus time to first output). Output size counts text characters, not reasoning. |
-| Model | The `model` option of the agent's config (what the hub asked for). |
+| Model | The model the connector reports for the run (a choice made for the chat); otherwise the `model` option of the agent's config (what the hub asked for). |
 | Prompt and output tokens | Exact when the agent's stream reports usage; otherwise **estimated** as output characters / 4 (prompt tokens are then left out) and shown with a `~`. |
 
 Per connector:

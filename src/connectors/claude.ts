@@ -3,6 +3,7 @@ import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core
 import { secret } from '../core/config.ts';
 import { guardedFetch } from '../core/netguard.ts';
 import { safeUrlText, scrub } from '../core/redact.ts';
+import { modelChoices, modelFor } from './chat-model.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { readSse } from '../core/sse.ts';
 
@@ -112,8 +113,12 @@ export const claude: ConnectorFactory = (agent: AgentConfig): Connector => {
   const maxContinuations = Math.max(0, Math.min(10, Number(o.maxContinuations ?? 4)));
 
   return {
+    async chatChoices(field) { return field === 'model' ? modelChoices(o, String(o.model || DEFAULT_MODEL)) : undefined; },
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       if (!apiKey) throw new Error('no API key for this agent: set it in its settings (Settings → Connectors → Settings), or name an environment variable with options.apiKeyEnv, for example "ANTHROPIC_API_KEY"');
+      const pick = modelFor(input, o, String(o.model || DEFAULT_MODEL));
+      if (pick.note) yield { type: 'ACTIVITY', activity: pick.note };
+      if (pick.chosen) yield { type: 'CUSTOM', name: 'model', value: pick.chosen };
       const messages: Msg[] = toMessages(input.history, input.message);
       let promptTokens = 0, completionTokens = 0, cacheRead = 0, cacheWrite = 0, inputOnly = 0, sawUsage = false; // totals over every request of the run
       let seq = 0;
@@ -124,7 +129,7 @@ export const claude: ConnectorFactory = (agent: AgentConfig): Connector => {
         let res: Response | undefined;
         for (let attempt = 0; ; attempt++) {
           try {
-            res = await guardedFetch(url, { method: 'POST', signal: input.signal, headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': API_VERSION }, body: JSON.stringify(buildRequest(o, messages, adaptive)) });
+            res = await guardedFetch(url, { method: 'POST', signal: input.signal, headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': API_VERSION }, body: JSON.stringify(buildRequest({ ...o, model: pick.model }, messages, adaptive)) });
           } catch (e) {
             if (input.signal.aborted) throw new Error('cancelled');
             throw new Error(clean(`could not reach Anthropic at ${safeUrlText(base)}: ${(e as Error).message}`));

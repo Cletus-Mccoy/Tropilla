@@ -16,6 +16,8 @@ export type RunInput = {
   signal: AbortSignal;
   /** The user the run is for. The hub always sets it ("owner" until there are accounts); connectors ask `ctx.secret(name, userId)` for that user's key. */
   userId?: string;
+  /** The choices made for this chat (the connector's `chatConfig`), only the ones that were set. The hub stores and checks them; what they mean is up to the connector. */
+  chatOptions?: Record<string, unknown>;
 };
 
 /**
@@ -46,6 +48,11 @@ export interface Connector {
    * in the agent can be shown in the hub. Optional: connectors where the hub resends the history have nothing to read back.
    */
   transcript?(threadId: string, signal?: AbortSignal): Promise<AgentTranscript>;
+  /**
+   * The values a field of `chatConfig` offers when only the agent knows them (the models it serves, its presets). `undefined`: the field is
+   * as the schema declares it. An empty list: nothing to choose, so the page shows no control. Throw when the agent cannot be asked.
+   */
+  chatChoices?(field: string, signal?: AbortSignal): Promise<(string | number)[] | undefined>;
   /** Release long-lived resources (a WebSocket) when the hub shuts down. */
   close?(): void;
 }

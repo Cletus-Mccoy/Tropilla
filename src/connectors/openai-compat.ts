@@ -5,6 +5,7 @@ import { guardedFetch } from '../core/netguard.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { scrub } from '../core/redact.ts';
 import { readSse, type SseMessage } from '../core/sse.ts';
+import { modelChoices, modelFor } from './chat-model.ts';
 
 /**
  * Any OpenAI-compatible /chat/completions stream (Hermes API server, OpenClaw
@@ -12,7 +13,7 @@ import { readSse, type SseMessage } from '../core/sse.ts';
  * Agents that report progress inline in the text stream will show it as text
  * until a dedicated connector parses their markers.
  *
- * options: baseUrl (…/v1), model, apiKey | apiKeyEnv, headers?, streamUsage? (true asks the server for token usage in the stream, which
+ * options: baseUrl (…/v1), model, chatModels? (the models a chat may pick from), apiKey | apiKeyEnv, headers?, streamUsage? (true asks the server for token usage in the stream, which
  * makes the generation stats exact; off by default because a strict server may reject the extra field)
  */
 /** Maps a named SSE event (event: <name>) to hub events; return undefined to fall back to RAW. */
@@ -43,7 +44,10 @@ export const openaiCompat: ConnectorFactory = (agent: AgentConfig): Connector =>
  */
 export type SessionMode = { header: string; needsSeed: (threadId: string, signal: AbortSignal) => Promise<boolean> };
 
-export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHandler, session?: SessionMode): Connector {
+/** Which model a run uses; a connector whose agent has its own rules for it (Hermes) replaces the default, `modelFor`. */
+export type PickModel = (input: RunInput) => Promise<ReturnType<typeof modelFor>>;
+
+export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHandler, session?: SessionMode, pickModel?: PickModel): Connector {
   const o = agent.options;
   const baseUrl = String(o.baseUrl ?? '').replace(/\/$/, '');
   const model = String(o.model ?? agent.id);
@@ -54,7 +58,11 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
   const clean = (text: string) => scrub(text, held);
 
   return {
+    async chatChoices(field) { return field === 'model' ? modelChoices(o, model) : undefined; },
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
+      const pick = pickModel ? await pickModel(input) : modelFor(input, o, model);
+      if (pick.note) yield { type: 'ACTIVITY', activity: pick.note };
+      if (pick.chosen) yield { type: 'CUSTOM', name: 'model', value: pick.chosen };
       const seed = !session || (input.history.length > 0 && (await session.needsSeed(input.threadId, input.signal)));
       const messages = [
         ...(seed ? input.history.map((t) => ({ role: t.role, content: t.text })) : []),
@@ -69,7 +77,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
           ...((o.headers as Record<string, string> | undefined) ?? {}),
           ...(session ? { [session.header]: input.threadId } : {}),
         },
-        body: JSON.stringify({ model, messages, stream: true, ...(o.streamUsage === true ? { stream_options: { include_usage: true } } : {}) }),
+        body: JSON.stringify({ model: pick.model, messages, stream: true, ...(o.streamUsage === true ? { stream_options: { include_usage: true } } : {}) }),
       });
       if (!res.ok || !res.body) {
         throw new Error(clean(`upstream ${res.status}: ${(await res.text()).slice(0, 300)}`));

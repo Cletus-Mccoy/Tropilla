@@ -5,6 +5,7 @@ import { guardedFetch } from '../core/netguard.ts';
 import { safeUrlText, scrub } from '../core/redact.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { createParser, PRESET_IDS } from './cli-parsers.ts';
+import { modelChoices, modelFor } from './chat-model.ts';
 
 /**
  * Command-line coding agents (Codex, Qwen Code, OpenCode) through the Tropilla runner (docs/RUNNER.md).
@@ -18,7 +19,7 @@ import { createParser, PRESET_IDS } from './cli-parsers.ts';
  * passed to the next run. When it is not known (the hub restarted), the earlier turns are put in front of the new message instead.
  *
  * options: runnerUrl (the runner, for example http://tropilla-runner:8790), runnerToken | runnerTokenEnv, preset (codex | qwen-code | opencode | claude-code, docs/RUNNER.md),
- * model (a model name your gateway serves), gatewayUrl (the OpenAI-compatible endpoint the CLI uses, including /v1), apiKey | apiKeyEnv (the
+ * model (a model name your gateway serves), chatModels (the models a chat may pick from; the runner's gateway key must allow each), gatewayUrl (the OpenAI-compatible endpoint the CLI uses, including /v1), apiKey | apiKeyEnv (the
  * key for that gateway; a user-scope secret), project (the workspace folder name, default "default"), timeoutSeconds (default 900),
  * options (extra, preset-specific settings such as codex "wireApi").
  */
@@ -38,11 +39,15 @@ export const cli: ConnectorFactory = (agent: AgentConfig): Connector => {
   const headers = () => ({ 'content-type': 'application/json', authorization: `Bearer ${runnerToken}` });
 
   return {
+    async chatChoices(field) { return field === 'model' ? modelChoices(o, String(o.model || '')) : undefined; },
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       if (!PRESET_IDS.includes(preset)) throw new Error(`unknown preset ${JSON.stringify(preset.slice(0, 40))}: choose one of ${PRESET_IDS.join(', ')} in this agent's settings`);
       if (!runnerUrl) throw new Error('no runner configured: set runnerUrl in this agent\'s settings (docs/RUNNER.md)');
       if (!runnerToken) throw new Error('no runner token: set runnerToken (or runnerTokenEnv) in this agent\'s settings');
       if (!input.message.trim()) throw new Error(NO_PROMPT);
+      const pick = modelFor(input, o, String(o.model || ''));
+      if (pick.note) yield { type: 'ACTIVITY', activity: pick.note };
+      if (pick.chosen) yield { type: 'CUSTOM', name: 'model', value: pick.chosen };
       const known = sessions.get(input.threadId);
       let prompt = input.message;
       if (!known && input.history.length) {
@@ -63,7 +68,7 @@ export const cli: ConnectorFactory = (agent: AgentConfig): Connector => {
           res = await guardedFetch(`${runnerUrl}/v1/runs`, {
             method: 'POST', signal: ctl.signal, headers: headers(),
             body: JSON.stringify({
-              preset, prompt, model: String(o.model || ''), baseUrl: String(o.gatewayUrl || ''), apiKey,
+              preset, prompt, model: pick.model, baseUrl: String(o.gatewayUrl || ''), apiKey,
               sessionId: known, workspace: { user: input.userId || 'owner', project: String(o.project || 'default') },
               timeoutSec: Number(o.timeoutSeconds) || undefined, options: typeof o.options === 'object' && o.options ? o.options : undefined,
             }),

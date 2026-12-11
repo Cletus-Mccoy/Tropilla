@@ -859,10 +859,12 @@ function endRun() { drawNow(); runOpen = false; clearTimeout(resetTimer); $('res
   for (const s of document.querySelectorAll('.tool .st.run')) { s.className = 'st done'; s.textContent = 'done'; } }
 
 // An unmapped event is kept as RAW. When it is a status line ({kind?, text}, as Hermes sends its lifecycle notes, often as a JSON string)
-// its text is shown, not the escaped JSON; anything else is shown as JSON, cut short.
+// its text is shown, not the escaped JSON. Agent Zero log items it does not map (info, hint, ...) arrive as {heading, content}, so those
+// show their content too; anything else is shown as JSON, cut short.
 function rawText(d) {
   let o = d; if (typeof o === 'string') { try { o = JSON.parse(o); } catch { return o.slice(0, 300); } }
   if (o && typeof o === 'object' && typeof o.text === 'string' && o.text.trim()) return (typeof o.kind === 'string' && o.kind !== 'lifecycle' ? o.kind + ': ' : '') + o.text.slice(0, 300);
+  if (o && typeof o === 'object' && typeof o.content === 'string' && o.content.trim()) return (typeof o.heading === 'string' && o.heading.trim() ? o.heading + ': ' : '') + o.content.slice(0, 300);
   return JSON.stringify(d).slice(0, 300);
 }
 function render(e) {

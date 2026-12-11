@@ -61,3 +61,14 @@ test('a RAW status line ({kind, text}, as Hermes sends lifecycle notes) shows it
   assert.equal(rawText({ a: 1 }), '{"a":1}', 'anything else stays JSON');
   assert.equal(rawText('not json'), 'not json');
 });
+
+test('an unmapped A0 log item ({heading, content}) shows its content, not escaped JSON', () => {
+  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const src = html.slice(html.indexOf('function rawText(d) {'), html.indexOf('function render(e) {'));
+  const rawText = new Function(`${src}; return rawText;`)() as (d: unknown) => string;
+  // What a nudge produces: an info log item with no heading, carried through as RAW.
+  assert.equal(rawText({ heading: '', content: 'Process reset, agent nudged.' }), 'Process reset, agent nudged.');
+  assert.equal(rawText('{"heading":"","content":"Process reset, agent nudged."}'), 'Process reset, agent nudged.');
+  assert.equal(rawText({ heading: 'Done', content: 'All good.' }), 'Done: All good.');
+  assert.equal(rawText({ heading: 'H', content: '   ' }), '{"heading":"H","content":"   "}', 'blank content is not a status line');
+});

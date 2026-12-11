@@ -11,6 +11,14 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 - Managed runners: the hub asks the manager again every 2 minutes for every managed agent that is on. A restarted manager therefore keeps their runners instead of removing them as orphans after its grace period, and a runner that disappeared is started again.
 - The `cli` connector no longer requires `runnerUrl` and `runnerToken` in its schema (a managed runner gets both); it still refuses to run without them.
 - Managed mode: a config without an `agents` key (or no config) lets Settings add and remove agents, stored in the database. The first start seeds the demo agent once. Removing an agent stops it and deletes its stored credentials; its chats are kept, read-only. With `agents` in the config (declared mode) the list stays the config's.
+- **Fixed: chats are listed by latest activity**, not by creation date (card 7). A chat with a new message moves to the top, and the date under its title is that of its latest activity.
+- **Fixed: a long Agent Zero task was cut off after 15 minutes** while Agent Zero kept working (card 21). `maxSeconds` (900) now counts silence, as it does for OpenClaw since 0.13.7: a run is ended only when Agent Zero's log shows nothing new for that long, and the error says so. A poll that fails (a dropped connection, Agent Zero restarting) is tried again until that limit instead of ending the run at once. The setting is now labelled "Longest silence".
+- **Fixed: an OpenClaw gateway that is down, restarting or busy when a run starts is waited for** (card 17), with backoff, until the time limit or Stop, as a connection lost mid-run already was; the chat shows that it is waiting. A refusal (pairing, scopes) or an address never reached since the hub started still fails at once. A Stop pressed while the gateway could not be reached is sent once it is back, before the next message.
+- **Fixed: on a phone, the message box moves up with the on-screen keyboard** instead of staying under it (card 23).
+- **Fixed: the picked agent on the new-chat screen stays marked** after the pointer leaves it (card 24).
+- A chat link pasted into an open tab now switches to that chat.
+- Agent Zero log items the connector does not map (info, hints) show their text instead of raw JSON.
+- Docs: the Claude Code runner preset documents API keys only; the `claude setup-token` advice from 0.15.0 is gone (card 29).
 
 ## 0.15.1
 

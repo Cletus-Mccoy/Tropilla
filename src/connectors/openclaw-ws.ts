@@ -59,6 +59,9 @@ export class GatewayClient {
   readonly canonical = new Map<string, string>();
   private o: ClientOpts;
 
+  /** True once a handshake succeeded: a gateway that answered before and cannot be reached now is down, not misconfigured. */
+  everConnected = false;
+
   constructor(o: ClientOpts) { this.o = o; }
 
   on(fn: (event: string, payload: any) => void): () => void { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -98,7 +101,11 @@ export class GatewayClient {
       const fail = (e: Error) => { try { ws.close(); } catch { /* already closed */ } reject(e); };
       const timeout = setTimeout(() => fail(new GatewayError('TIMEOUT', 'the OpenClaw gateway did not complete the handshake in time')), this.o.timeoutMs ?? 15_000);
       signal?.addEventListener('abort', () => fail(new Error('cancelled')), { once: true });
-      ws.onerror = () => fail(new GatewayError('UNREACHABLE', `could not reach the OpenClaw gateway at ${safeUrlText(this.o.url)}: check the URL and that it is running`));
+      let opened = false; ws.onopen = () => { opened = true; };
+      // A socket that opened and then broke before the handshake finished reached the gateway (it restarts, or a proxy dropped it): that is
+      // a lost connection, worth waiting for, not an unreachable address.
+      ws.onerror = () => fail(opened ? new GatewayError('CLOSED', 'the OpenClaw gateway closed the connection during the handshake')
+        : new GatewayError('UNREACHABLE', `could not reach the OpenClaw gateway at ${safeUrlText(this.o.url)}: check the URL and that it is running`));
       ws.onclose = () => { // a socket already replaced (reset, or a newer connection) must not fail the requests of the current one
         if (this.ws !== ws) return;
         this.ws = undefined; this.lost(new GatewayError('CLOSED', 'the OpenClaw gateway connection closed'));
@@ -125,7 +132,7 @@ export class GatewayClient {
         }
         if (f.type === 'res' && f.id === 'connect') {
           clearTimeout(timeout);
-          if (f.ok) { resolve(); return; }
+          if (f.ok) { this.everConnected = true; resolve(); return; }
           const e = f.error ?? {};
           fail(new GatewayError(String(e.code ?? 'ERROR'), this.clean(explain(e))));
           return;
@@ -169,6 +176,8 @@ const RETRY = new Set(['CLOSED', 'TIMEOUT', 'UNREACHABLE']);
  *  answers the handshake with "gateway starting; retry shortly" (seen live on 0.13.4) before it accepts connections again. */
 const PERMANENT = new Set(['PAIRING_REQUIRED', 'UNAUTHORIZED', 'FORBIDDEN', 'MISSING_SCOPE', 'INVALID_REQUEST']);
 const reconnectable = (e: unknown) => !(e instanceof GatewayError && PERMANENT.has(e.code));
+/** The gateway is down, restarting or busy: a gateway answer, not a refusal (and not a blocked URL, which waiting does not fix). */
+const gatewayDown = (e: unknown) => e instanceof GatewayError && !PERMANENT.has(e.code);
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   if (signal.aborted) return reject(new Error('cancelled'));
   const t = setTimeout(resolve, ms);
@@ -280,6 +289,9 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
   const beatTimeoutMs = Number(o.heartbeatTimeoutMs ?? 10_000);
   const reconnectMaxMs = Number(o.reconnectMaxMs ?? 10_000); // the longest wait between two reconnect attempts
   const keyOf = (threadId: string) => `${prefix}${threadId}`;
+  /** Stops pressed while the gateway could not be reached, per session: sent once it is back (card 17). A new run sends it first. */
+  const pendingAbort = new Map<string, AbortController>();
+  const sendAbort = (sessionKey: string, signal?: AbortSignal) => client.request('chat.abort', { sessionKey, ...agentId }, signal);
 
   /** Make sure the session exists and this connection is subscribed to it (best effort: a gateway that creates sessions on first send needs neither). */
   async function ensureSession(sessionKey: string, signal?: AbortSignal): Promise<string | undefined> {
@@ -298,8 +310,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       const sessionKey = keyOf(input.threadId);
       let heard = Date.now(); // the run's last sign of life: its time limit counts silence, not total length
-      await client.ready(input.signal);
-      let canonical = await ensureSession(sessionKey, input.signal);
+      let canonical: string | undefined;
       const queue: { event: string; payload: any }[] = []; let wake: (() => void) | undefined; let runId: string | undefined;
       let dropped = false, lastBeat = Date.now();
       const off = client.on((event, payload) => {
@@ -366,13 +377,31 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
         return true;
       }
       try {
+        // A gateway that is down, restarting or busy at run start is waited for like a lost connection mid-run: with backoff, until the
+        // time limit (silence) or Stop (card 17). A refusal (pairing, scopes) or a blocked URL still fails at once.
+        try { await client.ready(input.signal); canonical = await ensureSession(sessionKey, input.signal); } catch (e) {
+          if (input.signal.aborted) throw new Error('cancelled');
+          // Never reached at all since the hub started: most likely a wrong address, which waiting does not fix, so it fails at once. A
+          // gateway that answers (starting, a dropped handshake) is there, and one that was reached before is down for now: both are waited for.
+          if (!gatewayDown(e) || (!client.everConnected && (e as GatewayError).code === 'UNREACHABLE')) throw e;
+          yield { type: 'ACTIVITY', activity: `OpenClaw is not reachable (${(e as Error).message}); trying again until it is back or you press Stop…` };
+          await reconnect();
+          yield { type: 'ACTIVITY', activity: 'Connected to OpenClaw' };
+        }
+        const stale = pendingAbort.get(sessionKey);
+        if (stale) { // a Stop pressed while the gateway was down: the stopped run may still be going there, and this message would wait behind it
+          stale.abort(); pendingAbort.delete(sessionKey);
+          try { await sendAbort(sessionKey, input.signal); yield { type: 'ACTIVITY', activity: 'Sent the earlier Stop to OpenClaw first' }; } catch (e) { if (input.signal.aborted) throw new Error('cancelled'); }
+        }
         const send = () => client.request('chat.send', { sessionKey, message: input.message, idempotencyKey: input.runId, ...agentId }, input.signal);
         let sent: any;
-        try { sent = await send(); } catch (e) {
-          // The connection went while sending: reconnect and send again. The run id is the idempotency key, so the gateway runs it once.
-          if (input.signal.aborted || !(e instanceof GatewayError) || !RETRY.has(e.code)) throw e;
-          client.reset(); yield { type: 'ACTIVITY', activity: 'Connection to OpenClaw lost, reconnecting…' };
-          await reconnect(); sent = await send();
+        for (;;) {
+          try { sent = await send(); break; } catch (e) {
+            // The connection went while sending: reconnect and send again. The run id is the idempotency key, so the gateway runs it once.
+            if (input.signal.aborted || !(e instanceof GatewayError) || !RETRY.has(e.code)) throw e;
+            client.reset(); yield { type: 'ACTIVITY', activity: 'Connection to OpenClaw lost, reconnecting…' };
+            await reconnect();
+          }
         }
         runId = sent?.runId;
         for (;;) {
@@ -425,8 +454,24 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
         }
       } finally { off(); offDrop(); }
     },
-    close() { client.close(); },
-    async stop(threadId: string) { await client.request('chat.abort', { sessionKey: keyOf(threadId), ...agentId }); },
+    close() { for (const ac of pendingAbort.values()) ac.abort(); pendingAbort.clear(); client.close(); },
+    async stop(threadId: string) {
+      const sessionKey = keyOf(threadId);
+      pendingAbort.get(sessionKey)?.abort(); pendingAbort.delete(sessionKey);
+      try { await sendAbort(sessionKey); } catch (e) {
+        if (!gatewayDown(e)) throw e;
+        // The gateway is down: the run keeps going inside OpenClaw. Send the abort once it is back, for as long as a run may stay silent.
+        const ac = new AbortController(); pendingAbort.set(sessionKey, ac);
+        void (async () => {
+          const until = Date.now() + maxMs;
+          for (let i = 0; !ac.signal.aborted && Date.now() < until; i++) {
+            try { await pause(Math.min(reconnectMaxMs, 500 * 2 ** i), ac.signal); await sendAbort(sessionKey, ac.signal); break; }
+            catch (err) { if (ac.signal.aborted || !gatewayDown(err)) break; }
+          }
+          if (pendingAbort.get(sessionKey) === ac) pendingAbort.delete(sessionKey);
+        })();
+      }
+    },
     async transcript(threadId: string, signal?: AbortSignal): Promise<AgentTranscript> {
       const sessionKey = keyOf(threadId);
       try {

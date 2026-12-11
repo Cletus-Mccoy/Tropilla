@@ -29,7 +29,9 @@ test('the connection drops and the run finishes while it is down: after reconnec
   const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, ...fast } });
   try {
     const r = start(conn, 'rc1', 'build it');
-    await sleep(150); gw.dropConnections(); gw.finishHeld('silent');
+    // drop only once the message is with the gateway: a fixed sleep sometimes dropped the first handshake on a busy CI runner
+    for (let i = 0; i < 200 && !gw.seen.some((x) => x.method === 'chat.send'); i++) await sleep(10);
+    await sleep(20); gw.dropConnections(); gw.finishHeld('silent');
     const t0 = Date.now(); await r.done;
     assert.ok(Date.now() - t0 < 5000, 'ends promptly, not at the time limit');
     assert.equal(text(r.out), 'Gateway says: build it');
@@ -105,3 +107,40 @@ test('the time limit counts silence, not length: a long run that keeps working i
     await assert.rejects(quiet.done, /openclaw run timed out: the agent sent nothing for 1 s/);
   } finally { conn.close?.(); gw.close(); }
 });
+
+test('a gateway that is down or restarting when a run starts is waited for, not failed at once (card 17)', async () => {
+  const gw = await fakeGateway(); gw.restart(3); // the next three handshakes are refused with "gateway starting; retry shortly"
+  const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, ...fast } });
+  try {
+    const r = start(conn, 'rc6', 'are you back');
+    await r.done;
+    assert.equal(text(r.out), 'Gateway says: are you back');
+    assert.ok(r.out.some((e: any) => e.type === 'ACTIVITY' && /not reachable/.test(e.activity)), 'the page says it is waiting for the gateway');
+    assert.ok(r.out.some((e: any) => e.type === 'ACTIVITY' && /Connected to OpenClaw/.test(e.activity)));
+    assert.equal(gw.seen.filter((s) => s.method === 'chat.send').length, 1);
+  } finally { conn.close?.(); gw.close(); }
+});
+
+test('a refusal at run start (pairing) still fails at once', async () => {
+  const gw = await fakeGateway({ requirePairing: true });
+  const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, ...fast } });
+  try {
+    const r = start(conn, 'rc7', 'hello');
+    const t0 = Date.now(); await assert.rejects(r.done, /approved/); assert.ok(Date.now() - t0 < 3000);
+  } finally { conn.close?.(); gw.close(); }
+});
+
+test('Stop pressed while the gateway is down reaches OpenClaw once it is back (card 17)', async () => {
+  const gw = await fakeGateway(); gw.holdNextRun();
+  const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, ...fast } });
+  try {
+    const r = start(conn, 'rc8', 'long job');
+    await sleep(150);
+    gw.restart(4); // down for the next four handshakes
+    r.ac.abort(); await r.done.catch(() => undefined); // the hub aborts the run, then asks the agent to stop
+    await conn.stop!('rc8'); // returns at once; the abort is sent in the background
+    for (let i = 0; i < 60 && !gw.aborted().includes('hub-rc8'); i++) await sleep(50);
+    assert.ok(gw.aborted().includes('hub-rc8'), 'chat.abort arrived after the gateway came back');
+  } finally { conn.close?.(); gw.close(); }
+});
+

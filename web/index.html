@@ -1995,6 +1995,11 @@ async function boot() {
   if (h === '#connectors') { history.replaceState(null, '', location.pathname); openSettings('conn'); }
 }
 
+window.addEventListener('hashchange', async () => { // a chat link pasted into an open tab switches to that chat (the hash used to be read only at load)
+  const id = location.hash.startsWith('#t=') ? location.hash.slice(3) : ''; if (!id || id === threadId || !signedIn) return;
+  if (!threadList.some((x) => x.id === id)) await refreshThreads(); // a chat made in another tab
+  const t = threadList.find((x) => x.id === id); if (t) openThread(t);
+});
 $('loginform').onsubmit = async (e) => {
   e.preventDefault(); const given = $('tokenin').value.trim(); $('tokenin').value = '';
   const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: given }) }).catch(() => undefined);

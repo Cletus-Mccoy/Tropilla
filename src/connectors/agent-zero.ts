@@ -199,6 +199,9 @@ export function itemsAfterNewUserMessage(logs: LogItem[], usersBefore: number): 
  * this long without a finish marker closes the run), notTakenSeconds (8)
  * per chat: `preset`, one of A0's model presets (its `_model_config` plugin), set on the context before the message is sent.
  */
+/** The most chats whose preset this hub remembers (review of PR 3: the map grew by one entry per chat). */
+const APPLIED_MAX = 500;
+
 export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
   const o = agent.options;
   const baseUrl = String(o.baseUrl ?? '').replace(/\/$/, '');
@@ -209,23 +212,32 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
   const maxMs = Number(o.maxSeconds ?? 900) * 1000;
   const idleMs = Number(o.idleSeconds ?? 3) * 1000, notTakenMs = Number(o.notTakenSeconds ?? 8) * 1000;
   const session = new A0Session({ baseUrl, username, password });
-  const applied = new Map<string, string>(); // thread id -> the preset this hub put on the context, only to notice a change made elsewhere
+  // thread id -> the preset this hub put on the context, only to notice a change made elsewhere. Bounded: the oldest chat is forgotten first,
+  // which at worst skips one "changed in Agent Zero" note for it.
+  const applied = new Map<string, string>();
+  const remember = (context: string, preset: string) => {
+    applied.delete(context); applied.set(context, preset);
+    if (applied.size > APPLIED_MAX) applied.delete(applied.keys().next().value as string);
+  };
 
   /**
    * Put the chat's model preset on its A0 context before a message goes out. Asks A0 what is in force first, so nothing is written when it
    * is right already. `null` means the chat went back to the default: an override that is still there is cleared. Without a choice A0 is
-   * left alone, so a preset picked in A0's own page keeps working.
+   * left alone, so a preset picked in A0's own page keeps working. `created` says that A0 did not know the chat and it was made here, so the
+   * caller can remove it again when the message then fails (otherwise A0 keeps an empty chat).
    */
-  async function applyPreset(context: string, want: unknown, signal: AbortSignal): Promise<string | undefined> {
+  async function applyPreset(context: string, want: unknown, signal: AbortSignal): Promise<{ note?: string; created: boolean }> {
+    let created = false;
     const override = (payload: object) => session.call('plugins/_model_config/model_override', { context_id: context, ...payload }, signal);
     let now: { override?: unknown; allowed?: boolean; effective_preset?: string };
     try { now = await override({ action: 'get' }); } catch (e) {
       if (!(e instanceof A0Error) || e.status !== 404) throw e;
       await session.call('chat_create', { new_context: context }, signal); // A0 does not know this chat yet
+      created = true;
       now = await override({ action: 'get' });
     }
     const before = applied.get(context);
-    if (want === null) { applied.delete(context); if (now.override) await override({ action: 'clear' }); return undefined; }
+    if (want === null) { applied.delete(context); if (now.override) await override({ action: 'clear' }); return { created }; }
     const preset = String(want);
     if (now.effective_preset !== preset) {
       try { await override({ action: 'set_preset', preset_name: preset }); } catch (e) {
@@ -234,8 +246,8 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
         throw e;
       }
     }
-    applied.set(context, preset);
-    return before === preset && now.effective_preset !== preset ? `The model preset was changed to ${now.effective_preset} in Agent Zero: set back to ${preset}` : undefined;
+    remember(context, preset);
+    return { created, note: before === preset && now.effective_preset !== preset ? `The model preset was changed to ${now.effective_preset} in Agent Zero: set back to ${preset}` : undefined };
   }
 
   return {
@@ -274,12 +286,18 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
       const base = await session.call('poll', { context, log_from: 0 }, input.signal);
       const usersBefore = countUserItems(Array.isArray(base.logs) ? base.logs : []);
       const want = input.chatOptions?.preset;
+      let created = false;
       if (want !== undefined) {
-        const note = await applyPreset(context, want, input.signal);
-        if (note) yield { type: 'ACTIVITY', activity: note };
+        const set = await applyPreset(context, want, input.signal);
+        created = set.created;
+        if (set.note) yield { type: 'ACTIVITY', activity: set.note };
         if (want !== null) yield { type: 'CUSTOM', name: 'model', value: String(want) };
       }
-      await session.call('message_async', { text: input.message, context }, input.signal);
+      try { await session.call('message_async', { text: input.message, context }, input.signal); } catch (e) {
+        // The chat was made only to carry its preset: without the message it is an empty chat in A0, so take it away again.
+        if (created) await session.call('chat_remove', { context }).catch(() => undefined);
+        throw e;
+      }
 
       const mapper = new A0LogMapper(input.runId);
       const started = Date.now();

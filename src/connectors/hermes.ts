@@ -15,7 +15,8 @@ import { rowsToTurns, type TimedTurn } from './transcript-util.ts';
  *
  * Model per chat: Hermes honours a request's `model` only when it is one of its `model_routes` aliases, and silently answers on its default
  * otherwise. `GET /v1/models` lists the aliases (entries with a `parent`), so that list is the choice, and a choice Hermes no longer lists is
- * reported instead of sent. The stream itself does not say which model answered.
+ * reported instead of sent. The stream itself does not say which model answered. The list is kept for `routesCacheSeconds` (60; 0 asks
+ * every time), so a chat with a choice does not cost one more request per message.
  *
  * Agent-held session (`session: true`, docs/SYNC.md): the hub thread id is the Hermes session id (`X-Hermes-Session-Id`, which the API
  * server never remaps), only the new message is sent, and `transcript()` reads `GET /api/sessions/{id}/messages` back so messages typed
@@ -89,8 +90,19 @@ export const hermes: ConnectorFactory = (agent: AgentConfig): Connector => {
   const root = String(o.baseUrl ?? '').replace(/\/$/, '').replace(/\/v1$/, '');
   const apiKey = secret(o, 'apiKey');
   const own = String(o.model ?? agent.id);
-  /** The model routes of this Hermes: the names a request may ask for. */
+  /**
+   * The model routes of this Hermes: the names a request may ask for. Kept for a minute, so a chat with a choice does not cost one more
+   * request per message; a route removed from Hermes is gone from the menu and the run-time check within that minute.
+   */
+  const routesTtlMs = Math.max(0, Number(o.routesCacheSeconds ?? 60)) * 1000; // option routesCacheSeconds, 60 by default
+  let routesCache: { at: number; names: string[] } | undefined;
   async function routes(signal?: AbortSignal): Promise<string[]> {
+    if (routesCache && Date.now() - routesCache.at < routesTtlMs) return routesCache.names;
+    const names = await fetchRoutes(signal);
+    routesCache = { at: Date.now(), names };
+    return names;
+  }
+  async function fetchRoutes(signal?: AbortSignal): Promise<string[]> {
     const res = await guardedFetch(`${root}/v1/models`, { signal, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} });
     if (!res.ok) { await res.body?.cancel(); throw new Error(`hermes models: ${res.status}`); }
     const body = (await res.json()) as { data?: { id?: unknown; parent?: unknown }[] };

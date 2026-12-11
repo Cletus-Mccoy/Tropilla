@@ -100,6 +100,8 @@ Some options make sense per conversation, the model above all. Declare them in t
 
 The hub draws the fields under the message box, checks and stores the values with the chat, and passes them to `run` as `chatOptions`. The agent's own options stay the default.
 
+`chatConfig` is newer than Tropilla **0.16.0** (it comes with the release after it) and is optional, so `apiVersion` stays 1. An older hub ignores it: the connector loads and works, but no chat can pick anything. Name that release as the oldest hub in your connector's README when the choice matters.
+
 - **`chatChoices(field, signal)`** (optional, on the connector) returns the values a field can have right now, when only the agent knows them. `undefined`: the schema says it all; an empty array: nothing to choose, so the field is not shown; throw when you cannot find out.
 - In `run`, `chatOptions.model` is the chosen value, **missing** when the chat never had one, and **`null`** when it went back to the default. Treat missing and `null` alike, unless your agent remembers the choice itself: then `null` means undo it.
 - The choice may have disappeared since. Never fall back silently: say so with an `ACTIVITY` event, or throw with a plain sentence.

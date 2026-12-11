@@ -700,7 +700,9 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           if (!a || !connectors.has(a.id)) return json(res, 409, { error: 'the agent of this chat is not available', code: 'AGENT_UNAVAILABLE' });
           const r = await checkChatOptions(a, (await readBody(req))?.options);
           if (!r.ok) return json(res, r.code, { error: r.error });
-          const before = store.chatOptions(th.id); // read after the check, which may have waited for the agent
+          // Read after the check, which may have waited for the agent. From here to the write there is no await, so two quick changes from two
+          // tabs cannot interleave and lose one: each merges into what the other wrote; on the same field the later one wins.
+          const before = store.chatOptions(th.id);
           // Going back to the default is kept as null once a value was set: a connector that put the choice on the agent's own session can undo it.
           for (const [k, v] of Object.entries(r.options)) if (v !== null || k in before) before[k] = v;
           store.setChatOptions(th.id, before);

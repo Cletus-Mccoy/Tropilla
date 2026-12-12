@@ -211,7 +211,7 @@
   #olist { display:flex; flex-direction:column; gap:8px; }
   .err { color:var(--bad); margin:0 0 14px; } .raw { color:var(--mut); font-size:12px; margin:0 0 8px; }
   #live { display:none; align-items:center; gap:8px; color:var(--mut); font-size:13px; padding:2px 0 10px; }
-  #live.on { display:flex; } #live i { width:7px; height:7px; border-radius:50%; background:var(--acc); animation:pulse 1.1s ease-in-out infinite; }
+  #live.wait i { background:var(--mut); } #live.on { display:flex; } #live i { width:7px; height:7px; border-radius:50%; background:var(--acc); animation:pulse 1.1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity:.25; transform:scale(.7); } }
 
   .hero { text-align:center; margin:9vh auto 0; max-width:640px; }
@@ -875,7 +875,20 @@ function repaint(m) { later(m, () => { m.node.innerHTML = markdown(unwrapMd(m.ra
 function live(text) { $('live').classList.toggle('on', !!text); if (text) $('livetx').textContent = text; }
 let resetTimer = 0;
 function armReset() { clearTimeout(resetTimer); $('reset').hidden = true; resetTimer = setTimeout(() => { if (runOpen) $('reset').hidden = false; }, 20000); } // Reset is offered only when a run has been silent for a while
-function endRun() { drawNow(); runOpen = false; clearTimeout(resetTimer); $('reset').hidden = true; live(''); $('stop').hidden = true; $('nudge').hidden = true; $('send').hidden = false;
+// Card 47: a run that ended while the agent waits for its sub-agents (OpenClaw's sessions_yield) is not done. The status line says so,
+// with the time since, until the agent's answer arrives (sync brings it in, polled more often meanwhile), a new message starts, or an hour
+// has passed (then the sub-agent most likely failed; Refresh from agent still reads whatever came).
+const WAIT_MAX_MS = 3600_000; let waitT = 0, waitPoll = 0;
+const waitAgo = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`; };
+function startWait(ts, children) {
+  stopWait(); const t0 = ts || Date.now(); if (Date.now() - t0 > WAIT_MAX_MS) return;
+  const who = children.length === 1 && children[0].label ? `the sub-agent (${children[0].label})` : children.length > 1 ? `${children.length} sub-agents` : 'the sub-agent';
+  const draw = () => { if (Date.now() - t0 > WAIT_MAX_MS) return stopWait(); live(`Waiting for ${who} to report back · ${waitAgo(Date.now() - t0)}`); $('live').classList.add('wait'); };
+  draw(); waitT = setInterval(draw, 1000);
+  waitPoll = setInterval(() => { if (!document.hidden) syncChat(false); }, 8000);
+}
+function stopWait() { if (!waitT) return; clearInterval(waitT); clearInterval(waitPoll); waitT = waitPoll = 0; $('live').classList.remove('wait'); live(''); }
+function endRun() { stopWait(); drawNow(); runOpen = false; clearTimeout(resetTimer); $('reset').hidden = true; live(''); $('stop').hidden = true; $('nudge').hidden = true; $('send').hidden = false;
   for (const d of document.querySelectorAll('details.think[open]')) d.open = false;
   for (const s of document.querySelectorAll('.tool .st.run')) { s.className = 'st done'; s.textContent = 'done'; } }
 
@@ -891,13 +904,14 @@ function rawText(d) {
 function render(e) {
   if (runOpen) armReset();
   switch (e.type) {
-    case 'USER_MESSAGE': { const { t, body } = turn('user'); t.dataset.seq = e.seq; body.append(el('div', 'bubble', e.text)); if (e.fromAgent) body.append(el('div', 'fromtag', 'from agent')); els = { agent: els.agent }; scroll(); break; }
-    case 'RUN_STARTED': runOpen = true; els = { agent: els.agent, runId: e.runId }; $('stop').hidden = false; $('nudge').hidden = false; $('send').hidden = true; live('Working…'); break;
-    case 'RUN_FINISHED': endRun(); if (e.context) drawCtx(e.context); refreshThreads(); scheduleStats(); break;
+    case 'USER_MESSAGE': { stopWait(); const { t, body } = turn('user'); t.dataset.seq = e.seq; body.append(el('div', 'bubble', e.text)); if (e.fromAgent) body.append(el('div', 'fromtag', 'from agent')); els = { agent: els.agent }; scroll(); break; }
+    case 'RUN_STARTED': stopWait(); runOpen = true; els = { agent: els.agent, runId: e.runId }; $('stop').hidden = false; $('nudge').hidden = false; $('send').hidden = true; live('Working…'); break;
+    case 'RUN_FINISHED': { const w = els.waiting; endRun(); if (e.context) drawCtx(e.context); if (w) startWait(e.ts, w); refreshThreads(); scheduleStats(); break; }
+    case 'CUSTOM': if (e.name === 'waiting' && e.value && e.value.for === 'subagent') els.waiting = Array.isArray(e.value.children) ? e.value.children : []; break;
     case 'RUN_ERROR': endRun(); agentBody().append(e.message === 'cancelled' ? el('div', 'raw', 'Stopped.') : e.message === 'reset' ? el('div', 'raw', 'Run closed on the hub.') : e.message === 'interrupted' ? el('div', 'raw', 'This run was interrupted (the hub restarted or lost it). The agent may have carried on; anything it finished is pulled in by sync.') : el('div', 'err', 'Error: ' + e.message)); refreshThreads(); scheduleStats(); break;
     case 'STEP_STARTED': live(e.name); break;
     case 'ACTIVITY': live(e.activity); break;
-    case 'TEXT_MESSAGE_START': { if (e.fromAgent && !els.turn) agentBody().append(el('div', 'fromtag', 'from agent')); const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); els[e.messageId] = { node, raw: '' }; break; }
+    case 'TEXT_MESSAGE_START': { if (e.fromAgent) stopWait(); if (e.fromAgent && !els.turn) agentBody().append(el('div', 'fromtag', 'from agent')); const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); els[e.messageId] = { node, raw: '' }; break; }
     case 'TEXT_MESSAGE_CONTENT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); return { node, raw: '' }; })()); m.raw += e.delta; repaint(m); break; }
     case 'TEXT_MESSAGE_SNAPSHOT': { const m = (els[e.messageId] ||= (() => { const node = el('div', 'md'); node.dataset.seq = e.seq; agentBody().append(node); return { node, raw: '' }; })()); m.raw = e.text; repaint(m); break; }
     case 'TEXT_MESSAGE_END': { const m = els[e.messageId], draw = m && dirty.get(m); if (draw) { dirty.delete(m); draw(); } if (m) m.node.dataset.ended = '1'; break; }

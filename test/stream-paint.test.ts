@@ -11,7 +11,7 @@ test('streamed text is drawn once per frame, not once per token (opening a long 
   assert.match(html, /function repaint\(m\) \{ later\(m, /, 'a text delta only marks its message for the next frame');
   assert.match(html, /function drawNow\(\) \{ for \(const draw of dirty\.values\(\)\) draw\(\); dirty\.clear\(\); \}/, 'one draw per changed message');
   assert.match(html, /function flushPaint\(\) \{ paint = false; drawNow\(\); scroll\(\);/, 'then one scroll per frame');
-  assert.match(html, /function endRun\(\) \{ drawNow\(\);/, 'a run that ends (or fails, or is stopped) is drawn in full at once');
+  assert.match(html, /function endRun\(\) \{ stopWait\(\); drawNow\(\);/, 'a run that ends (or fails, or is stopped) is drawn in full at once');
   assert.match(html, /case 'TEXT_MESSAGE_END': \{ const m = els\[e\.messageId\], draw = m && dirty\.get\(m\); if \(draw\) \{ dirty\.delete\(m\); draw\(\); \}/, 'so is a message that ends');
   const render = between('function render(e) {', 'async function follow(');
   assert.doesNotMatch(render, /textContent \+=/, 'no growing string copied into the DOM per delta');

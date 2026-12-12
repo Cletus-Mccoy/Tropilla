@@ -279,6 +279,27 @@ export function sessionContext(p: any): { context_tokens?: number; context_windo
   return max || used ? { ...(used ? { context_tokens: used } : {}), ...(max ? { context_window: max } : {}) } : undefined;
 }
 
+/**
+ * Card 47: OpenClaw's `sessions_yield` ends the parent's turn while its sub-agents work; their completion starts a new run on the parent
+ * session later (seen live: `announce:requester-settle:...:yield-1`), which the hub picks up by sync. Watches a run's tool calls and, when
+ * a yield follows one or more `sessions_spawn` receipts, returns one `CUSTOM` event `waiting` ({for: "subagent", children: [{key, label}]})
+ * so the page can show that the chat is waiting, not done. Nothing is sent to the agent.
+ */
+export function spawnWatch(): { see(ev: HubEventBody): HubEventBody | undefined } {
+  const names = new Map<string, string>(); const children: { key: string; label?: string }[] = []; let told = false;
+  const parse = (s: string): any => { try { const v = JSON.parse(s); return v && typeof v === 'object' ? v : undefined; } catch { return undefined; } };
+  return {
+    see(ev) {
+      if (ev.type === 'TOOL_CALL_START') { names.set(ev.toolCallId, ev.name); return undefined; }
+      if (ev.type !== 'TOOL_CALL_RESULT' || told) return undefined;
+      const name = names.get(ev.toolCallId), r = parse(ev.content);
+      if (name === 'sessions_spawn' && typeof r?.childSessionKey === 'string' && r.status !== 'error' && r.status !== 'rejected') children.push({ key: r.childSessionKey, ...(typeof r.label === 'string' ? { label: r.label.slice(0, 120) } : {}) });
+      if (name === 'sessions_yield' && r?.status === 'yielded' && children.length) { told = true; return { type: 'CUSTOM', name: 'waiting', value: { for: 'subagent', children } }; }
+      return undefined;
+    },
+  };
+}
+
 export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
   const o = agent.options;
   const url = typeof o.url === 'string' ? o.url : '';
@@ -340,6 +361,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
       function* begin(text: string): Generator<HubEventBody> { seg++; open = true; streamed = text; yield { type: 'TEXT_MESSAGE_START', messageId: mid(), role: 'assistant' }; if (text) yield { type: 'TEXT_MESSAGE_CONTENT', messageId: mid(), delta: text }; }
       function* close(): Generator<HubEventBody> { if (open) { open = false; last = streamed; shown += streamed; yield { type: 'TEXT_MESSAGE_END', messageId: mid() }; } }
       let endedAt = 0, terminal = '', ctxSeen = '';
+      const spawns = spawnWatch();
       /**
        * The part of a whole reply (final event, terminal reply, history) not shown yet. The gateway's final text joins every segment of the turn
        * (seen live: four segments split by tool calls came back as one 1775-character message), so it is compared with all of them, not
@@ -462,7 +484,8 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
             if (p?.stream === 'lifecycle' && p.data?.phase === 'end') { endedAt = Date.now(); if (typeof p.data.terminalReply?.text === 'string') terminal = p.data.terminalReply.text; }
             const ctx = sessionContext(p), key = ctx ? JSON.stringify(ctx) : ''; // a changed snapshot only: it rides on many events
             if (ctx && key !== ctxSeen) { ctxSeen = key; yield { type: 'CUSTOM', name: 'usage', value: ctx }; }
-            yield* mapAgentEvent(p); continue;
+            for (const ev of mapAgentEvent(p)) { yield ev; const w = spawns.see(ev); if (w) yield w; }
+            continue;
           }
           if (event !== 'chat') continue;
           if (p.state === 'delta') {

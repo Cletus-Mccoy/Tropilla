@@ -115,7 +115,7 @@ test('openclaw: the first reply of a new session gets its context fill from sess
 test('the page shows the meter from RUN_FINISHED.context: used of max with a bar, used alone without a window, hidden for a new chat', () => {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   assert.match(html, /<span id="ctx" class="ctxm" hidden>/);
-  assert.match(html, /case 'RUN_FINISHED': endRun\(\); if \(e\.context\) drawCtx\(e\.context\);/);
+  assert.match(html, /case 'RUN_FINISHED': \{ const w = els\.waiting; endRun\(\); if \(e\.context\) drawCtx\(e\.context\);/);
   assert.match(html, /function clearLog\(agent\) \{ \$\('ctx'\)\.hidden = true;/);
   const fn = html.slice(html.indexOf('function drawCtx'), html.indexOf('const scheduleStats'));
   assert.match(fn, /querySelector\('\.ctxbar'\)\.hidden = !max/, 'no bar without a window');

@@ -171,6 +171,25 @@ test('hub: a window the connector reports wins over the detected one; the detect
   } finally { hub.close(); }
 });
 
+test('hub: with another model picked for the chat, the window of the agent\'s own model is not shown', async () => {
+  const fake = (reported?: number): ConnectorFactory => () => ({
+    contextWindow: () => 50000,
+    async *run() {
+      yield { type: 'CUSTOM', name: 'model', value: 'picked' };
+      yield { type: 'CUSTOM', name: 'usage', value: { context_tokens: 700, ...(reported ? { context_window: reported } : {}) } };
+    },
+  });
+  const hub = await hubRuns([
+    { id: 'r', type: 'reports', contextWindow: 8192, options: { model: 'own' } }, { id: 'n', type: 'silent', contextWindow: 8192, options: { model: 'own' } },
+    { id: 'same', type: 'silent', contextWindow: 8192, options: { model: 'picked' } },
+  ], { reports: async () => fake(200000), silent: async () => fake() });
+  try {
+    assert.deepEqual(await hub.run('r'), { used: 700, max: 200000 }, 'what the run itself reports');
+    assert.deepEqual(await hub.run('n'), { used: 700 }, 'used tokens only');
+    assert.deepEqual(await hub.run('same'), { used: 700, max: 8192 }, 'the agent\'s own model picked by name');
+  } finally { hub.close(); }
+});
+
 const a0Answers = JSON.parse(readFileSync(new URL('../fixtures/agent-zero-token-status.json', import.meta.url), 'utf8'));
 
 test('agent-zero: the connector plugin\'s token_status answer becomes context_tokens and context_window', () => {

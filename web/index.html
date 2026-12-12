@@ -52,7 +52,8 @@
   .ph .pa { display:none; gap:2px; } .ph:hover .pa { display:flex; } .ph .pa button { border:0; background:none; color:var(--mut); padding:0 5px; border-radius:6px; } .ph .pa button:hover { color:var(--fg); background:var(--line); }
   .pl { margin-left:10px; border-left:1px solid var(--line); padding-left:4px; } .pl.hide { display:none; }
   .th.drag { opacity:.4; }
-  .thw { position:relative; } .thdel { position:absolute; right:6px; top:50%; transform:translateY(-50%); display:none; border:0; background:var(--card); color:var(--mut); padding:4px; border-radius:6px; line-height:0; }
+  /* The delete icon has its own lane on the right (card 25): the row always keeps room for it, so the title ends in an ellipsis before it. */
+  .thw { position:relative; } .thw .th { padding-right:36px; } .th .t small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .thdel { position:absolute; right:6px; top:50%; transform:translateY(-50%); display:none; border:0; background:var(--card); color:var(--mut); padding:4px; border-radius:6px; line-height:0; }
   .thw:hover .thdel, .thdel:focus-visible { display:block; } .thdel:hover { color:var(--bad); background:var(--line); }
   .avw { position:relative; flex-shrink:0; display:inline-flex; }
   .led { position:absolute; right:-2px; bottom:-2px; width:11px; height:11px; border-radius:50%; border:2px solid var(--side); display:none; }

@@ -63,7 +63,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TROPILLA_TOKEN" https://hub.example
 
 ## The audit log
 
-Settings → Security shows the audit log: who did what and when. It records sign-ins (successful, failed, locked out), refused credentials, API token create and revoke, secrets saved or removed, Wrangler and update-check settings, agent name and color changes, agent settings changes (the field names, never a value), Clear usage, and a stuck-run reset.
+Settings → Security shows the audit log: who did what and when. It records sign-ins (successful, failed, locked out), refused credentials, API token create and revoke, secrets saved or removed, Wrangler and update-check settings, agent name and color changes, agent settings changes (the field names, never a value), Clear usage, a stuck-run reset, and a deleted chat (by id, never its title).
 
 - **What a row holds:** a time, what happened, how the request was authenticated (`token`, `session`, `api-token`, or `open` when the hub has no token), the client address (the same one the login limiter uses: behind a proxy on a private address, the last `X-Forwarded-For` entry), and a short fact such as `d apiKey` or `ci script, read-only, 30 days`. **Never** a secret, a token, a key, a URL or message text.
 - **Failures fold:** repeated failed sign-ins from one client inside a minute are one row with a count.

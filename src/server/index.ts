@@ -648,6 +648,16 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (hasTitle) store.setThreadTitle(tp[1]!, (body.title as string).trim()); // a rename by hand: the auto-titler never overwrites it
         return json(res, 200, store.getThread(tp[1]!));
       }
+      if (tp && req.method === 'DELETE') { // delete a chat and everything the hub stores for it; the agent's own session is not touched
+        const id = tp[1]!;
+        if (!store.getThread(id)) return json(res, 404, { error: 'unknown thread' });
+        // A running reply or a read-back would write into a chat that is gone: the user stops it first. No await between this check and the delete.
+        if (active.has(id)) return json(res, 409, { error: 'a reply is running in this chat; stop it first', code: 'RUN_ACTIVE' });
+        if (syncing.has(id)) return json(res, 409, { error: 'this chat is being read back from its agent; try again in a moment', code: 'SYNC_ACTIVE' });
+        store.deleteThread(id);
+        audit('thread_deleted', req, who, `chat ${id}`); // the id only, never the title
+        return json(res, 200, { ok: true });
+      }
       // Read-through sync (0.7.6, docs/SYNC.md): messages typed or produced directly in an agent that keeps its own session.
       const sy = path.match(/^\/api\/threads\/([\w-]+)\/sync(?:\/(undo))?$/);
       if (sy && req.method === 'POST') {

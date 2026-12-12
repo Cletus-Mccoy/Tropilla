@@ -4,6 +4,7 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 
 ## Unreleased
 
+- Chats can be deleted (card 25): a trash button in the chat header, and on a chat in the sidebar when you point at it, asks first and then removes the chat, its messages, its search entries and its per-chat logs from the hub for good. `DELETE /api/threads/:id` does the same for scripts (not with a read-only API token). While a reply is running in the chat the delete is refused (`409`, `RUN_ACTIVE`) and the page says to stop it first. Other open tabs drop the chat within a few seconds. The agent's own copy of the conversation (its session in Agent Zero, Hermes or OpenClaw) is **not** deleted. Usage numbers are kept, and the audit log records the deletion by chat id.
 - **Fixed: a Hermes answer showed above the tool calls of its run** (card 37). Hermes reports its tools in the middle of one completion, and the text before a tool and the answer after it were one message, so the answer was appended above the tools. A tool call now closes the text before it and the answer is a message of its own, below the tools; thinking after a tool gets its own block too. This applies to every OpenAI-compatible agent.
 
 ## 0.16.0

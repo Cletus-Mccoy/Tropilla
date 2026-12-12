@@ -12,6 +12,7 @@ Browser ──POST /api/runs──────────────▶ hub �
 2. The connector yields hub events; the hub assigns a per-thread `seq`, persists each event, and publishes it.
 3. `GET /api/threads/:id/events` streams the log as SSE (`id: <seq>`), replaying from `Last-Event-ID` / `?after=` and then tailing live. Subscribing happens before the replay and events are de-duplicated by `seq`, so there is no gap.
 4. `POST /api/threads/:id/cancel` aborts the active run.
+5. `DELETE /api/threads/:id` deletes a chat for good: the thread, its event log, its search index and its per-chat rows (rename and auto-move logs, sync batches, timeline entries). It answers `409` (`code: RUN_ACTIVE`) while a reply is running in the chat, so a run never writes into a deleted chat: stop it first. Usage numbers are kept (they hold no text). The agent's own session (in Agent Zero, Hermes, OpenClaw and the like) is **not** deleted; delete it in the agent if you want it gone. The deletion is recorded in the audit log by chat id, never by title.
 
 Because runs are detached and the log is replayable, a closed tab, a dropped connection or a buffering proxy degrades to slower updates instead of lost progress.
 

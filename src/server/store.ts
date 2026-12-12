@@ -346,6 +346,27 @@ export class Store {
     this.db.prepare('DELETE FROM projects WHERE id=?').run(id);
   }
 
+  /**
+   * Delete a chat for good: the thread, its event log, its search index and every per-chat row (rename and auto-move logs, sync batches,
+   * the activity timeline). Usage numbers (`message_stats`, `manager_usage`) are kept: they hold no text and keep the totals right.
+   * One transaction, so a chat is never half deleted. Returns false for an unknown chat.
+   */
+  deleteThread(id: string): boolean {
+    if (!this.getThread(id)) return false;
+    this.db.exec('BEGIN');
+    try {
+      for (const t of ['events', 'title_changes', 'auto_moves', 'sync_batches', 'sync_ignored', 'activity']) this.db.prepare(`DELETE FROM ${t} WHERE thread_id=?`).run(id);
+      if (this.searchEnabled) { this.db.prepare('DELETE FROM search_docs WHERE thread_id=?').run(id); this.db.prepare('DELETE FROM search_state WHERE thread_id=?').run(id); }
+      this.db.prepare('DELETE FROM threads WHERE id=?').run(id);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    this.pending.delete(id);
+    return true;
+  }
+
   /** A move by the user (the default) also marks the chat as decided, so the auto-organizer leaves it alone, even when they ungroup it. */
   setThreadProject(threadId: string, projectId: string | null, source: ProjectSource = 'user'): void {
     this.db.prepare('UPDATE threads SET project_id=?, project_source=? WHERE id=?').run(projectId, source, threadId);

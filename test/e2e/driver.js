@@ -521,6 +521,24 @@
       $('tobottom').click(); await waitFor('the bottom', () => distBottom() <= 5);
       $('stop').click(); await waitFor('the run to end', () => !visible($('stop')));
     });
+    await step('deletes a chat: refused while a reply runs, a confirm step that keeps the agent session, then gone from the list', async () => {
+      await newChat('give me a long answer, then delete me');
+      await waitFor('the Stop button while it runs', () => visible($('stop')));
+      const id = threadId;
+      await waitFor('the chat in the sidebar', () => threads().some((b) => b.dataset.id === id));
+      $('delbtn').click();
+      await waitFor('the stop-first notice', () => visible($('delbar')) && /Stop it first/.test($('deltx').textContent) && !visible($('delok')));
+      $('delno').click(); await waitFor('the bar to close', () => !visible($('delbar')));
+      $('stop').click(); await waitFor('the run to end', () => !visible($('stop')));
+      await refreshThreads();
+      threads().find((b) => b.dataset.id === id).parentElement.querySelector('.thdel').click(); // the sidebar row's delete
+      await waitFor('the confirm step', () => visible($('delbar')) && /is not deleted/.test($('deltx').textContent) && visible($('delok')));
+      $('delok').click();
+      await waitFor('the chat to close', () => threadId === null && !visible($('delbar')));
+      await waitFor('the chat gone from the sidebar', () => !threads().some((b) => b.dataset.id === id));
+      const r = await fetch(`/api/threads/${id}/events`, { headers: { authorization: 'Bearer e2e-token' } });
+      if (r.status !== 404) throw new Error(`the deleted chat still answers ${r.status}`);
+    });
     await step('stops a long answer', async () => {
       await newChat('give me a long answer');
       await waitFor('the Stop button while it runs', () => visible($('stop')));

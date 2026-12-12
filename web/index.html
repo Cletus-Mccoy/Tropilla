@@ -911,7 +911,7 @@ function render(e) {
       d.append(s, el('pre', 'args'), el('div', 'res')); subButton(d, e.name, els.agent); stepFor().append(d); els[e.toolCallId] = d; scroll(); break; }
     case 'TOOL_CALL_ARGS': { const d = els[e.toolCallId]; if (d) { d.querySelector('.args').append(e.delta); later(d, () => { d.querySelector('.pv').textContent = d.querySelector('.args').textContent.replace(/\s+/g, ' ').slice(0, 90); }); } break; }
     case 'TOOL_CALL_RESULT': { const d = els[e.toolCallId]; if (!d) break;
-      const nm = d.querySelector('.nm').textContent, box = d.querySelector('.res'); box.replaceChildren(); const child = spawnChild(e.content); if (child) d.dataset.child = child;
+      const nm = d.querySelector('.nm').textContent, box = d.querySelector('.res'); box.replaceChildren(); const child = spawnChild(e.content); if (child) { d.dataset.child = child; if (sub?.waitFor === d) { sub.waitFor = null; sub.child = child; loadSub(); } }
       for (const x of unwrapHeading(e.content) || [{ heading: '', content: e.content }]) { if (x.heading && x.heading !== nm) box.append(el('div', 'rh', x.heading)); box.append(el('pre', '', x.content)); }
       break; }
     case 'TOOL_CALL_END': { const st = els[e.toolCallId]?.querySelector('.st'); if (st) { st.className = 'st done'; st.textContent = 'done'; } break; }
@@ -924,8 +924,11 @@ function render(e) {
 // Hermes' delegate_task. The button shows only when the chat's agent declares the subagents capability.
 const SPAWN_TOOL = /^(subagent|sessions_spawn|delegate_task|call_subordinate)$|subordinate/i;
 const canSub = (id) => !!agents.find((a) => a.id === id)?.canSubagents;
+/** Agents whose children the hub can list (Agent Zero, Hermes); OpenClaw names the child only in the spawn receipt. */
+const canList = (id) => agents.find((a) => a.id === id)?.type !== 'openclaw';
 /** OpenClaw's sessions_spawn receipt names the child session (childSessionKey): then the modal opens that one directly. */
-function spawnChild(text) { const m = typeof text === 'string' && text.match(/"?childSessionKey"?\s*[:=]\s*"?([^"\s,}]+)/); return m ? m[1] : ''; }
+// Also when the receipt arrives JSON-escaped inside another JSON string (\"childSessionKey\":\"agent:...\").
+function spawnChild(text) { const m = typeof text === 'string' && text.match(/childSessionKey\\?"?\s*[:=]\s*\\?"?([\w:.\-]+)/); return m ? m[1] : ''; }
 function subButton(d, name, agentId) {
   if (!SPAWN_TOOL.test(name || '') || !canSub(agentId)) return;
   const b = el('button', 'ghost mini subview', 'View transcript'); b.type = 'button';
@@ -940,6 +943,9 @@ async function openSub(d) {
   sub = { thread: threadId, list: null, child: d.dataset.child || '', gen: 0 };
   $('subttl').textContent = 'Sub-agent transcript'; $('subpick').hidden = true; $('sublog').replaceChildren(); $('subm').hidden = false; $('subclose').focus();
   if (sub.child) return loadSub();
+  // Clicked while the spawn call is still running: its receipt (which names the child) has not arrived yet. Wait for it instead of
+  // guessing; the TOOL_CALL_RESULT handler opens the child as soon as it lands.
+  if (d.querySelector('.st.run') && !canList(threadAgent)) { sub.waitFor = d; return subStatus('Waiting for the agent to name its sub-agent…'); }
   subStatus('Looking for the sub-agents of this chat…');
   try {
     const r = await api(`/api/threads/${sub.thread}/subagents`), j = await r.json().catch(() => ({}));
@@ -965,7 +971,7 @@ async function loadSub() {
   try {
     const r = await api(`/api/threads/${sub.thread}/subagents/${encodeURIComponent(sub.child)}`), j = await r.json().catch(() => ({}));
     if (!sub || gen !== sub.gen) return; // closed, or another child picked meanwhile
-    if (!r.ok) return subStatus(j.error || `Could not read the transcript (${r.status})`, true);
+    if (!r.ok) return subStatus(`${j.error || 'Could not read the transcript'} (${j.code || r.status})`, true);
     if (j.label) $('subttl').textContent = 'Sub-agent: ' + j.label.slice(0, 80);
     if (!j.exists) { $('sublog').replaceChildren(); return subStatus('The agent no longer has this sub-agent.', true); }
     if (j.unavailable) { $('sublog').replaceChildren(); return subStatus('Cannot be read from here: ' + j.unavailable, true); }

@@ -722,7 +722,10 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           if (!mine) return json(res, 404, { error: 'this chat has no such sub-agent (the agent may have deleted it)', code: 'UNKNOWN_SUBAGENT' });
           const t = await c.subagentTranscript(id, ref, AbortSignal.timeout(30_000));
           return json(res, 200, { id: ref, ...t });
-        } catch (err) { return json(res, 502, { error: String((err as Error).message ?? err).slice(0, 300) }); }
+        } catch (err) { // the agent's own error code (a gateway's NOT_FOUND, TIMEOUT, ...) goes along, so the page can say what failed
+          const code = (err as { code?: unknown }).code, name = (err as Error).name;
+          return json(res, 502, { error: String((err as Error).message ?? err).slice(0, 300), code: typeof code === 'string' && /^[A-Z_]{2,40}$/.test(code) ? code : name === 'TimeoutError' ? 'TIMEOUT' : 'AGENT_ERROR' });
+        }
       }
       const asec = path.match(/^\/api\/agents\/([\w-]+)\/secrets(?:\/(\w+))?$/);
       if (asec) {

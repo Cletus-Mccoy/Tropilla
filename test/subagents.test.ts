@@ -155,7 +155,7 @@ test('endpoint: lists and reads sub-agents, refuses an agent without the capabil
 
     const broken = await h.start('broken');
     const b = await h.get(`/api/threads/${broken}/subagents/kid-1`);
-    assert.equal(b.status, 502); assert.match(b.body.error, /agent unreachable/);
+    assert.equal(b.status, 502); assert.match(b.body.error, /agent unreachable/); assert.equal(b.body.code, 'AGENT_ERROR', 'the page is told what kind of failure it was');
     assert.equal((await h.get('/api/threads/nope/subagents')).status, 404);
   } finally { h.close(); }
 });
@@ -171,5 +171,13 @@ test('the page offers View transcript on spawn tool calls of capable agents and 
   assert.match(html, /Still working: press Refresh to read it again\./);
   assert.match(html, /The agent no longer has this sub-agent\./);
   assert.match(html, /\/api\/threads\/\$\{sub\.thread\}\/subagents\/\$\{encodeURIComponent\(sub\.child\)\}/);
-  assert.match(html, /const child = spawnChild\(e\.content\); if \(child\) d\.dataset\.child = child;/, "OpenClaw's receipt names the child");
+  assert.match(html, /const child = spawnChild\(e\.content\); if \(child\) \{ d\.dataset\.child = child; if \(sub\?\.waitFor === d\)/, "OpenClaw's receipt names the child, also for a click that came before it");
+  assert.match(html, /Waiting for the agent to name its sub-agent…/);
+  // The page's own spawnChild, run on the live receipt as stored, and on the same receipt JSON-escaped inside another string.
+  const src = html.match(/function spawnChild\(text\) \{.*\}/)![0];
+  const spawnChild = new Function(`${src}; return spawnChild;`)() as (t: unknown) => string;
+  const f = fx('openclaw');
+  assert.equal(spawnChild(f.spawnResult), f.childKey);
+  assert.equal(spawnChild(JSON.stringify({ text: f.spawnResult })), f.childKey);
+  assert.equal(spawnChild('{"status":"accepted"}'), '');
 });

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { secret } from '../core/config.ts';
 import { guardedFetch } from '../core/netguard.ts';
-import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
+import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput, SubAgent, SubAgentTranscript } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { makeOpenaiCompat, type NamedEventHandler } from './openai-compat.ts';
-import { rowsToTurns, type TimedTurn } from './transcript-util.ts';
+import { rowsToEvents, rowsToTurns, toMs, type TimedTurn } from './transcript-util.ts';
 
 /**
  * Hermes Agent API server (:8642). Same OpenAI-compatible stream, plus a named SSE event
@@ -16,6 +16,11 @@ import { rowsToTurns, type TimedTurn } from './transcript-util.ts';
  * Agent-held session (`session: true`, docs/SYNC.md): the hub thread id is the Hermes session id (`X-Hermes-Session-Id`, which the API
  * server never remaps), only the new message is sent, and `transcript()` reads `GET /api/sessions/{id}/messages` back so messages typed
  * elsewhere appear in the hub chat. Without it the connector is hub-sent: the hub resends its history, nothing to read back.
+ *
+ * Sub-agents (card 35, session mode only): Hermes stores each `delegate_task` child as a session with `source: "subagent"` and
+ * `parent_session_id` set to the parent agent's session id, which in session mode is the hub thread id. `GET /api/sessions` hides
+ * children unless `include_children=true`; the child's transcript is `GET /api/sessions/{child}/messages`, the read used for the chat.
+ * The chat completions stream itself never names the child (docs/SUBAGENTS-RESEARCH.md), so a hub-sent Hermes agent has no sub-agents.
  */
 export const hermesProgress: NamedEventHandler = (msg) => {
   if (msg.event !== 'hermes.tool.progress') return undefined;
@@ -45,6 +50,22 @@ export const hermesProgress: NamedEventHandler = (msg) => {
 export function hermesTurns(body: unknown): TimedTurn[] {
   const o = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
   return rowsToTurns(Array.isArray(body) ? body : o ? (o.messages ?? o.data ?? o.items) : undefined);
+}
+
+/** The sub-agent sessions of one parent in a `GET /api/sessions` page (`data: [{id, parent_session_id, source, title, preview, started_at, ended_at}]`). */
+export function hermesChildren(body: unknown, parentId: string): SubAgent[] {
+  const rows = body && typeof body === 'object' && Array.isArray((body as { data?: unknown }).data) ? (body as { data: unknown[] }).data : Array.isArray(body) ? body : [];
+  const out: SubAgent[] = [];
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue;
+    const x = r as Record<string, unknown>;
+    if (x.parent_session_id !== parentId || typeof x.id !== 'string' || !x.id) continue;
+    if (x.source !== undefined && x.source !== 'subagent') continue; // a compression continuation or a fork also has a parent, but is no sub-agent
+    const label = [x.title, x.preview].find((v) => typeof v === 'string' && v.trim()) as string | undefined;
+    const startedAt = toMs(x.started_at);
+    out.push({ id: x.id, ...(label ? { label: label.slice(0, 200) } : {}), ...('ended_at' in x ? { running: x.ended_at === null || x.ended_at === undefined } : {}), ...(startedAt ? { startedAt } : {}) });
+  }
+  return out;
 }
 
 /** The rows of a transcript page, and the paging the API reports (`pagination: {limit, offset, order, returned}`, seen in a live capture). */
@@ -121,6 +142,26 @@ export const hermes: ConnectorFactory = (agent: AgentConfig): Connector => {
         const last = [...rows].reverse().find((r) => r && typeof r === 'object' && (r as { role?: unknown }).role === 'assistant' && typeof (r as { token_count?: unknown }).token_count === 'number') as { token_count: number } | undefined;
         if (last) yield { type: 'CUSTOM', name: 'usage', value: { completion_tokens: last.token_count } };
       } catch { /* stats only */ }
+    },
+    async subagents(threadId: string, signal?: AbortSignal): Promise<SubAgent[]> {
+      let out: SubAgent[] = [];
+      for (let page = 0, offset = 0; page < 10; page++) { // newest sessions first on the server; ten pages of 200 reach far back enough
+        const res = await guardedFetch(`${root}/api/sessions?include_children=true&source=subagent&limit=200&offset=${offset}`, { signal, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} });
+        if (!res.ok) throw new Error(`hermes sessions: ${res.status}`);
+        const body = (await res.json()) as { data?: unknown[]; has_more?: unknown };
+        out = out.concat(hermesChildren(body, threadId));
+        const n = Array.isArray(body?.data) ? body.data.length : 0;
+        if (!n || body?.has_more !== true) break;
+        offset += n;
+      }
+      return out.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+    },
+    async subagentTranscript(_threadId: string, childId: string, signal?: AbortSignal): Promise<SubAgentTranscript> {
+      const { status, rows } = await allRows(childId, signal); // the hub has checked that the child is one of this thread's (subagents())
+      if (status === 404 || status === 410) return { exists: false, events: [] };
+      if (status === 409) return { exists: true, events: [], unavailable: 'Hermes does not let this hub read that session' };
+      if (status !== 200) throw new Error(`hermes sessions: ${status}`);
+      return { exists: true, events: rowsToEvents(rows, `sub-${childId}`) };
     },
     async transcript(threadId: string, signal?: AbortSignal): Promise<AgentTranscript> {
       const { status, rows } = await allRows(threadId, signal);

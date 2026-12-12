@@ -18,7 +18,7 @@ import type { AgentConfig, Connector, ConnectorFactory } from './connector.ts';
 export const CONNECTOR_API_VERSION = 1;
 
 /** What a connector can declare. The hub and the page act on these; they are declared, not guessed. */
-export const CAPABILITIES = ['stream', 'reasoning', 'tools', 'history-hub', 'history-agent', 'stop', 'nudge', 'sessions', 'readback', 'usage', 'approvals'] as const;
+export const CAPABILITIES = ['stream', 'reasoning', 'tools', 'history-hub', 'history-agent', 'stop', 'nudge', 'sessions', 'readback', 'usage', 'approvals', 'subagents'] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
 export type ConfigField = {

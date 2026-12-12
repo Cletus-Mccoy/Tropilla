@@ -1,6 +1,6 @@
 # Sub-agent transcripts: what the agents expose (research)
 
-Status: **research, nothing built** (card 35). The question: Agent Zero, Hermes and OpenClaw can start sub-agents or parallel workers. Can the hub show what those workers do, for example as a collapsed row in the parent's log with a "view transcript" action that opens the worker's own transcript in a modal?
+Status: **approach A built** (card 35, see [What was built](#what-was-built)); the research below is unchanged. The question: Agent Zero, Hermes and OpenClaw can start sub-agents or parallel workers. Can the hub show what those workers do, for example as a collapsed row in the parent's log with a "view transcript" action that opens the worker's own transcript in a modal?
 
 Short answer: **all three agents give a sub-agent a clean identity and a separate, readable record, but none of them puts the sub-agent's own steps into the stream the hub reads today.** The parent's log shows the spawn as one tool call (with the result at the end); the worker's messages and tool calls live in a separate context or session. Showing them needs the connector to read that second record, which is a change to the connector interface, not only an optional field on events. Options for that are at the end.
 
@@ -52,7 +52,7 @@ Verdict: **identity clean in the parent's stream** (the receipt), steps in a sep
 | Hermes | No (`delegate_task` is a plain tool call) | No | `/v1/runs` lifecycle; `/api/sessions/{child}/messages` |
 | OpenClaw | Yes: `childSessionKey` and `runId` in the `sessions_spawn` result | No (filtered or not routed) | Child session: `chat.history`, subscribe |
 
-## Why nothing was built
+## Why nothing was built at first
 
 The card's plan (tag sub-agent events with an id, render them collapsed, open a modal) assumes the steps arrive in the parent's stream. For the current versions of all three they do not, so tagging alone would show nothing. Getting them means the connector reads a second record, and a few decisions come with that:
 
@@ -69,3 +69,25 @@ The card's plan (tag sub-agent events with an id, render them collapsed, open a 
 A and B can share the same child discovery code; B can follow A later. Either needs the owner's call on decision 2 (stored or on demand) before it is built.
 
 Independent of the choice, two small fixes are worth a card of their own: for legacy Agent Zero, a subordinate's finished `response` (`agentno > 0`) should not end the parent's run; and the Hermes connector could say in its docs that `delegate_task` work is not visible on the chat completions route.
+
+## What was built
+
+The owner chose **A** (on demand, nothing stored). A connector declares the capability `subagents` and implements `subagentTranscript(threadId, childId)` (and, where it can, `subagents(threadId)`); the hub serves them as `GET /api/threads/:id/subagents` and `GET /api/threads/:id/subagents/:childId` (interface and status codes in [CONNECTORS-DESIGN.md](CONNECTORS-DESIGN.md), section 4). On a spawn tool card of such an agent (`sessions_spawn`, `delegate_task`, `call_subordinate`, Agent Zero's `subagent` row, any name with "subordinate") the page shows **View transcript**: a modal with the child's own messages, thinking and tool cards, drawn like the main log, with loading and error states and a **Refresh** button for a child that is still working. The child's events are never written to the event log.
+
+| Agent | Children found by | Transcript read with | Link from the spawn row to the child |
+| --- | --- | --- | --- |
+| Agent Zero v2.12+ | the `contexts` list of a poll on the thread (`parent_context_id` = thread id), oldest first, label from `parent_context_label` or `name` | `poll` with `context: <child id>`, mapped by the run mapper (`A0LogMapper`), plus the child's user items | by order: the n-th spawn row picks the n-th child; with several children the modal shows them all to pick from |
+| OpenClaw | no list (the connector has no lineage read); the child key is the `childSessionKey` in the stored `sessions_spawn` result | `chat.history` on the child key (up to five pages); `inFlightRun` says whether it still runs | exact: the receipt names the child |
+| Hermes (`session: true` only) | `GET /api/sessions?include_children=true&source=subagent`, keeping rows whose `parent_session_id` is the thread id (in session mode the thread id is the Hermes session id); compression continuations and forks, which also have a parent, are left out by `source` | `GET /api/sessions/{child}/messages`, the read the chat already uses | by order, as for Agent Zero |
+
+Why Hermes is possible after all: the chat completions stream never names the child, but in session mode the hub already chose the parent's session id (`X-Hermes-Session-Id` = thread id), and Hermes stores every `delegate_task` child as a session with `source: "subagent"` and `parent_session_id` = the parent agent's session id (`agent/subagents/child_run.py`), listed by `GET /api/sessions` when `include_children=true` (`gateway/platforms/api_server.py`). A hub-sent Hermes agent (no `session`) has no session id to match, so it has no `subagentTranscript` and shows no action.
+
+Safety: the methods only read. Agent Zero polls a child only after finding it in the thread's `contexts` list (an older Agent Zero could create a context on a poll for an unknown id, so an unknown id is never polled). The hub reads a child only when it belongs to the thread (in the connector's list, or named in a stored tool result).
+
+Limits, as built:
+
+- **Synthetic fixtures.** `fixtures/subagents-*.json` are shaped after the upstream sources and docs named in each file, not live captures: no live agent was asked anything. A first live run should confirm the Agent Zero `subagent` row heading, the OpenClaw `chat.history` part names (`toolCall`, `toolResult`, `thinking`) and the Hermes session list fields.
+- **Matching by order** (Agent Zero, Hermes) can pick the wrong child when a subordinate is reused (Agent Zero `reset: false` sends several calls to one child) or when children were deleted; the modal then lists every child to pick from.
+- **Agent Zero up to about v2.11** has no child contexts: the list is empty and the modal says so (those sub-agent items are already in the parent's log).
+- **Hermes**: a parent whose session id rotated (compression mid-chat) has children under the new id, which this does not follow.
+- **What the agent still holds**: a deleted child context or session shows "The agent no longer has this sub-agent". A running child is shown as far as it got; Refresh reads it again.

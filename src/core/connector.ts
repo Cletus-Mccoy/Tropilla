@@ -6,6 +6,18 @@ export type ChatTurn = { role: 'user' | 'assistant'; text: string };
 /** The agent's own record of a conversation, for read-through sync: `exists` is false when the agent has no such session any more. */
 export type AgentTranscript = { exists: boolean; /** Set when the session exists but cannot be read from here (for example owned by another surface); nothing is imported and the reason is shown. */ unavailable?: string; turns: { role: 'user' | 'assistant'; text: string; /** ms since the epoch, when the agent says */ ts?: number }[] };
 
+/** One sub-agent (a child context or session) that the agent of a thread started (docs/SUBAGENTS-RESEARCH.md). */
+export type SubAgent = { /** The agent's own id for the child: what `subagentTranscript` takes. */ id: string; label?: string; running?: boolean; /** ms since the epoch */ startedAt?: number };
+
+/** A line of a sub-agent transcript: a canonical event, or the message the child was given (its user turn). */
+export type SubAgentEvent = HubEventBody | { type: 'USER_MESSAGE'; text: string };
+
+/**
+ * A sub-agent's own record, read from the agent on demand. Nothing of it is stored in the hub's event log: it shows what the agent
+ * still holds right now. `exists` is false when the agent no longer has the child; `unavailable` says why it cannot be read from here.
+ */
+export type SubAgentTranscript = { exists: boolean; unavailable?: string; running?: boolean; label?: string; events: SubAgentEvent[] };
+
 export type RunInput = {
   threadId: string;
   runId: string;
@@ -46,6 +58,16 @@ export interface Connector {
    * in the agent can be shown in the hub. Optional: connectors where the hub resends the history have nothing to read back.
    */
   transcript?(threadId: string, signal?: AbortSignal): Promise<AgentTranscript>;
+  /**
+   * The sub-agents the agent started for this conversation (capability `subagents`, optional even then): lets the page pick one when the
+   * spawn row in the log does not name its child. The hub also uses it to check that a child it is asked for belongs to the thread.
+   */
+  subagents?(threadId: string, signal?: AbortSignal): Promise<SubAgent[]>;
+  /**
+   * Read one sub-agent's transcript on demand (capability `subagents`). Read-only: never starts or changes anything in the agent.
+   * `childId` comes from `subagents()` or from the spawn tool call's stored result (OpenClaw's `childSessionKey`).
+   */
+  subagentTranscript?(threadId: string, childId: string, signal?: AbortSignal): Promise<SubAgentTranscript>;
   /** Release long-lived resources (a WebSocket) when the hub shuts down. */
   close?(): void;
 }

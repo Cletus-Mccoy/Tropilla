@@ -30,7 +30,7 @@ function findChrome(): string | undefined {
 const chrome = findChrome();
 const required = process.env.REQUIRE_BROWSER_TEST === '1';
 
-async function runBrowser(o: { width: number; height: number; hash?: string; minSteps: number; delayMs?: number; stuck?: boolean }) {
+async function runBrowser(o: { width: number; height: number; hash?: string; minSteps: number; delayMs?: number; stuck?: boolean; subagents?: boolean }) {
   assert.ok(chrome, 'REQUIRE_BROWSER_TEST=1 but no Chrome or Chromium was found (set CHROME_BIN)');
   const driver = readFileSync(fileURLToPath(new URL('./e2e/driver.js', import.meta.url)), 'utf8');
   process.env.E2E_A0 = 'x';
@@ -41,7 +41,7 @@ async function runBrowser(o: { width: number; height: number; hash?: string; min
     store.append({ type: 'USER_MESSAGE', text: 'hi', seq: 1, threadId: 'stuck1', runId: 'r1', ts: 1 } as never); store.append({ type: 'RUN_STARTED', seq: 2, threadId: 'stuck1', runId: 'r1', ts: 2 } as never);
   }
   const { server: hub } = await createHub(
-    { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], updateCheck: false, rateLimits: { api: 0, write: 0 }, /* the robot clicks far faster than a person: the limits have their own tests in limits.test.ts */ agents: a0 ? [{ id: 'a0', name: 'Demo agent', type: 'agent-zero', history: 'none', options: { baseUrl: a0.baseUrl, usernameEnv: 'E2E_A0', passwordEnv: 'E2E_A0', pollMs: 20 } }] : [{ id: 'demo', name: 'Demo agent', type: 'demo', options: { delayMs: o.delayMs ?? 3 } }] },
+    { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], updateCheck: false, rateLimits: { api: 0, write: 0 }, /* the robot clicks far faster than a person: the limits have their own tests in limits.test.ts */ ...(o.subagents ? { plugins: [new URL('./subagents-plugin.ts', import.meta.url).href] } : {}), agents: o.subagents ? [{ id: 'sub', name: 'Demo agent', type: 'listed', options: {} }] : a0 ? [{ id: 'a0', name: 'Demo agent', type: 'agent-zero', history: 'none', options: { baseUrl: a0.baseUrl, usernameEnv: 'E2E_A0', passwordEnv: 'E2E_A0', pollMs: 20 } }] : [{ id: 'demo', name: 'Demo agent', type: 'demo', options: { delayMs: o.delayMs ?? 3 } }] },
     { token: 'e2e-token', store },
   );
   await new Promise<void>((r) => hub.listen(0, '127.0.0.1', r));
@@ -103,3 +103,4 @@ const skip = !chrome && !required ? 'no Chrome or Chromium (set CHROME_BIN)' : f
 test('browser: sign in, chat with the demo agent, switch, search, projects, scroll controls, stop, settings', { skip, timeout: 240_000 }, () => runBrowser({ width: 1280, height: 900, minSteps: 12, delayMs: 8 }));
 test('browser: on a phone-sized window the New chat button is level with the composer and nothing overlaps', { skip, timeout: 150_000 }, () => runBrowser({ width: 500, height: 800, hash: 'scenario=layout', minSteps: 2 }));
 test('browser: a chat whose run was left open by a restart is closed on opening and Send is enabled while the agent is idle', { skip, timeout: 150_000 }, () => runBrowser({ width: 1100, height: 800, hash: 'scenario=stuck', minSteps: 4, stuck: true }));
+test('browser: a sub-agent tool call opens its transcript in a modal, which refreshes and closes (card 35)', { skip, timeout: 150_000 }, () => runBrowser({ width: 1200, height: 850, hash: 'scenario=subagents', minSteps: 3, subagents: true }));

@@ -338,7 +338,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   };
   const agentView = (a: { id: string; name?: string; type: string; color?: string }) => {
     const p = readPrefs()[a.id] ?? {}, base = a.name ?? a.id, def = configColor(a) ?? null;
-    return { id: a.id, name: p.name ?? base, baseName: base, type: a.type, color: p.color ?? def, defaultColor: def, custom: { color: !!p.color, name: !!p.name }, canSync: !!connectors.get(a.id)?.transcript, ...lifecycleView(a.id) };
+    return { id: a.id, name: p.name ?? base, baseName: base, type: a.type, color: p.color ?? def, defaultColor: def, custom: { color: !!p.color, name: !!p.name }, canSync: !!connectors.get(a.id)?.transcript, canSubagents: !!connectors.get(a.id)?.subagentTranscript, ...lifecycleView(a.id) };
   };
   const ver = runningVersion();
   const upd = new UpdateChecker({ current: ver.version, url: cfg.updateCheckUrl ?? DEFAULT_UPDATE_URL, envOff: /^(off|0|false|no)$/i.test(process.env.TROPILLA_UPDATE_CHECK ?? '') || /^(1|true|yes|on)$/i.test(process.env.TROPILLA_AIRGAPPED ?? ''), configOn: cfg.updateCheck !== false, get: (k) => store.getSetting(k), set: (k, v) => store.setSetting(k, v), ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}) });
@@ -689,6 +689,30 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           return json(res, 200, { supported: true, status: imported ? 'imported' : r.status === 'missing' ? 'in-sync' : r.status, imported, batch, hubOnly: r.hubOnly, agentTurns: t.turns.length });
         } catch (err) { return json(res, 502, { error: String((err as Error).message ?? err) }); }
         finally { syncing.delete(id); }
+      }
+      // Sub-agent transcripts (card 35, docs/SUBAGENTS-RESEARCH.md approach A): read from the agent on demand, never stored. Read-only, so a
+      // read-only API token may use them. A child is read only when it belongs to the thread: the connector lists it as one of the thread's
+      // sub-agents, or (a connector without a list, OpenClaw) its id appears in a tool result stored for this thread.
+      /** `text` names `id` as a whole token (not as part of a longer key). */
+      const named = (text: string, id: string) => { for (let i = text.indexOf(id); i >= 0; i = text.indexOf(id, i + 1)) { if (!/[\w:.-]/.test(text[i - 1] ?? '') && !/[\w:.-]/.test(text[i + id.length] ?? '')) return true; } return false; };
+      const sa = path.match(/^\/api\/threads\/([\w-]+)\/subagents(?:\/([^/]{1,400}))?$/);
+      if (sa && req.method === 'GET') {
+        const id = sa[1]!, th = store.getThread(id);
+        if (!th) return json(res, 404, { error: 'unknown thread' });
+        const c = connectors.get(th.agentId);
+        if (!c?.subagentTranscript) return json(res, 501, { error: 'this agent cannot show sub-agent transcripts', code: 'NOT_SUPPORTED' });
+        let ref: string | undefined;
+        try { ref = sa[2] === undefined ? undefined : decodeURIComponent(sa[2]); } catch { return json(res, 400, { error: 'bad sub-agent id' }); }
+        try {
+          if (ref === undefined) return json(res, 200, { listed: !!c.subagents, subagents: c.subagents ? await c.subagents(id, AbortSignal.timeout(20_000)) : [] });
+          if (!ref.trim()) return json(res, 400, { error: 'bad sub-agent id' });
+          const mine = c.subagents
+            ? (await c.subagents(id, AbortSignal.timeout(20_000))).some((x) => x.id === ref)
+            : ref.length >= 8 && store.events(id).some((e) => e.type === 'TOOL_CALL_RESULT' && typeof e.content === 'string' && named(e.content, ref!));
+          if (!mine) return json(res, 404, { error: 'this chat has no such sub-agent (the agent may have deleted it)', code: 'UNKNOWN_SUBAGENT' });
+          const t = await c.subagentTranscript(id, ref, AbortSignal.timeout(30_000));
+          return json(res, 200, { id: ref, ...t });
+        } catch (err) { return json(res, 502, { error: String((err as Error).message ?? err).slice(0, 300) }); }
       }
       const asec = path.match(/^\/api\/agents\/([\w-]+)\/secrets(?:\/(\w+))?$/);
       if (asec) {

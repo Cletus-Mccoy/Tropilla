@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { secret } from '../core/config.ts';
-import type { AgentConfig, AgentState, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
+import type { AgentConfig, AgentState, AgentTranscript, Connector, ConnectorFactory, RunInput, SubAgent, SubAgentEvent, SubAgentTranscript } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { sectionsToText, unwrapHeading } from '../core/unwrap.ts';
 import { A0Session } from './agent-zero-session.ts';
+import { toMs } from './transcript-util.ts';
 
 type LogItem = {
   no: number;
@@ -174,6 +175,34 @@ export function a0Turns(logs: (LogItem & { timestamp?: number })[]): AgentTransc
   return out;
 }
 
+/**
+ * The child contexts of a thread, from a poll response's `contexts` list (Agent Zero v2.12 and later run every subordinate and parallel
+ * worker in a context of its own, docs/SUBAGENTS-RESEARCH.md): those whose `parent_context_id` is the thread. Oldest first.
+ */
+export function a0Children(contexts: unknown, threadId: string): SubAgent[] {
+  const out: SubAgent[] = [];
+  for (const c of Array.isArray(contexts) ? contexts : []) {
+    if (!c || typeof c !== 'object' || (c as { parent_context_id?: unknown }).parent_context_id !== threadId) continue;
+    const x = c as Record<string, unknown>;
+    if (typeof x.id !== 'string' || !x.id) continue;
+    const label = [x.parent_context_label, x.name].find((v) => typeof v === 'string' && v.trim()) as string | undefined;
+    const startedAt = toMs(x.created_at);
+    out.push({ id: x.id, ...(label ? { label: label.slice(0, 200) } : {}), ...(typeof x.running === 'boolean' ? { running: x.running } : {}), ...(startedAt ? { startedAt } : {}) });
+  }
+  return out.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+}
+
+/** A child context's whole log as transcript events: its user items (the task it was given) and everything the run mapper shows. */
+export function a0ChildEvents(logs: LogItem[], childId: string): SubAgentEvent[] {
+  const mapper = new A0LogMapper(`sub-${childId}`);
+  const out: SubAgentEvent[] = [];
+  for (const it of [...logs].sort((a, b) => a.no - b.no)) {
+    if (it.type === 'user' && (it.content ?? '').trim()) out.push({ type: 'USER_MESSAGE', text: it.content! });
+    out.push(...mapper.push([it]));
+  }
+  return out;
+}
+
 export function countUserItems(logs: LogItem[]): number {
   return logs.filter((l) => l.type === 'user').length;
 }
@@ -229,6 +258,21 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
       const p = await session.call('poll', { context: threadId, log_from: 0 }, signal);
       const turns = a0Turns(Array.isArray(p.logs) ? p.logs : []);
       return { exists: turns.some((t) => t.role === 'user'), turns };
+    },
+    // Sub-agents (card 35): the thread's child contexts from the poll's contexts list, and one child's log read with poll on its id.
+    // Only a context whose parent is this thread is read, so this never asks for (or makes) a context that is not a child of the chat.
+    async subagents(threadId: string, signal?: AbortSignal): Promise<SubAgent[]> {
+      const p = await session.call('poll', { context: threadId, log_from: 0 }, signal);
+      return a0Children(p.contexts, threadId);
+    },
+    async subagentTranscript(threadId: string, childId: string, signal?: AbortSignal): Promise<SubAgentTranscript> {
+      const parent = await session.call('poll', { context: threadId, log_from: 0 }, signal);
+      const child = a0Children(parent.contexts, threadId).find((c) => c.id === childId);
+      if (!child) return { exists: false, events: [] };
+      const p = await session.call('poll', { context: childId, log_from: 0 }, signal);
+      const logs: LogItem[] = Array.isArray(p.logs) ? p.logs : [];
+      const running = typeof p.active === 'boolean' ? p.active && !p.paused : child.running;
+      return { exists: true, ...(child.label ? { label: child.label } : {}), ...(running !== undefined ? { running } : {}), events: a0ChildEvents(logs, childId) };
     },
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       const context = input.threadId;

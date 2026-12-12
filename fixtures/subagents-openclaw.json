@@ -1,0 +1,60 @@
+{
+ "_source": "Shaped after the OpenClaw docs and gateway source (sessions_spawn receipt with childSessionKey and runId; chat.history pages with messages, olderCursor, inFlightRun; message content parts text, thinking, toolCall and toolResult rows), not a live capture.",
+ "spawnResult": "{\"status\":\"accepted\",\"childSessionKey\":\"agent:main:subagent:5b1c2d\",\"runId\":\"run-77\"}",
+ "childKey": "agent:main:subagent:5b1c2d",
+ "childRows": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "List the open ports."
+    }
+   ],
+   "timestamp": 1797000100000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "Use ss."
+    },
+    {
+     "type": "text",
+     "text": "Checking."
+    },
+    {
+     "type": "toolCall",
+     "id": "tc1",
+     "name": "exec",
+     "arguments": {
+      "command": "ss -ltn"
+     }
+    }
+   ],
+   "timestamp": 1797000101000
+  },
+  {
+   "role": "toolResult",
+   "toolCallId": "tc1",
+   "toolName": "exec",
+   "content": [
+    {
+     "type": "text",
+     "text": "LISTEN 0 128 *:22"
+    }
+   ],
+   "isError": false
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Only port 22 is open."
+    }
+   ]
+  }
+ ]
+}

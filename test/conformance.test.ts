@@ -70,7 +70,7 @@ test('the built-in connectors that speak chat completions conform: openai-compat
     const key = canary(type), hdr = canary('header');
     const { scenarios, connector } = chatScenarios(type, key, { headers: { 'x-extra-credential': hdr } });
     const c = connector();
-    const caps = (BUILTIN_CAPABILITIES[type] ?? []).filter((x) => !['stop', 'nudge', 'readback', 'sessions', 'history-agent'].includes(x));
+    const caps = (BUILTIN_CAPABILITIES[type] ?? []).filter((x) => !['stop', 'nudge', 'readback', 'sessions', 'history-agent', 'subagents'].includes(x));
     await check(type, key, [key, hdr], scenarios, [DATA], c, [...caps, ...(caps.includes('history-hub') ? [] : ['history-hub' as Capability])]);
   }
 });

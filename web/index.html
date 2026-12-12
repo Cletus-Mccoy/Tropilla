@@ -159,6 +159,11 @@
   .tool .st.done { color:var(--ok); } @keyframes spin { to { transform:rotate(360deg); } }
   .tool pre { margin:0; padding:8px 12px; border-top:1px solid var(--line); white-space:pre-wrap; word-break:break-word; font:12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; max-height:280px; overflow:auto; }
   .tool pre:empty { display:none; }
+  .tool .subview { margin-left:auto; flex-shrink:0; font-size:12px; padding:2px 10px; } .tool .subview + .st { margin-left:8px; }
+  .subhd { display:flex; gap:6px; align-items:center; } .subhd #subrefresh { width:auto; padding:0 12px; }
+  .subpick { display:flex; flex-wrap:wrap; gap:6px; padding:10px 16px 0; } .subpick button.on { border-color:var(--acc); color:var(--acc); }
+  .substat { padding:8px 16px; color:var(--mut); font-size:13px; } .substat:empty { display:none; } .substat.err { color:var(--bad); }
+  .sublog { padding:4px 16px 16px; overflow:auto; min-height:80px; } .sublog .bubble { margin:0 0 12px; } .sublog .subact { color:var(--mut); font-size:12.5px; margin:0 0 8px; }
   .tool .rh { padding:7px 12px 0; border-top:1px solid var(--line); font:600 13px/1.4 ui-sans-serif, system-ui, sans-serif; }
   .tool .rh + pre { border-top:0; }
   @keyframes flash { from { background:color-mix(in srgb, var(--acc) 28%, transparent); } to { background:transparent; } }
@@ -460,6 +465,14 @@
       </div>
     </div>
     <div class="verline" id="verline"><span id="vertx"></span><span id="verupd" hidden></span><span class="sp"></span></div>
+  </div>
+</div>
+<div id="subm" class="ov" hidden>
+  <div class="sbox mbox wide" role="dialog" aria-modal="true" aria-labelledby="subttl">
+    <div class="mh"><strong id="subttl">Sub-agent transcript</strong><span class="subhd"><button id="subrefresh" class="ghost mini" title="Read the transcript again (the sub-agent may still be working)">Refresh</button><button id="subclose" class="ghost mini" aria-label="Close transcript">✕</button></span></div>
+    <div id="subpick" class="subpick" hidden></div>
+    <div id="substat" class="substat" role="status"></div>
+    <div id="sublog" class="sublog"></div>
   </div>
 </div>
 <div id="pm" class="ov" hidden>
@@ -891,16 +904,97 @@ function render(e) {
     case 'TOOL_CALL_START': {
       const d = el('details', 'tool'); d.dataset.seq = e.seq; const s = el('summary');
       s.append(el('span', '', '🔧'), el('span', 'nm', e.name), el('span', 'pv'), el('span', 'st run', 'running'));
-      d.append(s, el('pre', 'args'), el('div', 'res')); stepFor().append(d); els[e.toolCallId] = d; scroll(); break; }
+      d.append(s, el('pre', 'args'), el('div', 'res')); subButton(d, e.name, els.agent); stepFor().append(d); els[e.toolCallId] = d; scroll(); break; }
     case 'TOOL_CALL_ARGS': { const d = els[e.toolCallId]; if (d) { d.querySelector('.args').append(e.delta); later(d, () => { d.querySelector('.pv').textContent = d.querySelector('.args').textContent.replace(/\s+/g, ' ').slice(0, 90); }); } break; }
     case 'TOOL_CALL_RESULT': { const d = els[e.toolCallId]; if (!d) break;
-      const nm = d.querySelector('.nm').textContent, box = d.querySelector('.res'); box.replaceChildren();
+      const nm = d.querySelector('.nm').textContent, box = d.querySelector('.res'); box.replaceChildren(); const child = spawnChild(e.content); if (child) d.dataset.child = child;
       for (const x of unwrapHeading(e.content) || [{ heading: '', content: e.content }]) { if (x.heading && x.heading !== nm) box.append(el('div', 'rh', x.heading)); box.append(el('pre', '', x.content)); }
       break; }
     case 'TOOL_CALL_END': { const st = els[e.toolCallId]?.querySelector('.st'); if (st) { st.className = 'st done'; st.textContent = 'done'; } break; }
     case 'RAW': agentBody().append(el('div', 'raw', rawText(e.data ?? e.value))); break;
   }
 }
+
+// ---- sub-agent transcripts (card 35): read from the agent on demand when the modal opens, never stored in the chat ----
+// A spawn tool call: Agent Zero's subordinate row (call_subordinate, "Calling Subordinate Agent", type subagent), OpenClaw's sessions_spawn,
+// Hermes' delegate_task. The button shows only when the chat's agent declares the subagents capability.
+const SPAWN_TOOL = /^(subagent|sessions_spawn|delegate_task|call_subordinate)$|subordinate/i;
+const canSub = (id) => !!agents.find((a) => a.id === id)?.canSubagents;
+/** OpenClaw's sessions_spawn receipt names the child session (childSessionKey): then the modal opens that one directly. */
+function spawnChild(text) { const m = typeof text === 'string' && text.match(/"?childSessionKey"?\s*[:=]\s*"?([^"\s,}]+)/); return m ? m[1] : ''; }
+function subButton(d, name, agentId) {
+  if (!SPAWN_TOOL.test(name || '') || !canSub(agentId)) return;
+  const b = el('button', 'ghost mini subview', 'View transcript'); b.type = 'button';
+  b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); openSub(d); };
+  d.querySelector('summary').insertBefore(b, d.querySelector('summary .st'));
+}
+let sub = null; // {thread, list, child, gen}
+const subOpen = () => !$('subm').hidden;
+function subStatus(text, err) { $('substat').textContent = text; $('substat').classList.toggle('err', !!err); }
+async function openSub(d) {
+  setNav(false);
+  sub = { thread: threadId, list: null, child: d.dataset.child || '', gen: 0 };
+  $('subttl').textContent = 'Sub-agent transcript'; $('subpick').hidden = true; $('sublog').replaceChildren(); $('subm').hidden = false; $('subclose').focus();
+  if (sub.child) return loadSub();
+  subStatus('Looking for the sub-agents of this chat…');
+  try {
+    const r = await api(`/api/threads/${sub.thread}/subagents`), j = await r.json().catch(() => ({}));
+    if (!r.ok) return subStatus(j.error || `Could not list the sub-agents (${r.status})`, true);
+    sub.list = j.subagents || [];
+    if (!sub.list.length) return subStatus(j.listed ? 'The agent has no sub-agents for this chat (they may have been deleted).' : 'This tool call does not name its sub-agent.', !j.listed);
+    // The spawn rows and the agent's children are both in start order: the n-th spawn row of the chat picks the n-th child to begin with.
+    const rows = [...document.querySelectorAll('#msgs details.tool')].filter((x) => x.querySelector('.subview')), n = rows.indexOf(d);
+    sub.child = sub.list[Math.max(0, Math.min(n, sub.list.length - 1))].id;
+    drawSubPick(); loadSub();
+  } catch (err) { subStatus('Could not list the sub-agents: ' + err.message, true); }
+}
+function drawSubPick() {
+  const box = $('subpick'); box.replaceChildren(); box.hidden = !sub.list || sub.list.length < 2; if (box.hidden) return;
+  sub.list.forEach((c, i) => {
+    const b = el('button', 'ghost mini' + (c.id === sub.child ? ' on' : ''), `${i + 1}. ${(c.label || c.id).slice(0, 40)}${c.running ? ' (running)' : ''}`); b.type = 'button';
+    b.title = c.label || c.id; b.onclick = () => { sub.child = c.id; drawSubPick(); loadSub(); }; box.append(b);
+  });
+}
+async function loadSub() {
+  if (!sub?.child) return;
+  const gen = ++sub.gen; subStatus('Loading the transcript from the agent…');
+  try {
+    const r = await api(`/api/threads/${sub.thread}/subagents/${encodeURIComponent(sub.child)}`), j = await r.json().catch(() => ({}));
+    if (!sub || gen !== sub.gen) return; // closed, or another child picked meanwhile
+    if (!r.ok) return subStatus(j.error || `Could not read the transcript (${r.status})`, true);
+    if (j.label) $('subttl').textContent = 'Sub-agent: ' + j.label.slice(0, 80);
+    if (!j.exists) { $('sublog').replaceChildren(); return subStatus('The agent no longer has this sub-agent.', true); }
+    if (j.unavailable) { $('sublog').replaceChildren(); return subStatus('Cannot be read from here: ' + j.unavailable, true); }
+    subStatus(j.running ? 'Still working: press Refresh to read it again.' : j.events.length ? '' : 'The sub-agent has no messages yet.');
+    subRender(j.events || [], $('sublog'), !j.running);
+  } catch (err) { if (sub && gen === sub.gen) subStatus('Could not read the transcript: ' + err.message, true); }
+}
+/** The child's events drawn like the main log (messages, thinking, tool cards), into the modal; nothing here touches the chat. */
+function subRender(events, box, finished) {
+  box.replaceChildren(); const m = {}, tools = {};
+  for (const e of events) {
+    switch (e.type) {
+      case 'USER_MESSAGE': box.append(el('div', 'bubble', e.text)); break;
+      case 'TEXT_MESSAGE_START': box.append((m[e.messageId] = { node: el('div', 'md'), raw: '' }).node); break;
+      case 'TEXT_MESSAGE_CONTENT': case 'TEXT_MESSAGE_SNAPSHOT': { const x = (m[e.messageId] ||= (() => { const node = el('div', 'md'); box.append(node); return { node, raw: '' }; })()); x.raw = e.type === 'TEXT_MESSAGE_SNAPSHOT' ? e.text : x.raw + e.delta; break; }
+      case 'REASONING_CONTENT': { let r = m['r' + e.messageId]; if (!r) { const dd = el('details', 'think'); dd.append(el('summary', '', 'Thinking'), el('div', 'tx')); box.append(dd); r = m['r' + e.messageId] = { node: dd, raw: '' }; } r.raw += e.delta; r.node.querySelector('.tx').textContent = r.raw; break; }
+      case 'TOOL_CALL_START': { const dd = el('details', 'tool'), s = el('summary'); s.append(el('span', '', '🔧'), el('span', 'nm', e.name), el('span', 'pv'), el('span', 'st run', 'running')); dd.append(s, el('pre', 'args'), el('div', 'res')); box.append(dd); tools[e.toolCallId] = dd; break; }
+      case 'TOOL_CALL_ARGS': { const dd = tools[e.toolCallId]; if (dd) { dd.querySelector('.args').append(e.delta); dd.querySelector('.pv').textContent = dd.querySelector('.args').textContent.replace(/\s+/g, ' ').slice(0, 90); } break; }
+      case 'TOOL_CALL_RESULT': { const dd = tools[e.toolCallId]; if (!dd) break; const nm = dd.querySelector('.nm').textContent, res = dd.querySelector('.res'); res.replaceChildren();
+        for (const x of unwrapHeading(e.content) || [{ heading: '', content: e.content }]) { if (x.heading && x.heading !== nm) res.append(el('div', 'rh', x.heading)); res.append(el('pre', '', x.content)); } break; }
+      case 'TOOL_CALL_END': { const st = tools[e.toolCallId]?.querySelector('.st'); if (st) { st.className = 'st done'; st.textContent = 'done'; } break; }
+      case 'ACTIVITY': box.append(el('div', 'subact', e.activity)); break;
+      case 'RAW': box.append(el('div', 'raw', rawText(e.data ?? e.value))); break;
+    }
+  }
+  for (const x of Object.values(m)) if (x.node.classList.contains('md')) x.node.innerHTML = markdown(unwrapMd(x.raw));
+  if (finished) for (const st of box.querySelectorAll('.st.run')) { st.className = 'st done'; st.textContent = 'done'; }
+}
+function closeSub() { $('subm').hidden = true; sub = null; }
+$('subclose').onclick = closeSub;
+$('subrefresh').onclick = () => loadSub();
+$('subm').onmousedown = (e) => { if (e.target === $('subm')) closeSub(); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && subOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeSub(); } }, true);
 
 async function follow(id, agentId) {
   follower?.abort();
@@ -1263,7 +1357,7 @@ document.addEventListener('keydown', (e) => {
 
 // ---- settings and the management LLM (docs/MANAGEMENT-LLM.md) ----
 let mgr = { enabled: false, ready: false };
-const modalOpen = () => !$('gm').hidden || !$('pm').hidden || searchOpen();
+const modalOpen = () => !$('gm').hidden || !$('pm').hidden || searchOpen() || subOpen();
 async function loadSettings() {
   try { const r = await api('/api/settings'); if (r.ok) mgr = (await r.json()).manager; } catch {}
   orgState();

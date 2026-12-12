@@ -53,6 +53,7 @@ In Docker, mount it read-only: `- ./connectors:/connectors:ro` and set `TROPILLA
 | `readback` | the connector implements `transcript()`: the agent's own record can be read back |
 | `usage` | reports exact token counts (otherwise the hub estimates) |
 | `approvals` | asks before tool use (reserved: the hub does not render approvals yet) |
+| `subagents` | the connector implements `subagentTranscript()` (and optionally `subagents()`): a sub-agent's own record can be read on demand (the View transcript action on a spawn tool card) |
 
 - **`config`** is a JSON Schema subset: `string`, `number`, `boolean` and `array` (of strings) fields, `enum`, `default`, `required`, and the annotations `x-label`, `x-help`, `x-secret` (a credential) and `x-scope` (`agent`: the operator sets it; `user`: each user will, once there are accounts). The hub checks an agent's `options` against it when the hub starts, and says which option is wrong.
 
@@ -96,7 +97,7 @@ Settings → Connectors → *Settings* draws one control per field of the `confi
 - Honour `signal` (cancel); implement `stop()` if the agent keeps working after a disconnect.
 - Pair `TEXT_MESSAGE_START` / `TEXT_MESSAGE_END` and `TOOL_CALL_START` / `TOOL_CALL_END`.
 - Anything you cannot map goes out as `RAW`, so nothing is silently lost.
-- Declare only the capabilities you implement: `stop`, `nudge` and `readback` mean the methods exist.
+- Declare only the capabilities you implement: `stop`, `nudge`, `readback` and `subagents` mean the methods exist.
 - Record a real stream with `npm run capture`, review it, and keep it in `fixtures/` as a regression test.
 - Pass the conformance kit (section 5) before you share a connector.
 
@@ -107,7 +108,7 @@ The hub ships a conformance kit, the same checks the built-in connectors pass (`
 - yields only known events with their fields, never `RUN_STARTED` / `RUN_FINISHED` / `RUN_ERROR`, and closes every message and tool call it opens before a successful run ends;
 - ends within a short time when the signal aborts, even if the agent says nothing;
 - **throws, with a message,** when the agent fails (a failure that ends in a clean finish is a bug);
-- declares exactly the capabilities it implements (`stop`, `nudge`, `readback`);
+- declares exactly the capabilities it implements (`stop`, `nudge`, `readback`, `subagents`);
 - **never leaks a secret.** The harness plants distinctive values (canaries) where your connector reads its credentials, runs failing scenarios in which the fake agent *echoes the request back* (as a debug proxy or a careless API does), and fails the connector if a canary shows up, as is, URL-encoded or base64, in an event, the error, the log or a file it wrote. Scrub what you are about to say: `scrub(text, [secrets])` and `safeUrlText(url)` are in `src/core/redact.ts`, and `ctx.log` does it for you.
 
 Run it against a connector directory:

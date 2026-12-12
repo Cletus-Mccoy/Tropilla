@@ -1,0 +1,95 @@
+{
+ "_source": "Shaped after the Hermes Agent API server source (gateway/platforms/api_server.py: GET /api/sessions with include_children, _message_response fields; agent/subagents/child_run.py: source subagent, parent_session_id), not a live capture.",
+ "sessions": {
+  "object": "list",
+  "limit": 200,
+  "offset": 0,
+  "has_more": false,
+  "data": [
+   {
+    "id": "child-a",
+    "source": "subagent",
+    "parent_session_id": "thread-1",
+    "title": null,
+    "preview": "Summarise the README",
+    "started_at": 1797000100.0,
+    "ended_at": 1797000160.0
+   },
+   {
+    "id": "cont-1",
+    "source": "api_server",
+    "parent_session_id": "thread-1",
+    "title": "Continuation after compression",
+    "started_at": 1797000200.0,
+    "ended_at": null
+   },
+   {
+    "id": "child-b",
+    "source": "subagent",
+    "parent_session_id": "thread-1",
+    "title": "Lint check",
+    "started_at": 1797000300.0,
+    "ended_at": null
+   },
+   {
+    "id": "child-x",
+    "source": "subagent",
+    "parent_session_id": "thread-9",
+    "title": "Someone else's",
+    "started_at": 1797000000.0,
+    "ended_at": null
+   }
+  ]
+ },
+ "messages": {
+  "object": "list",
+  "session_id": "child-a",
+  "pagination": {
+   "limit": 200,
+   "offset": 0,
+   "order": "oldest",
+   "returned": 5
+  },
+  "data": [
+   {
+    "id": 1,
+    "role": "system",
+    "content": "You are a focused sub-agent."
+   },
+   {
+    "id": 2,
+    "role": "user",
+    "content": "Summarise the README in one line."
+   },
+   {
+    "id": 3,
+    "role": "assistant",
+    "content": "",
+    "reasoning": "Read the file first.",
+    "tool_calls": [
+     {
+      "id": "call_1",
+      "type": "function",
+      "function": {
+       "name": "read_file",
+       "arguments": "{\"path\":\"README.md\"}"
+      }
+     }
+    ]
+   },
+   {
+    "id": 4,
+    "role": "tool",
+    "tool_call_id": "call_1",
+    "tool_name": "read_file",
+    "content": "# Demo\nA small demo project."
+   },
+   {
+    "id": 5,
+    "role": "assistant",
+    "content": "A small demo project.",
+    "token_count": 7
+   }
+  ]
+ }
+}

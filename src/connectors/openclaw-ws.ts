@@ -2,13 +2,13 @@
 import { appendFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { secret } from '../core/config.ts';
-import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
+import type { AgentConfig, AgentTranscript, Connector, ConnectorFactory, RunInput, SubAgentTranscript } from '../core/connector.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { assertUrlAllowed } from '../core/netguard.ts';
 import { safeUrlText, scrub } from '../core/redact.ts';
 import { makeOpenaiCompat } from './openai-compat.ts';
 import { loadOrCreateIdentity, signDevice, type DeviceIdentity } from './openclaw-device.ts';
-import { contentText, rowsToTurns } from './transcript-util.ts';
+import { contentText, rowsToEvents, rowsToTurns } from './transcript-util.ts';
 
 /**
  * OpenClaw over its Gateway WebSocket (docs/SYNC.md, "OpenClaw (0.8.3)"): chat with live tool events, and read-back of what was typed in
@@ -470,6 +470,28 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
           }
           if (pendingAbort.get(sessionKey) === ac) pendingAbort.delete(sessionKey);
         })();
+      }
+    },
+    // A sub-agent's own session (card 35): the key comes from the sessions_spawn receipt the hub stored; the hub checks that the key is in
+    // this thread's stored tool results before asking. chat.history only reads: nothing is sent to the child.
+    async subagentTranscript(threadId: string, childKey: string, signal?: AbortSignal): Promise<SubAgentTranscript> {
+      if (childKey === keyOf(threadId)) return { exists: false, events: [] }; // the chat's own session is not a sub-agent
+      const scope = childKey.startsWith('agent:') ? {} : agentId; // a canonical key already names its agent
+      try {
+        let rows: unknown[] = []; let cursor: string | undefined; let running: boolean | undefined;
+        for (let page = 0; page < 5; page++) {
+          const h = await client.request('chat.history', { sessionKey: childKey, ...scope, ...(cursor ? { cursor } : {}) }, signal);
+          if (h?.kind === 'reset') return { exists: false, events: [] };
+          if (page === 0 && h && typeof h === 'object' && 'inFlightRun' in h) running = !!h.inFlightRun;
+          rows = [...(Array.isArray(h?.messages) ? h.messages : []), ...rows];
+          cursor = typeof h?.olderCursor === 'string' ? h.olderCursor : undefined;
+          if (!cursor) break;
+        }
+        return { exists: true, ...(running !== undefined ? { running } : {}), events: rowsToEvents(rows, `sub-${childKey}`) };
+      } catch (e) {
+        if (e instanceof GatewayError && (e.code === 'FORBIDDEN' || e.code === 'MISSING_SCOPE')) return { exists: true, events: [], unavailable: e.message };
+        if (e instanceof GatewayError && /not.?found|unknown session|no such session/i.test(`${e.code} ${e.message}`)) return { exists: false, events: [] };
+        throw e;
       }
     },
     async transcript(threadId: string, signal?: AbortSignal): Promise<AgentTranscript> {

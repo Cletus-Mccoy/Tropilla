@@ -41,6 +41,7 @@ A connector ships a `connector.json` next to its module:
 | `readback` | can return the agent's own transcript | read-through sync (the "Refresh from agent" action, the poll) |
 | `usage` | reports exact token counts | exact stats instead of estimates |
 | `approvals` | asks before tool use | an approval prompt in the chat (section 8) |
+| `subagents` | can read a sub-agent's own transcript on demand (`subagentTranscript`, optionally `subagents`) | the View transcript action on a spawn tool card and its modal (section 4, card 35) |
 
 The conformance kit (section 6) checks that a connector does what its manifest says.
 
@@ -65,6 +66,16 @@ export type ConnectorContext = {
 ```
 
 `Connector` stays what it is today (`run`, `stop`, `nudge`, `transcript`, `close`), with one change: `RunInput` gains `userId` (and, later, `workspace`), so a connector asks `ctx.secret('apiKey', input.userId)` instead of holding one key for the whole hub. In single-token mode `userId` is the one built-in user and `secret()` reads the same env variable as today, so existing configs and connectors keep working unchanged.
+
+**Sub-agent transcripts (card 35, built).** Two optional methods, declared together as the capability `subagents` (the conformance kit checks the pair `subagents` / `subagentTranscript`):
+
+```ts
+subagents?(threadId: string, signal?: AbortSignal): Promise<SubAgent[]>;          // {id, label?, running?, startedAt?}, oldest first
+subagentTranscript?(threadId: string, childId: string, signal?: AbortSignal): Promise<SubAgentTranscript>;
+// SubAgentTranscript = {exists, unavailable?, running?, label?, events: (HubEventBody | {type: 'USER_MESSAGE', text})[]}
+```
+
+Both only read: they never start, stop or send anything to the agent. `subagentTranscript` is required for the capability; `subagents` is optional and serves two purposes: the page lets the user pick a child when the spawn row does not name one, and the hub checks that a requested child belongs to the thread. The hub exposes them as `GET /api/threads/:id/subagents` (`{listed, subagents}`) and `GET /api/threads/:id/subagents/:childId` (`{id, exists, running, label, events, unavailable}`); both are GET, so a read-only API token may use them. A connector without the capability answers `501` with `code: "NOT_SUPPORTED"`; a child that is not the thread's answers `404` with `code: "UNKNOWN_SUBAGENT"` (with a list, the child must be in it; without one, its id must appear, as a whole token, in a tool result stored for the thread, which is how an OpenClaw `childSessionKey` is checked); an agent error is `502`. **Nothing is stored**: the transcript is what the agent holds at that moment, so the event log, history, sync and stats are unchanged. The per-connector details are in [SUBAGENTS-RESEARCH.md](SUBAGENTS-RESEARCH.md), section "What was built".
 
 **Config schema.** The manifest's `config` is a JSON Schema subset (string, number, boolean, enum, array of strings; `required`; `default`) plus three annotations: `x-label` and `x-help` for the form, `x-secret: true` for fields that are credentials, and `x-scope: "agent" | "user"` for who may set them (section 5). The UI renders a form from it; the server validates the same schema before saving, so a hand-written config and a form-saved one are checked identically. Secret fields are write-only: the API accepts them, stores them encrypted, and afterwards returns only `{set: true, hint: "…k3f9"}`.
 

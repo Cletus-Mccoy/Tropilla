@@ -115,6 +115,29 @@
       });
       return;
     }
+    if (scenario === 'subagents') { // card 35: an agent with the subagents capability; its run has one subordinate call
+      await step('a sub-agent tool call shows View transcript, which opens the child transcript in a modal', async () => {
+        type($('input'), 'go'); $('send').click();
+        await waitFor('the run to finish', () => finished() && text($('msgs')).includes('Done.'));
+        const btn = await waitFor('the View transcript button', () => document.querySelector('#msgs details.tool .subview'));
+        if (btn.textContent !== 'View transcript') throw new Error('the button says ' + btn.textContent);
+        const card = btn.closest('details.tool'); btn.click();
+        await waitFor('the modal', () => visible($('subm')));
+        if (card.open) throw new Error('the button also toggled the tool card');
+        await waitFor('the child transcript', () => text($('sublog')).includes('find it') && $('sublog').querySelector('details.tool .nm')?.textContent === 'search' && $('sublog').querySelector('.md strong')?.textContent === 'it');
+        await waitFor('the running note', () => /Still working/.test(text($('substat'))));
+        if ($('subttl').textContent !== 'Sub-agent: researcher') throw new Error('the title says ' + $('subttl').textContent);
+      });
+      await step('Refresh reads the transcript again', async () => {
+        $('sublog').replaceChildren(); $('subrefresh').click();
+        await waitFor('the transcript again', () => text($('sublog')).includes('find it'));
+      });
+      await step('Escape closes the modal and leaves the chat as it was', async () => {
+        key(document, 'Escape'); await waitFor('the modal to close', () => !visible($('subm')));
+        if (text($('msgs')).includes('find it')) throw new Error('the child transcript leaked into the chat');
+      });
+      return;
+    }
     if (scenario === 'layout') { // a narrow viewport: only the composer-row layout
       await step('the New chat button is level with the composer, also when the textarea grows', async () => {
         checkLayout('empty chat');

@@ -1,0 +1,94 @@
+{
+ "_source": "Shaped after the Agent Zero v2.16 source (helpers/state_snapshot.py, AgentContext.output, tools/call_subordinate.py), not a live capture: no live agent was asked. Replace with a reviewed capture when one exists.",
+ "parentPoll": {
+  "logs": [],
+  "active": false,
+  "paused": false,
+  "contexts": [
+   {
+    "id": "ctx-child-2",
+    "name": "Check the disk",
+    "created_at": "2026-12-12T10:05:00+00:00",
+    "running": true,
+    "type": "user",
+    "parent_context_id": "thread-1",
+    "parent_agent_number": 0,
+    "parent_context_kind": "subordinate",
+    "parent_context_label": "disk checker",
+    "subordinate_slot": "default"
+   },
+   {
+    "id": "thread-1",
+    "name": "Main chat",
+    "created_at": "2026-12-12T10:00:00+00:00",
+    "running": true,
+    "type": "user"
+   },
+   {
+    "id": "ctx-child-1",
+    "name": "Researcher",
+    "created_at": "2026-12-12T10:01:00+00:00",
+    "running": false,
+    "type": "user",
+    "parent_context_id": "thread-1",
+    "parent_agent_number": 0,
+    "parent_context_kind": "subordinate",
+    "parent_context_label": "researcher",
+    "subordinate_slot": "default"
+   },
+   {
+    "id": "ctx-other",
+    "name": "Another chat's worker",
+    "created_at": "2026-12-12T09:00:00+00:00",
+    "running": false,
+    "type": "user",
+    "parent_context_id": "thread-9",
+    "parent_context_kind": "subordinate"
+   }
+  ]
+ },
+ "childPoll": {
+  "active": false,
+  "paused": false,
+  "logs": [
+   {
+    "no": 0,
+    "type": "user",
+    "heading": "",
+    "content": "Find the release date of version 2.",
+    "kvps": {},
+    "agentno": 1
+   },
+   {
+    "no": 1,
+    "type": "agent",
+    "heading": "A1: Searching the changelog",
+    "content": "",
+    "kvps": {
+     "reasoning": "Look in the changelog first."
+    },
+    "agentno": 1
+   },
+   {
+    "no": 2,
+    "type": "code_exe",
+    "heading": "A1: Using tool 'code_execution_tool'",
+    "content": "2.0.0 2026-11-02",
+    "kvps": {
+     "code": "grep -n '2.0.0' CHANGELOG.md"
+    },
+    "agentno": 1
+   },
+   {
+    "no": 3,
+    "type": "response",
+    "heading": "A1: Responding",
+    "content": "Version 2 was released on 2026-11-02.",
+    "kvps": {
+     "finished": true
+    },
+    "agentno": 1
+   }
+  ]
+ }
+}

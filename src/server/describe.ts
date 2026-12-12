@@ -44,9 +44,9 @@ export const CONNECTOR_INFO: Record<string, { label: string; streams: string[]; 
 /** What each built-in connector declares (the manifest of a connector that ships inside the hub). */
 export const BUILTIN_CAPABILITIES: Record<string, Capability[]> = {
   'openai-compat': ['stream', 'reasoning', 'tools', 'usage', 'history-hub'],
-  hermes: ['stream', 'reasoning', 'tools', 'usage', 'sessions', 'readback'],
-  'agent-zero': ['stream', 'reasoning', 'tools', 'stop', 'nudge', 'sessions', 'readback', 'history-agent'],
-  openclaw: ['stream', 'tools', 'usage', 'stop', 'sessions', 'readback'],
+  hermes: ['stream', 'reasoning', 'tools', 'usage', 'sessions', 'readback', 'subagents'],
+  'agent-zero': ['stream', 'reasoning', 'tools', 'stop', 'nudge', 'sessions', 'readback', 'history-agent', 'subagents'],
+  openclaw: ['stream', 'tools', 'usage', 'stop', 'sessions', 'readback', 'subagents'],
   claude: ['stream', 'reasoning', 'tools', 'usage', 'history-hub'],
   cli: ['stream', 'reasoning', 'tools', 'stop', 'usage', 'history-hub'],
   demo: ['stream', 'reasoning', 'tools', 'stop', 'nudge', 'history-hub'],

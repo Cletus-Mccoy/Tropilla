@@ -11,7 +11,7 @@
  *      appear in the events, the thrown error, what the connector logged, or any file it wrote. The values are checked as is, URL-encoded
  *      and base64 (a Basic header or a login form carries them that way). This is the check that catches a connector echoing an upstream
  *      error body that contains the request headers.
- *   5. Capabilities: the declared capability list matches the methods the connector really has (`stop`, `nudge`, `transcript`).
+ *   5. Capabilities: the declared capability list matches the methods the connector really has (`stop`, `nudge`, `transcript`, `subagentTranscript`).
  *
  * Use it from a test:
  *
@@ -177,7 +177,7 @@ export async function runConformance(sub: Submission): Promise<Report> {
   if (firstConnector) {
     const c = firstConnector as unknown as Record<string, unknown>;
     const has = (m: string) => typeof c[m] === 'function';
-    for (const [cap, method] of [['stop', 'stop'], ['nudge', 'nudge'], ['readback', 'transcript']] as const) {
+    for (const [cap, method] of [['stop', 'stop'], ['nudge', 'nudge'], ['readback', 'transcript'], ['subagents', 'subagentTranscript']] as const) {
       const declared = sub.capabilities.includes(cap);
       add('(declaration)', `capability ${cap}`, declared === has(method), declared === has(method) ? undefined : declared ? `declares "${cap}" but has no ${method}()` : `has ${method}() but does not declare "${cap}"`);
     }

@@ -4,6 +4,8 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 
 ## Unreleased
 
+- Docs: update the roadmap to reflect shipped connectors and identify the remaining work.
+
 - Docs: the README now matches the code: the OpenClaw WebSocket connector and the Claude Code runner preset are described as built, the quick-start check is `scripts/quickstart-check.ts`, the clone URL is real and image tags carry the `v` prefix (`v0.17.1`). New top section with a connector table of what each agent shows, a comparison with chat front ends, and the private-address guard (`allowedHosts`, `TROPILLA_ALLOW_PRIVATE_URLS`) next to the local Ollama example. docs/ARCHITECTURE.md no longer calls `allowedHosts` unenforced, and docs/WRITING-A-CONNECTOR.md describes the 0.16.0 behaviour for an agent whose connector did not load. The package and image descriptions use the same one-line description.
 
 ## 0.17.1

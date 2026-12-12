@@ -1,5 +1,7 @@
 # Roadmap
 
+Last reviewed: 2026-12-12.
+
 Goal: a lightweight chat UI for AI agents that shows what the agent is doing (tool calls, steps,
 reasoning), that anyone can run themselves with one container, and that also exists as one hosted web
 app where people connect **their own** agents from anywhere.
@@ -7,7 +9,7 @@ app where people connect **their own** agents from anywhere.
 Principles that stay fixed: zero runtime dependencies in the core, one container, connectors are small
 files, the event log is the source of truth, and nothing in the code knows how it is deployed.
 
-## 0. Now (0.1.x, shipped)
+## 0. Initial foundation (0.1.x, shipped)
 
 - Canonical event model, detached runs, SQLite event log, SSE with resume.
 - Connectors: `openai-compat`, `hermes`, `agent-zero`.
@@ -112,8 +114,10 @@ Also in this phase:
 
 ## 6. Connectors to add
 
-- [ ] OpenClaw over its websocket protocol (device pairing) for real tool visibility; chat completions only gives text today.
-- [ ] OpenHands, goose, Claude Code (SDK/headless), Codex CLI, Aider, Open Interpreter.
+- [x] OpenClaw Gateway WebSocket connector with device pairing (0.8.3; requires a `deviceModule`).
+- [x] Codex CLI via the runner and `cli` connector (0.13.0).
+- [x] Claude Code runner preset (0.15.0).
+- [ ] OpenHands, goose, Aider, Open Interpreter.
 - [ ] MCP-aware connector: show tools an agent has and let the user approve tool calls (human-in-the-loop events).
 - [ ] A2A and AG-UI passthrough connectors so any compliant agent works without custom code.
 - [ ] Connector test kit: record a live run, replay it as a fixture, assert the event mapping (already how the hermes and agent-zero ones are tested; make it a documented tool).

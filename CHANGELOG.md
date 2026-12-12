@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- **Fixed: a Hermes answer showed above the tool calls of its run** (card 37). Hermes reports its tools in the middle of one completion, and the text before a tool and the answer after it were one message, so the answer was appended above the tools. A tool call now closes the text before it and the answer is a message of its own, below the tools; thinking after a tool gets its own block too. This applies to every OpenAI-compatible agent.
+
 ## 0.16.0
 
 - Agents can be switched on and off in Settings, without a restart (card 28, docs/AGENT-LIFECYCLE-DESIGN.md). The config may start an agent off with `"enabled": false`; the switch overrides it and Reset to config removes the override. Switching an agent off stops its running reply and keeps its chats.

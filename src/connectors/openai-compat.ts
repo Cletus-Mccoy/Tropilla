@@ -75,8 +75,21 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
         throw new Error(clean(`upstream ${res.status}: ${(await res.text()).slice(0, 300)}`));
       }
 
-      const messageId = `${input.runId}-m`;
+      // One message per stretch of text between tool calls. Hermes runs its tools server-side and reports them as named events in the middle
+      // of one completion, so text before a tool and the answer after it arrive on one stream: under a single message id the answer was
+      // appended to the text above the tool calls (card 37). A tool call therefore closes the open text, and what follows gets a new id.
+      let seg = 0, segUsed = false;
+      let messageId = `${input.runId}-m`;
       let textOpen = false;
+      function* breakText(evs: Iterable<HubEventBody>): Generator<HubEventBody> {
+        for (const ev of evs) {
+          if (ev.type === 'TOOL_CALL_START' && segUsed) {
+            if (textOpen) { yield { type: 'TEXT_MESSAGE_END', messageId }; textOpen = false; }
+            messageId = `${input.runId}-m${++seg}`; segUsed = false;
+          }
+          yield ev;
+        }
+      }
       const openTools = new Map<number, string>(); // index -> toolCallId
       // A finished stream says so: a finish_reason, then [DONE]. An agent that is restarted mid-reply may close the response cleanly,
       // which looks like a normal end; without either marker the reply was cut short and the run must not count as finished.
@@ -87,7 +100,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
         if (msg.data === '[DONE]') { ended = true; break; }
         if (msg.event) {
           const mapped = onNamedEvent?.(msg);
-          if (mapped) yield* mapped;
+          if (mapped) yield* breakText(mapped);
           else yield { type: 'RAW', source: `openai-compat:${msg.event}`, data: msg.data };
           continue;
         }
@@ -113,6 +126,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
         }
         const reasoning = delta.reasoning_content ?? delta.reasoning;
         if (typeof reasoning === 'string' && reasoning) {
+          segUsed = true;
           yield { type: 'REASONING_CONTENT', messageId, delta: reasoning };
         }
         for (const tc of delta.tool_calls ?? []) {
@@ -120,7 +134,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
           if (!openTools.has(idx)) {
             const id = tc.id ?? `${input.runId}-t${idx}`;
             openTools.set(idx, id);
-            yield { type: 'TOOL_CALL_START', toolCallId: id, name: tc.function?.name ?? '' };
+            yield* breakText([{ type: 'TOOL_CALL_START', toolCallId: id, name: tc.function?.name ?? '' }]);
           }
           if (tc.function?.arguments) {
             yield { type: 'TOOL_CALL_ARGS', toolCallId: openTools.get(idx)!, delta: tc.function.arguments };
@@ -128,7 +142,7 @@ export function makeOpenaiCompat(agent: AgentConfig, onNamedEvent?: NamedEventHa
         }
         if (typeof delta.content === 'string' && delta.content) {
           if (!textOpen) {
-            textOpen = true;
+            textOpen = true; segUsed = true;
             yield { type: 'TEXT_MESSAGE_START', messageId, role: 'assistant' };
           }
           yield { type: 'TEXT_MESSAGE_CONTENT', messageId, delta: delta.content };

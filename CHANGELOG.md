@@ -2,6 +2,13 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## 0.17.1
+
+- **The chat shows that OpenClaw is waiting for its sub-agent** (card 47). After `sessions_spawn` and `sessions_yield` OpenClaw ends its turn while the sub-agent works, so the chat looked finished and stalled. The status line now stays busy with *Waiting for the sub-agent to report back* and the time since, the chat reads back from the agent every 8 seconds instead of 20 while it waits, and the late answer ends it (as do a new message, a new run, switching chats, or an hour without an answer). Built from the event log, so a reopened chat shows the same state.
+- **Fixed: the OpenClaw context meter showed only from the second reply** (cards 40 and 41). A new OpenClaw session sends no session snapshot during its first run; the connector now reads the session row once with `sessions.describe` when a run is over. Agent Zero is unchanged (its meter already came with the first run on 0.17.0).
+- **Fixed: View transcript on an OpenClaw `sessions_spawn` card** (card 35) no longer gives up when it is clicked before the spawn receipt has arrived: it waits for the receipt and opens the child. A receipt that arrives JSON-escaped is read too, and a failed read shows the agent's error code next to the message.
+- **Fixed: the sidebar trash icon covered the chat title** (card 25). The row keeps a lane for the icon, so the title (and the line under it) ends in an ellipsis before it.
+
 ## 0.17.0
 
 - **Sub-agent transcripts** (card 35): a spawn tool card (Agent Zero subordinate, OpenClaw `sessions_spawn`, Hermes `delegate_task`) has a **View transcript** action that opens the sub-agent's own messages, thinking and tool calls in a modal, with a Refresh button while it still works. The transcript is read from the agent when the modal opens and is never stored in the chat. Built for Agent Zero v2.12+ (child contexts), OpenClaw (the child session named in the spawn receipt) and Hermes in session mode (its sub-agent sessions). Connectors declare the new capability `subagents` with `subagentTranscript()` and an optional `subagents()`; the hub serves `GET /api/threads/:id/subagents` and `GET /api/threads/:id/subagents/:childId` (read-only tokens allowed; `501 NOT_SUPPORTED` without the capability, `404 UNKNOWN_SUBAGENT` for a child that is not the chat's). Details and limits: [docs/SUBAGENTS-RESEARCH.md](docs/SUBAGENTS-RESEARCH.md).

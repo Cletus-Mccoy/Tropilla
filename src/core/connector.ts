@@ -68,6 +68,13 @@ export interface Connector {
    * `childId` comes from `subagents()` or from the spawn tool call's stored result (OpenClaw's `childSessionKey`).
    */
   subagentTranscript?(threadId: string, childId: string, signal?: AbortSignal): Promise<SubAgentTranscript>;
+  /**
+   * The model's context window as read from the agent's model server or gateway (card 41, docs/STATS.md "Context fill"), for the chat's context
+   * meter. Must not wait: return what is known now (undefined when nothing is) and look it up in the background when nothing fresh is known
+   * (`detectedWindow` in src/core/context-window.ts does both). The hub asks when a run starts and again when it finishes. A window the
+   * connector reports itself (`context_window` on its usage event) and the agent's `contextWindow` setting both win over this one.
+   */
+  contextWindow?(): number | undefined;
   /** Release long-lived resources (a WebSocket) when the hub shuts down. */
   close?(): void;
 }

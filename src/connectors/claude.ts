@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import { secret } from '../core/config.ts';
+import { detectedWindow, lookupAnthropicWindow } from '../core/context-window.ts';
 import { guardedFetch } from '../core/netguard.ts';
 import { safeUrlText, scrub } from '../core/redact.ts';
 import type { HubEventBody } from '../core/events.ts';
@@ -110,8 +111,11 @@ export const claude: ConnectorFactory = (agent: AgentConfig): Connector => {
   const clean = (s: string) => scrub(s, [apiKey]);
   const maxRetries = Math.max(0, Math.min(5, Number(o.maxRetries ?? 2)));
   const maxContinuations = Math.max(0, Math.min(10, Number(o.maxContinuations ?? 4)));
+  // The context window from the Models API (max_input_tokens), or from a gateway's model list under the same address (card 41).
+  const window = detectedWindow((signal) => (apiKey ? lookupAnthropicWindow(base, String(o.model || DEFAULT_MODEL), apiKey, API_VERSION, { signal }) : Promise.resolve(undefined)));
 
   return {
+    contextWindow: () => window.get(),
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       if (!apiKey) throw new Error('no API key for this agent: set it in its settings (Settings → Connectors → Settings), or name an environment variable with options.apiKeyEnv, for example "ANTHROPIC_API_KEY"');
       const messages: Msg[] = toMessages(input.history, input.message);

@@ -1,0 +1,6 @@
+{
+  "about": "Answers of Agent Zero's connector plugin route POST /api/plugins/_a0_connector/v1/token_status (body: context = the context id), in the shape of the upstream handler plugins/_a0_connector/api/v1/token_status.py at Agent Zero a6e41ca. Written from that source, not captured from a live instance; no private data.",
+  "counted": { "ok": true, "context_id": "thread-1", "token_count": 18342, "context_window": 131072 },
+  "noWindow": { "ok": true, "context_id": "thread-1", "token_count": 912, "context_window": null },
+  "empty": { "ok": true, "context_id": "thread-1", "token_count": null, "context_window": null }
+}

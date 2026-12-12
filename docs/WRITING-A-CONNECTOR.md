@@ -77,10 +77,11 @@ export default {
 };
 ```
 
-`create(ctx)` is called once per configured agent of your type, and returns a connector (`run`, and optionally `stop`, `nudge`, `transcript`, `state`, `close`: see `src/core/connector.ts`). The context:
+`create(ctx)` is called once per configured agent of your type, and returns a connector (`run`, and optionally `stop`, `nudge`, `transcript`, `state`, `contextWindow`, `close`: see `src/core/connector.ts`). The context:
 
 - **`ctx.agentId`**, **`ctx.options`**: the agent's non-secret options with the schema defaults filled in. Secret fields (and their `<name>Env`) are **not** in it.
 - **`ctx.secret(name, userId)`**: a credential, resolved when you ask: from the environment variable named by `<name>Env` in the agent's options, or the value saved in the UI. `name` must be declared `x-secret` in the manifest. Do not cache it or put it in an event.
+- **The model's context window** (optional, card 41): when your agent does not report `context_window` but you know an OpenAI-compatible or Anthropic endpoint and the model name, implement `contextWindow()` with `detectedWindow` and `lookupContextWindow` (or `lookupAnthropicWindow`) from `src/core/context-window.ts`. It must return at once (what is known, or undefined) and look the window up in the background; the hub asks when a run starts and uses the answer when it ends, after the agent's `contextWindow` setting and a window your usage event reports. See [STATS.md](STATS.md) "Context fill".
 - **`ctx.log`**: `info` and `warn`; every value `secret()` has returned is replaced by `***` in what is printed.
 - **`ctx.state`**: `get(key)` and `set(key, value)`, a small private store per agent (a device identity, a cursor), kept in `<data dir>/connector-state/<agent>.json` with mode 0600, outside the chat database.
 - Read no `process.env` yourself: the context carries what you need.

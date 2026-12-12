@@ -219,6 +219,22 @@ export function itemsAfterNewUserMessage(logs: LogItem[], usersBefore: number): 
   return logs.filter((l) => l.no > mine.no);
 }
 
+/** Agent Zero's connector plugin route that reports a context's prompt size and the chat model's window (card 41). */
+export const TOKEN_STATUS = 'plugins/_a0_connector/v1/token_status';
+
+/**
+ * The usage fields of a token_status answer: `token_count` is the prompt of A0's latest model call (its ctx_window data; between runs or after
+ * a restart the plugin estimates it from the history instead) and `context_window` the chat model's configured context length. Undefined when
+ * the answer has neither.
+ */
+export function tokenStatusUsage(j: unknown): { context_tokens?: number; context_window?: number } | undefined {
+  if (!j || typeof j !== 'object') return undefined;
+  const r = j as { token_count?: unknown; context_window?: unknown };
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : undefined);
+  const used = n(r.token_count), max = n(r.context_window);
+  return used || max ? { ...(used ? { context_tokens: used } : {}), ...(max ? { context_window: max } : {}) } : undefined;
+}
+
 /**
  * Agent Zero over its web API (message_async + poll). Uses the hub thread id as the A0 context,
  * so A0 keeps its own memory per thread: set `history: "none"` on the agent.
@@ -226,6 +242,11 @@ export function itemsAfterNewUserMessage(logs: LogItem[], usersBefore: number): 
  * options: baseUrl, username | usernameEnv, password | passwordEnv, pollMs (700), maxSeconds (900: the longest SILENCE, a run is
  * ended only when A0's log shows nothing new for this long, so a long task that keeps working is not cut off), idleSeconds (3: A0 idle
  * this long without a finish marker closes the run), notTakenSeconds (8)
+ *
+ * Context fill (card 41): once a run has ended, one call to the connector plugin's token_status route (session login, like the rest) gives the
+ * prompt size and the model's window for the chat's context meter. An Agent Zero without that plugin answers 404 and is not asked again
+ * until the connector is rebuilt; any other failure is ignored. `api/ctx_window_get` would also give the count, but it returns the whole
+ * prompt text, so it is not used.
  */
 export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
   const o = agent.options;
@@ -237,6 +258,18 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
   const maxMs = Number(o.maxSeconds ?? 900) * 1000;
   const idleMs = Number(o.idleSeconds ?? 3) * 1000, notTakenMs = Number(o.notTakenSeconds ?? 8) * 1000;
   const session = new A0Session({ baseUrl, username, password });
+  let noTokenStatus = false; // this Agent Zero has no connector plugin (the route answered 404 without the plugin's own error)
+  /** The context fill after a run, as a usage event; quiet on any failure, at most a few seconds. */
+  async function* contextFill(context: string, signal: AbortSignal): AsyncGenerator<HubEventBody> {
+    if (noTokenStatus) return;
+    try {
+      const u = tokenStatusUsage(await session.call(TOKEN_STATUS, { context }, AbortSignal.any([signal, AbortSignal.timeout(3000)])));
+      if (u) yield { type: 'CUSTOM', name: 'usage', value: u };
+    } catch (e) {
+      const m = String((e as Error)?.message ?? '');
+      if (/: 404 /.test(m) && !/Context not found/.test(m)) noTokenStatus = true;
+    }
+  }
 
   return {
     // Aborting the request does not stop A0 (it works on server-side), and the abort also cancels the
@@ -312,10 +345,11 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
         if (mapper.finished) break;
         if (p.active === false && !p.paused) { if (!idle++) idleSince = Date.now(); } else idle = 0;
         if (idle >= IDLE_POLLS && Date.now() - idleSince >= idleMs) {
-          if (countUserItems(logs) > usersBefore) { yield { type: 'ACTIVITY', activity: 'Agent Zero is waiting for input: closing this run' }; return; }
+          if (countUserItems(logs) > usersBefore) { yield { type: 'ACTIVITY', activity: 'Agent Zero is waiting for input: closing this run' }; yield* contextFill(context, input.signal); return; }
           if (Date.now() - started > Math.max(notTakenMs, idleMs * 4)) throw new Error('Agent Zero is idle and shows no new message: it did not take the message');
         }
       }
+      yield* contextFill(context, input.signal);
     },
   };
 };

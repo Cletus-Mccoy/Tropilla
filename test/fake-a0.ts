@@ -7,13 +7,19 @@ type Item = { no: number; type: string; content: string; heading?: string; kvps?
  * another client, so no finish marker ever appears); 'ignore' drops the message; 'stuck' logs it and works forever.
  */
 export async function fakeA0(mode: 'normal' | 'taken' | 'ignore' | 'stuck' = 'normal') {
-  const s = { logs: [] as Item[], active: false, paused: false, mode, calls: [] as string[], answerMs: 40, fail: 0 };
+  const s = { logs: [] as Item[], active: false, paused: false, mode, calls: [] as string[], answerMs: 40, fail: 0, tokenStatus: undefined as unknown, tokenStatusAsks: [] as unknown[] };
   const add = (type: string, content: string, kvps?: Record<string, unknown>) => { s.logs.push({ no: s.logs.length, type, content, ...(kvps ? { kvps } : {}), timestamp: Date.now() / 1000 }); };
   const server = createServer((req, res) => {
     let raw = ''; req.on('data', (c) => (raw += c));
     req.on('end', () => {
       if (req.url?.startsWith('/login')) { res.writeHead(302, { 'set-cookie': 'session=1; Path=/', location: '/' }); return res.end(); }
       if (req.url === '/api/csrf_token') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ok: true, token: 'csrf' })); }
+      // The connector plugin's token_status route (card 41): unset = an Agent Zero without the plugin (404, as for any unknown route).
+      if (req.url === '/api/plugins/_a0_connector/v1/token_status') {
+        s.tokenStatusAsks.push(raw ? JSON.parse(raw) : {});
+        if (s.tokenStatus === undefined) { res.writeHead(404, { 'content-type': 'text/html' }); return res.end('<h1>Not Found</h1>'); }
+        res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(s.tokenStatus));
+      }
       const name = req.url?.match(/^\/api\/(\w+)$/)?.[1]; const body = raw ? JSON.parse(raw) : {};
       if (name) s.calls.push(name);
       if (name === 'poll' && s.fail > 0) { s.fail--; res.writeHead(502); return res.end('bad gateway'); }

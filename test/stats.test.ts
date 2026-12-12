@@ -15,7 +15,9 @@ const until = async (f: () => boolean | Promise<boolean>, ms = 5000) => { const 
 async function agentServer(o: { usage?: boolean; tool?: boolean; fail?: boolean; delay?: number } = {}) {
   const bodies: any[] = [];
   const server: Server = createServer(async (req, res) => {
-    let s = ''; for await (const c of req) s += c; bodies.push(JSON.parse(s));
+    let s = ''; for await (const c of req) s += c;
+    if (req.method !== 'POST') { res.writeHead(404); return res.end(); } // the hub's context-window lookup (GET, card 41) is not a run
+    bodies.push(JSON.parse(s));
     if (o.fail) { res.writeHead(500); return res.end('boom'); }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const send = (x: object) => res.write(`data: ${JSON.stringify(x)}\n\n`);

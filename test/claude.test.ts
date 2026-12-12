@@ -19,6 +19,7 @@ async function fakeAnthropic(replies: Reply[]) {
   const server: Server = createServer((req, res) => {
     let raw = ''; req.on('data', (c) => (raw += c));
     req.on('end', () => {
+      if (req.method !== 'POST') { res.writeHead(404); res.end(); return; } // the hub's context-window lookup (GET, card 41) is not a run
       let body: any; try { body = JSON.parse(raw); } catch { body = raw; }
       seen.push({ headers: req.headers, body, url: req.url });
       const r = replies[Math.min(seen.length - 1, replies.length - 1)]!;

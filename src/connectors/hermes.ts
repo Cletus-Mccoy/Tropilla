@@ -87,6 +87,19 @@ export const HERMES_INTERRUPTED = 'Hermes was restarted mid-reply; the reply is 
  * (reasoning, a tool call, the answer, or before the first token: then the reply is simply empty). Hermes only:
  * other OpenAI-compatible servers may report zeros for real.
  */
+/**
+ * The context fill from Hermes' usage block, once Hermes reports it (card 41). Proposed upstream, not merged yet: `context_used` and
+ * `context_max` (with context_percent, context_source, context_estimated), or `last_prompt_tokens`. Hermes' `prompt_tokens` adds up every
+ * model call of its own tool loop, so it is never used for this. Returns the usage fields for the hub's context meter, or undefined.
+ */
+export function hermesContext(u: unknown): { context_tokens?: number; context_window?: number } | undefined {
+  if (!u || typeof u !== 'object') return undefined;
+  const r = u as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : undefined);
+  const used = n(r.context_used) ?? n(r.last_prompt_tokens), max = n(r.context_max);
+  return used ? { context_tokens: used, ...(max ? { context_window: max } : {}) } : undefined;
+}
+
 export function failInterrupted(run: (input: RunInput) => AsyncIterable<HubEventBody>): (input: RunInput) => AsyncGenerator<HubEventBody> {
   return async function* (input) {
     let zero = false; // the LAST usage report decides: a restart can land while reasoning, during a tool call, mid-answer or before any output
@@ -94,6 +107,8 @@ export function failInterrupted(run: (input: RunInput) => AsyncIterable<HubEvent
       if (ev.type === 'CUSTOM' && ev.name === 'usage') {
         const u = ev.value as { prompt_tokens?: unknown; completion_tokens?: unknown } | null;
         zero = !!u && typeof u === 'object' && Number(u.prompt_tokens) === 0 && Number(u.completion_tokens) === 0;
+        const ctx = hermesContext(u);
+        if (ctx) { yield { ...ev, value: { ...(u as object), ...ctx } }; continue; }
       }
       yield ev;
     }

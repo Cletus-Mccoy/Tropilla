@@ -33,22 +33,33 @@ Per connector:
 
 The meter's number is the **prompt size of the run's latest model call**: what the agent sent the model last, so roughly what its next turn starts from. It is not the sum of a run's prompts (a tool loop sends the growing conversation many times). The connector reports it on its usage event, the hub stores it on the run's `RUN_FINISHED` event as `context: {used, max?}` (so it is rebuilt from the event log like everything else, and `Clear stats` does not remove it), and the page shows the latest one of the chat.
 
-The window (`max`) comes from the agent's config when it sets **`contextWindow`** (tokens; it wins), otherwise from the connector when the agent reports it. Without either, the meter shows the used tokens without a percentage.
+The window (`max`) is taken from the first of these that knows it:
+
+1. the agent's config, when it sets **`contextWindow`** (tokens);
+2. the connector, when the agent reports it with its usage (OpenClaw, Agent Zero);
+3. **detected** by the hub from the server the agent already talks to (card 41), with the key the agent already uses, read-only:
+   - `GET <baseUrl>/models`: the model's entry in the list; vLLM gives `max_model_len` (some servers `context_length` or `context_window`, the Anthropic API `max_input_tokens`);
+   - otherwise `GET <baseUrl>/model/info`: a LiteLLM gateway's model info (also under `/v1`), the entries whose `model_name` is the agent's model, `model_info.max_input_tokens` (the smallest when several deployments share the name). A normal virtual key may call it: the gateway lists the models that key may use. A model LiteLLM has no limit for (not in its model map and none set in the gateway's `model_info`) gives nothing;
+   - for `claude`: the Anthropic Models API, `GET /v1/models/{model}` (`max_input_tokens`), then the two above for a gateway that speaks the Messages API.
+
+   The lookup never holds up a run: it starts in the background when a run starts (so it is usually known when that run ends; at worst it shows from the next one), times out after a few seconds, fails quietly, and is kept per connector (one agent with its options in force, so one model) for 6 hours, a failure for 15 minutes. A changed model or address rebuilds the connector and so asks again. It is not made when the agent sets `contextWindow`.
+
+Without any of them, the meter shows the used tokens without a percentage.
 
 ```json
 { "id": "local", "type": "openai-compat", "contextWindow": 131072, "options": { "baseUrl": "http://localhost:8000/v1", "model": "my-model", "streamUsage": true } }
 ```
 
-`contextWindow` is a config.json key (declared agents); agents added in Settings do not have it yet.
+`contextWindow` is a config.json key (declared agents); agents added in Settings do not have it yet. Not built (a follow-up if it is needed): a hub-level setting naming a gateway to ask by model name for agents whose own endpoint does not report a window. Today every connector that reports used tokens has an endpoint of its own to ask (or reports the window itself), so it would have no user.
 
 | Connector | Context used | Window |
 | --- | --- | --- |
-| `openai-compat` | The call's prompt tokens, with `"streamUsage": true` (one model call per run, so exact for a model server such as vLLM, LiteLLM or Ollama). | `contextWindow` |
-| `claude` | Input plus cache-read and cache-creation tokens of the run's last request. | `contextWindow` |
-| `cli` | Claude Code, Qwen Code: the last model call's usage; OpenCode: the last step's. Codex reports usage per turn only (summed over its model calls), so none. | `contextWindow` |
+| `openai-compat` | The call's prompt tokens, with `"streamUsage": true` (one model call per run, so exact for a model server such as vLLM, LiteLLM or Ollama). | `contextWindow`, else detected from `baseUrl` (vLLM model list, LiteLLM model info; Ollama's OpenAI API reports none) |
+| `claude` | Input plus cache-read and cache-creation tokens of the run's last request. | `contextWindow`, else the Models API (`max_input_tokens`) at `baseUrl` |
+| `cli` | Claude Code, Qwen Code: the last model call's usage; OpenCode: the last step's. Codex reports usage per turn only (summed over its model calls), so none. | `contextWindow`, else detected from `gatewayUrl` (the Models API for `claude-code`; a model alias such as `sonnet` is not an id and finds nothing). The hub must reach the gateway itself; the runner reaching it is not enough |
 | `openclaw` | The session's own count (`totalTokens`) from the session snapshot the gateway attaches to agent events; a snapshot taken mid-run may still show the previous turn. | The gateway's `contextTokens`, unless `contextWindow` is set |
-| `hermes` | None: Hermes' prompt tokens add up every model call of its own tool loop, and its API reports no per-call figure. | |
-| `agent-zero` | None: the poll API reports no token counts. | |
+| `hermes` | None yet: Hermes' prompt tokens add up every model call of its own tool loop, and its API reports no per-call figure. The connector is ready for the fields proposed upstream (not merged yet): once Hermes' usage block carries `context_used` (or `last_prompt_tokens`), the meter shows for Hermes. The summed prompt tokens are never used. | `context_max` from the same usage block, once Hermes sends it |
+| `agent-zero` | Asked once after each run from the connector plugin's `POST /api/plugins/_a0_connector/v1/token_status` (session login): the prompt of A0's latest model call, or, when A0 has none recorded (after a restart), its estimate from the history. An Agent Zero without the plugin answers 404 and is not asked again until the hub restarts or the agent's settings change. `api/ctx_window_get` is not used: it returns the whole prompt text. | The chat model's context length from the same answer, unless `contextWindow` is set |
 
 ## Usage (Settings → Usage)
 

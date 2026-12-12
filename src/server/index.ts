@@ -366,6 +366,9 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     // Context fill: the connector reports the prompt size of its latest model call (`context_tokens`) and, when it knows it, the window
     // (`context_window`); the latest report wins. The agent's own `contextWindow` setting overrides the window. Sent on RUN_FINISHED.
     let ctxUsed: number | undefined, ctxMax: number | undefined;
+    // A window read from the agent's model server (card 41) is the last resort; asking now starts the lookup in the background, so it is
+    // usually known by the end of this run. Not asked when the agent's setting decides anyway.
+    if (agent.contextWindow === undefined) connectors.get(agentId)?.contextWindow?.();
     const chars = new Map<string, number>();
     const measure = (ev: HubEventBody) => {
       if ((ev.type === 'TEXT_MESSAGE_CONTENT' || ev.type === 'REASONING_CONTENT' || ev.type === 'TEXT_MESSAGE_SNAPSHOT') && ttft === null) ttft = Date.now() - t0;
@@ -397,7 +400,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     try {
       for await (const ev of connectors.get(agentId)!.run({ threadId, runId, message, history, signal: ac.signal, userId: 'owner' })) { measure(ev); push(ev); }
       finish('ok');
-      const max = agent.contextWindow ?? ctxMax;
+      const max = agent.contextWindow ?? ctxMax ?? (ctxUsed ? connectors.get(agentId)?.contextWindow?.() : undefined);
       push(ctxUsed ? { type: 'RUN_FINISHED', context: { used: ctxUsed, ...(max ? { max } : {}) } } : { type: 'RUN_FINISHED' });
     } catch (err) {
       finish(ac.signal.aborted ? 'cancelled' : 'error');

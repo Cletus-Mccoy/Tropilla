@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import { secret } from '../core/config.ts';
+import { detectedWindow, lookupContextWindow } from '../core/context-window.ts';
 import { guardedFetch } from '../core/netguard.ts';
 import type { HubEventBody } from '../core/events.ts';
 import { scrub } from '../core/redact.ts';
@@ -39,11 +40,18 @@ export const STREAM_ENDED_EARLY = 'the stream ended before the agent finished (n
  * A plain model server answers each run with one model call, so the prompt tokens of its usage report are the conversation's context fill:
  * they also go out as `context_tokens`. Only for this connector type: agents behind the same protocol (Hermes) add up the prompts of every
  * model call of their own tool loop.
+ *
+ * The window comes from the same server (card 41): vLLM's model list (`max_model_len`) or a LiteLLM gateway's model info, asked with the
+ * agent's own key and headers in the background (src/core/context-window.ts).
  */
 export const openaiCompat: ConnectorFactory = (agent: AgentConfig): Connector => {
   const base = makeOpenaiCompat(agent);
+  const o = agent.options, apiKey = secret(o, 'apiKey');
+  const headers = { ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}), ...((o.headers as Record<string, string> | undefined) ?? {}) };
+  const window = detectedWindow((signal) => lookupContextWindow(String(o.baseUrl ?? ''), String(o.model ?? agent.id), headers, { signal }));
   return {
     ...base,
+    contextWindow: () => window.get(),
     async *run(input: RunInput) {
       for await (const ev of base.run(input)) {
         if (ev.type === 'CUSTOM' && ev.name === 'usage' && ev.value && typeof ev.value === 'object') {

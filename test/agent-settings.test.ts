@@ -88,6 +88,7 @@ async function backend(label: string) {
   const seen: { auth?: string; path?: string }[] = [];
   const server: Server = createServer(async (req, res) => {
     for await (const _ of req) { /* drain */ }
+    if (req.method !== 'POST') { res.writeHead(404); return res.end(); } // the hub's context-window lookup (GET, card 41) is not a run
     seen.push({ auth: req.headers.authorization, path: req.url });
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: label } }] })}\n\ndata: [DONE]\n\n`);

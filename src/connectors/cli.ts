@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
 import { secret } from '../core/config.ts';
+import { detectedWindow, lookupAnthropicWindow, lookupContextWindow } from '../core/context-window.ts';
 import { guardedFetch } from '../core/netguard.ts';
 import { safeUrlText, scrub } from '../core/redact.ts';
 import type { HubEventBody } from '../core/events.ts';
@@ -36,8 +37,15 @@ export const cli: ConnectorFactory = (agent: AgentConfig): Connector => {
   const sessions = new Map<string, string>(); // thread id -> the CLI's own session id
   const active = new Map<string, Active>();
   const headers = () => ({ 'content-type': 'application/json', authorization: `Bearer ${runnerToken}` });
+  // The model's context window, asked of the gateway the CLI uses (card 41): the Anthropic Models API for claude-code, otherwise a vLLM
+  // model list or a LiteLLM model info. The hub must be able to reach that gateway too; when it cannot, the meter shows used tokens only.
+  const gatewayUrl = String(o.gatewayUrl || ''), model = String(o.model || '');
+  const window = detectedWindow((signal) => (!gatewayUrl || !model ? Promise.resolve(undefined)
+    : preset === 'claude-code' ? lookupAnthropicWindow(gatewayUrl, model, apiKey, undefined, { signal })
+    : lookupContextWindow(gatewayUrl, model, apiKey ? { authorization: `Bearer ${apiKey}` } : {}, { signal })));
 
   return {
+    contextWindow: () => window.get(),
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       if (!PRESET_IDS.includes(preset)) throw new Error(`unknown preset ${JSON.stringify(preset.slice(0, 40))}: choose one of ${PRESET_IDS.join(', ')} in this agent's settings`);
       if (!runnerUrl) throw new Error('no runner configured: set runnerUrl in this agent\'s settings (docs/RUNNER.md)');

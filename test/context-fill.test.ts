@@ -6,7 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createParser } from '../src/connectors/cli-parsers.ts';
-import { sessionContext } from '../src/connectors/openclaw-ws.ts';
+import { openclaw, sessionContext } from '../src/connectors/openclaw-ws.ts';
+import type { AgentConfig } from '../src/core/connector.ts';
+import type { HubEventBody } from '../src/core/events.ts';
+import { fakeGateway } from './fake-gateway.ts';
 import { loadConfig, type HubConfig } from '../src/core/config.ts';
 import type { AnyStoredEvent } from '../src/core/events.ts';
 import { createHub } from '../src/server/index.ts';
@@ -89,6 +92,24 @@ test('openclaw: the session snapshot on agent events gives the window and, once 
   assert.deepEqual(sessionContext({ stream: 'tool', session: { contextTokens: 200000, totalTokens: 51234, totalTokensFresh: true } }), { context_tokens: 51234, context_window: 200000 });
   assert.deepEqual(sessionContext({ contextTokens: 200000, totalTokens: 51234, totalTokensFresh: false }), { context_window: 200000 }, 'a stale count is not shown');
   assert.equal(sessionContext({ stream: 'tool', data: { phase: 'start' } }), undefined);
+});
+
+test('openclaw: the first reply of a new session gets its context fill from sessions.describe at the end of the run (cards 40, 41)', async () => {
+  const collect = async (it: AsyncIterable<HubEventBody>) => { const out: HubEventBody[] = []; for await (const e of it) out.push(e); return out; };
+  const run = (c: ReturnType<typeof openclaw>) => collect(c.run({ threadId: 't1', runId: 'r1', message: 'hi', history: [], signal: new AbortController().signal }));
+  const asked: string[] = [];
+  const gw = await fakeGateway({ tools: false, canonicalPrefix: 'agent:main:', describe: (key) => { asked.push(key); return { session: { key, contextTokens: 131072, totalTokens: 18250, totalTokensFresh: true } }; } });
+  const c = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url, device: false } } as AgentConfig);
+  try {
+    const ev = await run(c);
+    const usage = ev.filter((e) => e.type === 'CUSTOM' && e.name === 'usage').map((e) => (e as { value: unknown }).value);
+    assert.deepEqual(usage, [{ context_tokens: 18250, context_window: 131072 }]);
+    assert.equal(ev.at(-1)!.type, 'CUSTOM', 'asked once the reply is complete');
+    assert.deepEqual(asked, ['agent:main:hub-t1'], 'the canonical key the gateway returned');
+  } finally { c.close?.(); gw.close(); }
+  const old = await fakeGateway({ tools: false }); // a gateway without sessions.describe: the run ends as before, with no meter
+  const c2 = openclaw({ id: 'oc2', type: 'openclaw', options: { url: old.url, device: false } } as AgentConfig);
+  try { const ev = await run(c2); assert.equal(ev.some((e) => e.type === 'CUSTOM'), false); assert.equal(ev.at(-1)!.type, 'TEXT_MESSAGE_END'); } finally { c2.close?.(); old.close(); }
 });
 
 test('the page shows the meter from RUN_FINISHED.context: used of max with a bar, used alone without a window, hidden for a new chat', () => {

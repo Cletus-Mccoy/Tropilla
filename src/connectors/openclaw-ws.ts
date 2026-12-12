@@ -390,6 +390,18 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
         yield* close();
         return true;
       }
+      /**
+       * Context fill once the run is over (cards 40 and 41): the session snapshot rides only on some agent events, and a new session's
+       * first run carries none (seen live on 2026.12: no tool event of the first run had one), so the meter stayed empty until the second
+       * reply. `sessions.describe` returns the session row with the same fields; asked once, briefly, quiet on any failure.
+       */
+      async function* sessionFill(): AsyncGenerator<HubEventBody> {
+        try {
+          const r = await client.request('sessions.describe', { key: canonical ?? sessionKey, ...agentId }, input.signal, 3000);
+          const ctx = sessionContext(r?.session && typeof r.session === 'object' ? r.session : r), key = ctx ? JSON.stringify(ctx) : '';
+          if (ctx && key !== ctxSeen) { ctxSeen = key; yield { type: 'CUSTOM', name: 'usage', value: ctx }; }
+        } catch (e) { if (input.signal.aborted) throw new Error('cancelled'); }
+      }
       try {
         // A gateway that is down, restarting or busy at run start is waited for like a lost connection mid-run: with backoff, until the
         // time limit (silence) or Stop (card 17). A refusal (pairing, scopes) or a blocked URL still fails at once.
@@ -426,13 +438,13 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
             if (endedAt && Date.now() - endedAt > graceMs) {
               if (open && terminal && terminal !== streamed && terminal.length >= streamed.length) yield { type: 'TEXT_MESSAGE_SNAPSHOT', messageId: mid(), text: terminal };
               else if (!open && terminal && terminal !== last && unseen(terminal)) yield* begin(unseen(terminal));
-              yield* close(); return;
+              yield* close(); yield* sessionFill(); return;
             }
             if (dropped) {
               yield { type: 'ACTIVITY', activity: 'Connection to OpenClaw lost, reconnecting…' };
               await reconnect();
               yield { type: 'ACTIVITY', activity: 'Reconnected to OpenClaw' };
-              if (yield* catchUp()) return;
+              if (yield* catchUp()) { yield* sessionFill(); return; }
               continue;
             }
             // Heartbeat: a socket that has been silent for a while is asked something cheap. No answer means it is dead without having
@@ -463,7 +475,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
             const full = messageText(p.message);
             if (open && full && full !== streamed && full.length >= streamed.length) yield { type: 'TEXT_MESSAGE_SNAPSHOT', messageId: mid(), text: full }; // the authoritative final text
             else if (!open && full && full !== last && unseen(full)) yield* begin(unseen(full)); // no deltas at all, or text not shown yet
-            yield* close();
+            yield* close(); yield* sessionFill();
             return;
           } else if (p.state === 'aborted') throw new Error('cancelled');
           else if (p.state === 'error') throw new Error(client.clean(String(p.errorMessage ?? p.error ?? 'the OpenClaw gateway reported an error')));

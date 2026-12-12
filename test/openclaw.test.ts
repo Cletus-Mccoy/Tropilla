@@ -69,7 +69,9 @@ test('a run: the session is created and subscribed, text streams from chat event
     const usage = ev.find((e) => e.type === 'CUSTOM') as any; assert.deepEqual(usage.value, { prompt_tokens: 12, completion_tokens: 9 });
     const methods = gw.seen.map((s) => s.method);
     assert.deepEqual(methods.slice(0, 4), ['sessions.resolve', 'sessions.create', 'sessions.messages.subscribe', 'chat.send']);
-    assert.equal(gw.seen.at(-1)!.params.sessionKey, 'hub-th1'); assert.equal(gw.seen.at(-1)!.params.agentId, 'main'); assert.equal(gw.seen.at(-1)!.params.idempotencyKey, 'r1');
+    const sent = gw.seen.find((x) => x.method === 'chat.send')!;
+    assert.equal(sent.params.sessionKey, 'hub-th1'); assert.equal(sent.params.agentId, 'main'); assert.equal(sent.params.idempotencyKey, 'r1');
+    assert.deepEqual(methods.slice(4), ['sessions.describe'], 'after the reply: the session row for the context meter, nothing else');
   } finally { conn.close?.(); gw.close(); }
 });
 

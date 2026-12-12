@@ -22,7 +22,7 @@ function* parse(buf: { b: Buffer }): Generator<{ op: number; text: string }> {
 }
 
 export type Row = { role: string; content: unknown; timestamp?: unknown; __openclaw?: { kind?: string; id?: string } };
-export type GatewayOpts = { /** Real device auth: a connect without a device is accepted with NO scopes; a device must be signed correctly and approved (its id in `approved`) to get them. */ pairing?: { approved: Set<string> }; clientIds?: string[]; clientModes?: string[]; token?: string; requirePairing?: boolean; scopes?: string[]; pageSize?: number; tools?: boolean; /** Events carry this before the session key, like the real gateway (`agent:main:` + key). */ canonicalPrefix?: string; /** Chat.send answers with these recorded frames (runId and sessionKey substituted) instead of the canned answer. */ replay?: { event: string; payload: any }[]; /** Events to skip when replaying (by index), for the lost-final case. */ replayStopBefore?: (row: { event: string; payload: any }) => boolean };
+export type GatewayOpts = { /** Real device auth: a connect without a device is accepted with NO scopes; a device must be signed correctly and approved (its id in `approved`) to get them. */ pairing?: { approved: Set<string> }; clientIds?: string[]; clientModes?: string[]; token?: string; requirePairing?: boolean; scopes?: string[]; pageSize?: number; tools?: boolean; /** Events carry this before the session key, like the real gateway (`agent:main:` + key). */ canonicalPrefix?: string; /** Chat.send answers with these recorded frames (runId and sessionKey substituted) instead of the canned answer. */ replay?: { event: string; payload: any }[]; /** Events to skip when replaying (by index), for the lost-final case. */ replayStopBefore?: (row: { event: string; payload: any }) => boolean; /** Answers sessions.describe (the session row); without it the method is unknown, like an older gateway. */ describe?: (key: string) => object };
 
 export async function fakeGateway(o: GatewayOpts = {}) {
   const sessions = new Map<string, Row[]>(); const seen: { method: string; params: any }[] = []; const connects: any[] = []; const sockets = new Set<Socket>();
@@ -64,6 +64,7 @@ export async function fakeGateway(o: GatewayOpts = {}) {
       switch (f.method) {
         case 'sessions.resolve': return res(sessions.has(key) ? { ok: true, key } : { ok: false });
         case 'sessions.create': sessions.set(key, []); return res({ key });
+        case 'sessions.describe': return o.describe ? res(o.describe(key)) : err('METHOD_NOT_FOUND', f.method);
         case 'sessions.messages.subscribe': return res({ subscribed: true, key: (o.canonicalPrefix ?? '') + key });
         case 'chat.history': {
           if (!need('operator.read')) return;

@@ -6,6 +6,7 @@ Two kinds of numbers, both stored as numbers only (never a prompt, an answer or 
 
 - **Under each finished reply: one muted line**, for example `12 s · 38 tok/s · 438 tok`. Values that are not known are left out; an estimate carries a `~`. Click it for the details: time to first output, model, prompt and output tokens, tool calls, output size. Only successful replies get a line.
 - **In the chat header** (hidden on a phone): one totals line, `3 replies · 1.3k tok`, with a popover of at most five rows (replies, time, tokens in and out, average speed, tool calls).
+- **In the chat header: a context meter**, for example `48.2k / 131k · 37%` with a small bar (amber from 75 %, red from 90 %), or `48.2k tok context` when the window is not known. It says how much of the agent's context window the conversation fills, after the latest run that reported it, and shows only for agents whose connector reports it (see "Context fill" below). It is not hidden by the switch below: it is about the chat, not generation stats.
 - **One switch, "Show generation stats in chats"** (Settings → Usage, on by default, remembered in the browser), hides the lines and the header totals.
 
 A "reply" here is one agent run: everything the agent produced between your message and the end of its turn, however many text blocks and tool calls that contained.
@@ -27,6 +28,27 @@ Per connector:
 | OpenClaw (through `openai-compat`) | Same as `openai-compat`. | |
 | `agent-zero` | **Estimated.** The poll API the connector uses reports no token counts. | |
 | `demo` | Estimated. | |
+
+## Context fill
+
+The meter's number is the **prompt size of the run's latest model call**: what the agent sent the model last, so roughly what its next turn starts from. It is not the sum of a run's prompts (a tool loop sends the growing conversation many times). The connector reports it on its usage event, the hub stores it on the run's `RUN_FINISHED` event as `context: {used, max?}` (so it is rebuilt from the event log like everything else, and `Clear stats` does not remove it), and the page shows the latest one of the chat.
+
+The window (`max`) comes from the agent's config when it sets **`contextWindow`** (tokens; it wins), otherwise from the connector when the agent reports it. Without either, the meter shows the used tokens without a percentage.
+
+```json
+{ "id": "local", "type": "openai-compat", "contextWindow": 131072, "options": { "baseUrl": "http://localhost:8000/v1", "model": "my-model", "streamUsage": true } }
+```
+
+`contextWindow` is a config.json key (declared agents); agents added in Settings do not have it yet.
+
+| Connector | Context used | Window |
+| --- | --- | --- |
+| `openai-compat` | The call's prompt tokens, with `"streamUsage": true` (one model call per run, so exact for a model server such as vLLM, LiteLLM or Ollama). | `contextWindow` |
+| `claude` | Input plus cache-read and cache-creation tokens of the run's last request. | `contextWindow` |
+| `cli` | Claude Code, Qwen Code: the last model call's usage; OpenCode: the last step's. Codex reports usage per turn only (summed over its model calls), so none. | `contextWindow` |
+| `openclaw` | The session's own count (`totalTokens`) from the session snapshot the gateway attaches to agent events; a snapshot taken mid-run may still show the previous turn. | The gateway's `contextTokens`, unless `contextWindow` is set |
+| `hermes` | None: Hermes' prompt tokens add up every model call of its own tool loop, and its API reports no per-call figure. | |
+| `agent-zero` | None: the poll API reports no token counts. | |
 
 ## Usage (Settings → Usage)
 

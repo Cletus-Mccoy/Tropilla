@@ -83,6 +83,8 @@ export type AgentConfig = {
   type: string;
   /** "full" resends history every turn; "none" relies on the agent's own session. */
   history?: 'full' | 'none';
+  /** The model's context window in tokens, for the context meter of a chat. Overrides what the connector reports; without either the meter shows used tokens only. */
+  contextWindow?: number;
   /** Connector-specific options. Secrets: use "<field>Env" to name an env var. */
   options: Record<string, unknown>;
 };

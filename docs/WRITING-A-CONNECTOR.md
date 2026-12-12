@@ -51,7 +51,7 @@ In Docker, mount it read-only: `- ./connectors:/connectors:ro` and set `TROPILLA
 | `stop` / `nudge` | the connector implements `stop()` / `nudge()` |
 | `sessions` | the agent has addressable sessions |
 | `readback` | the connector implements `transcript()`: the agent's own record can be read back |
-| `usage` | reports exact token counts (otherwise the hub estimates) |
+| `usage` | reports exact token counts (otherwise the hub estimates): a `CUSTOM` event named `usage` with `prompt_tokens` and `completion_tokens` for the run, and optionally `context_tokens` (the prompt size of the latest model call, for the chat's context meter) and `context_window` (the model's window, when the agent says it) |
 | `approvals` | asks before tool use (reserved: the hub does not render approvals yet) |
 | `subagents` | the connector implements `subagentTranscript()` (and optionally `subagents()`): a sub-agent's own record can be read on demand (the View transcript action on a spawn tool card) |
 

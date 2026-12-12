@@ -13,7 +13,7 @@ import { readSse, type SseMessage } from '../core/sse.ts';
  * until a dedicated connector parses their markers.
  *
  * options: baseUrl (…/v1), model, apiKey | apiKeyEnv, headers?, streamUsage? (true asks the server for token usage in the stream, which
- * makes the generation stats exact; off by default because a strict server may reject the extra field)
+ * makes the generation stats exact and feeds the chat's context meter; off by default because a strict server may reject the extra field)
  */
 /** Maps a named SSE event (event: <name>) to hub events; return undefined to fall back to RAW. */
 export type NamedEventHandler = (msg: SseMessage) => HubEventBody[] | undefined;
@@ -35,7 +35,26 @@ export function streamCut(err: unknown): string {
 /** The run's error when a stream closes without a finish_reason or [DONE] (an agent restarted mid-reply closes it cleanly). */
 export const STREAM_ENDED_EARLY = 'the stream ended before the agent finished (no finish_reason or [DONE]): the agent was restarted or a proxy closed the connection, so the reply above is cut short; the agent may still be working on it';
 
-export const openaiCompat: ConnectorFactory = (agent: AgentConfig): Connector => makeOpenaiCompat(agent);
+/**
+ * A plain model server answers each run with one model call, so the prompt tokens of its usage report are the conversation's context fill:
+ * they also go out as `context_tokens`. Only for this connector type: agents behind the same protocol (Hermes) add up the prompts of every
+ * model call of their own tool loop.
+ */
+export const openaiCompat: ConnectorFactory = (agent: AgentConfig): Connector => {
+  const base = makeOpenaiCompat(agent);
+  return {
+    ...base,
+    async *run(input: RunInput) {
+      for await (const ev of base.run(input)) {
+        if (ev.type === 'CUSTOM' && ev.name === 'usage' && ev.value && typeof ev.value === 'object') {
+          const u = ev.value as { prompt_tokens?: unknown };
+          if (typeof u.prompt_tokens === 'number' && u.prompt_tokens > 0) { yield { ...ev, value: { ...u, context_tokens: u.prompt_tokens } }; continue; }
+        }
+        yield ev;
+      }
+    },
+  };
+};
 
 /**
  * Agent-held session over chat completions: the hub sends only the new message plus a header that names the session (the hub thread id),

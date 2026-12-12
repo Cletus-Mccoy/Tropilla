@@ -265,6 +265,20 @@ export function mapAgentEvent(p: any): HubEventBody[] {
   return [{ type: 'RAW', source: `openclaw:agent:${stream || 'unknown'}`, data: d }];
 }
 
+/**
+ * The gateway attaches a snapshot of the session row to some agent events (seen live on tool events, as `session` and at the top level):
+ * `contextTokens` is the model's context window and `totalTokens` the tokens the session's context holds (fresh when `totalTokensFresh`),
+ * the numbers OpenClaw's own status line shows. A snapshot taken mid-run may still hold the previous turn's count. Returns the usage fields
+ * for the hub's context meter, or undefined when the event carries no snapshot.
+ */
+export function sessionContext(p: any): { context_tokens?: number; context_window?: number } | undefined {
+  const s = p?.session && typeof p.session === 'object' ? p.session : p;
+  if (!s || typeof s !== 'object') return undefined;
+  const max = typeof s.contextTokens === 'number' && s.contextTokens > 0 ? s.contextTokens : undefined;
+  const used = typeof s.totalTokens === 'number' && s.totalTokens > 0 && s.totalTokensFresh !== false ? s.totalTokens : undefined;
+  return max || used ? { ...(used ? { context_tokens: used } : {}), ...(max ? { context_window: max } : {}) } : undefined;
+}
+
 export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
   const o = agent.options;
   const url = typeof o.url === 'string' ? o.url : '';
@@ -325,7 +339,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
       const mid = () => (seg <= 1 ? `${input.runId}-m` : `${input.runId}-m${seg}`);
       function* begin(text: string): Generator<HubEventBody> { seg++; open = true; streamed = text; yield { type: 'TEXT_MESSAGE_START', messageId: mid(), role: 'assistant' }; if (text) yield { type: 'TEXT_MESSAGE_CONTENT', messageId: mid(), delta: text }; }
       function* close(): Generator<HubEventBody> { if (open) { open = false; last = streamed; shown += streamed; yield { type: 'TEXT_MESSAGE_END', messageId: mid() }; } }
-      let endedAt = 0, terminal = '';
+      let endedAt = 0, terminal = '', ctxSeen = '';
       /**
        * The part of a whole reply (final event, terminal reply, history) not shown yet. The gateway's final text joins every segment of the turn
        * (seen live: four segments split by tool calls came back as one 1775-character message), so it is compared with all of them, not
@@ -434,6 +448,8 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
           const { event, payload: p } = next; heard = Date.now();
           if (event === 'agent') {
             if (p?.stream === 'lifecycle' && p.data?.phase === 'end') { endedAt = Date.now(); if (typeof p.data.terminalReply?.text === 'string') terminal = p.data.terminalReply.text; }
+            const ctx = sessionContext(p), key = ctx ? JSON.stringify(ctx) : ''; // a changed snapshot only: it rides on many events
+            if (ctx && key !== ctxSeen) { ctxSeen = key; yield { type: 'CUSTOM', name: 'usage', value: ctx }; }
             yield* mapAgentEvent(p); continue;
           }
           if (event !== 'chat') continue;

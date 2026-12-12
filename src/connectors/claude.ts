@@ -115,7 +115,7 @@ export const claude: ConnectorFactory = (agent: AgentConfig): Connector => {
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
       if (!apiKey) throw new Error('no API key for this agent: set it in its settings (Settings → Connectors → Settings), or name an environment variable with options.apiKeyEnv, for example "ANTHROPIC_API_KEY"');
       const messages: Msg[] = toMessages(input.history, input.message);
-      let promptTokens = 0, completionTokens = 0, cacheRead = 0, cacheWrite = 0, inputOnly = 0, sawUsage = false; // totals over every request of the run
+      let promptTokens = 0, completionTokens = 0, cacheRead = 0, cacheWrite = 0, inputOnly = 0, sawUsage = false, lastPrompt = 0; // totals over every request of the run
       let seq = 0;
       let adaptive = false; // set when the API says this model wants adaptive thinking, and kept for the rest of the run
 
@@ -194,6 +194,7 @@ export const claude: ConnectorFactory = (agent: AgentConfig): Connector => {
         }
         yield* closeOpen(); // a stream that ended mid-block (the connection dropped): close what was opened so the record is whole, then fail below
         inputOnly += u.input; cacheRead += u.read; cacheWrite += u.write; promptTokens += u.input + u.read + u.write; completionTokens += u.out;
+        if (u.input + u.read + u.write > 0) lastPrompt = u.input + u.read + u.write; // the latest request's prompt: the context fill
         if (stop === null) throw new Error('the stream from Anthropic ended before the answer was complete (the connection dropped)');
 
         if (stop === 'pause_turn' && round < maxContinuations) {
@@ -214,7 +215,7 @@ export const claude: ConnectorFactory = (agent: AgentConfig): Connector => {
         else if (stop === 'pause_turn') yield { type: 'ACTIVITY', activity: 'The model paused a long tool run and was continued as far as allowed; ask it to carry on.' };
         break;
       }
-      if (sawUsage) yield { type: 'CUSTOM', name: 'usage', value: { prompt_tokens: promptTokens, completion_tokens: completionTokens, input_tokens: inputOnly, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: cacheWrite } };
+      if (sawUsage) yield { type: 'CUSTOM', name: 'usage', value: { prompt_tokens: promptTokens, completion_tokens: completionTokens, input_tokens: inputOnly, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: cacheWrite, ...(lastPrompt ? { context_tokens: lastPrompt } : {}) } };
     },
   };
 };

@@ -5,7 +5,8 @@
 
 export type HubEventBody =
   | { type: 'RUN_STARTED' }
-  | { type: 'RUN_FINISHED' }
+  /** `context`: how full the agent's context window is after this run, when the connector reported it (see ContextFill). */
+  | { type: 'RUN_FINISHED'; context?: ContextFill }
   | { type: 'RUN_ERROR'; message: string }
   | { type: 'STEP_STARTED'; name: string }
   | { type: 'STEP_FINISHED'; name: string }
@@ -22,6 +23,12 @@ export type HubEventBody =
   | { type: 'ACTIVITY'; activity: string; detail?: unknown }
   | { type: 'CUSTOM'; name: string; value: unknown }
   | { type: 'RAW'; source: string; data: unknown };
+
+/**
+ * How much of the agent's context window the conversation uses: `used` is the prompt size of the run's latest model call (the best measure
+ * of what the next turn starts from), `max` the window when the agent config (`contextWindow`) or the connector says it. Tokens.
+ */
+export type ContextFill = { used: number; max?: number };
 
 /** Stored by the hub, never produced by connectors. */
 export type StoredEvent = HubEventBody & {

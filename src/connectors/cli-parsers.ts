@@ -18,6 +18,8 @@ export interface Parser {
   /** The CLI's own session id, once it has said it. */
   sessionId?: string;
   usage?: Usage;
+  /** The prompt size of the run's latest model call (the context fill), when the CLI reports usage per call. */
+  context?: number;
   /** The run failed: the words to show. */
   error?: string;
   /** The parser has seen enough to know the run cannot succeed (the connector cancels it). */
@@ -34,6 +36,7 @@ class Base {
   runId: string;
   sessionId?: string;
   usage?: Usage;
+  context?: number;
   error?: string;
   fatal?: boolean;
   private n = 0;
@@ -48,6 +51,8 @@ class Base {
     u.input_tokens = (u.input_tokens ?? 0) + input; u.cache_read_input_tokens = (u.cache_read_input_tokens ?? 0) + cacheRead; u.cache_creation_input_tokens = (u.cache_creation_input_tokens ?? 0) + cacheWrite;
     this.usage = u;
   }
+  /** The latest model call's prompt (input plus cache reads and writes): the context fill. Kept apart from the totals above. */
+  protected setContext(prompt: number) { if (prompt > 0) this.context = prompt; }
   /** A whole message at once (the CLI does not stream it). */
   protected whole(raw: string): HubEventBody[] {
     const text = raw.replace(/^\s*\n/, ''); // the model's leading blank lines are noise, and a whitespace-only message is not a message
@@ -157,6 +162,8 @@ class QwenParser extends Base implements Parser {
       case 'stream_event': return this.stream(d.event ?? {});
       case 'assistant': {
         const m = d.message ?? {};
+        // Every model call's whole message carries that call's usage (the final result adds them up): the latest is the context fill.
+        if (m.usage) this.setContext(Number(m.usage.input_tokens ?? 0) + Number(m.usage.cache_read_input_tokens ?? 0) + Number(m.usage.cache_creation_input_tokens ?? 0));
         // The whole message again: Qwen Code sends one `assistant` event after every streamed content block, and only the first has the id that
         // message_start carried. A block that was streamed is matched by count, never by id.
         if (this.streamed.has(str(m.id)) || this.streamedBlocks > 0) { this.streamedBlocks = Math.max(0, this.streamedBlocks - Math.max(1, Array.isArray(m.content) ? m.content.length : 1)); return []; }
@@ -272,6 +279,7 @@ class OpenCodeParser extends Base implements Parser {
         const t = p.tokens ?? {};
         const input = Number(t.input ?? 0), cr = Number(t.cache?.read ?? 0), cw = Number(t.cache?.write ?? 0);
         if (input || t.output) this.addUsage(input + cr + cw, Number(t.output ?? 0), cr, cw, input);
+        this.setContext(input + cr + cw); // one step is one model call
         return [];
       }
       case 'error': this.error = str(d.error?.data?.message ?? d.error?.message ?? d.message ?? d.error) || 'the agent reported an error'; return [];

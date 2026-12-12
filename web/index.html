@@ -116,6 +116,9 @@
   body.nostats .gstat { display:none; } .tot { color:var(--mut); font-size:12px; } .tot[hidden], .totpop[hidden] { display:none; } header .grp { position:relative; } .totpop { position:absolute; top:calc(100% + 8px); right:0; z-index:40; min-width:230px; box-shadow:var(--pop); font-size:12.5px; }
   .auditbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:2px 0 4px; } .auditlist { max-height:260px; overflow:auto; } .auditrow { display:grid; grid-template-columns:auto 1fr; gap:0 10px; padding:6px 0; border-top:1px solid var(--line); font-size:13px; } .auditrow:first-child { border-top:0; } .auditrow .when { grid-row:1 / span 2; color:var(--mut); font-size:12px; min-width:64px; } .auditrow b { color:var(--fg); font-weight:600; } .auditrow small { color:var(--mut); font-size:12.5px; overflow-wrap:anywhere; } .auditrow.bad b { color:var(--bad); }
   .usec { display:flex; flex-direction:column; gap:4px; padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-md, 10px); } .usec strong { font-size:13px; } .usec > div { font-size:13px; color:var(--mut); } .usec > .err { margin:4px 0 0; }
+  .ctxm { display:inline-flex; align-items:center; gap:6px; color:var(--mut); font-size:12px; white-space:nowrap; } .ctxm[hidden] { display:none; }
+  .ctxbar { width:44px; height:5px; border-radius:3px; background:var(--line); overflow:hidden; } .ctxbar[hidden] { display:none; } .ctxbar i { display:block; height:100%; width:0; background:var(--mut); }
+  .ctxm.warn .ctxbar i { background:#d9a400; } .ctxm.full .ctxbar i { background:#d1453b; }
   @media (max-width:760px) { .tot { display:none; } }
   .tabs [role=tab] .count, .reviewbadge { font-style:normal; font-size:11px; font-weight:700; line-height:18px; padding:0 7px; border-radius:999px; background:var(--acc); color:var(--acc-fg); }
   .tabs [role=tab] .count { margin-left:6px; } .tabs [role=tab] .count[hidden], .reviewbadge[hidden] { display:none; }
@@ -535,7 +538,7 @@
   </div>
 </div>
 <div id="chat">
-  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><button id="sugbtn" class="ghost mini iconbtn" hidden aria-label="Suggest a title" title="Suggest a title (asks the Wrangler)"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6-5.6-1.9 5.6-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg></button><button id="autottl" class="autotag" hidden title="The Wrangler named this chat. Click to restore the previous title.">auto title · undo</button><div class="grp"><button id="syncbtn" class="ghost mini iconbtn" hidden aria-label="Refresh from agent" title="Refresh from agent: read back what was typed in the agent itself"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg></button><button id="tot" class="ghost mini tot" hidden title="Totals for this chat"></button><div id="totpop" class="totpop" role="dialog" aria-label="Chat totals" hidden></div><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="The Wrangler sorted this chat into this project. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label><button id="delbtn" class="ghost mini iconbtn" hidden aria-label="Delete chat" title="Delete this chat"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg></button></div></header>
+  <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><button id="sugbtn" class="ghost mini iconbtn" hidden aria-label="Suggest a title" title="Suggest a title (asks the Wrangler)"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6-5.6-1.9 5.6-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg></button><button id="autottl" class="autotag" hidden title="The Wrangler named this chat. Click to restore the previous title.">auto title · undo</button><div class="grp"><button id="syncbtn" class="ghost mini iconbtn" hidden aria-label="Refresh from agent" title="Refresh from agent: read back what was typed in the agent itself"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg></button><span id="ctx" class="ctxm" hidden><span class="ctxbar"><i></i></span><span class="ctxt"></span></span><button id="tot" class="ghost mini tot" hidden title="Totals for this chat"></button><div id="totpop" class="totpop" role="dialog" aria-label="Chat totals" hidden></div><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="The Wrangler sorted this chat into this project. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label><button id="delbtn" class="ghost mini iconbtn" hidden aria-label="Delete chat" title="Delete this chat"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg></button></div></header>
   <div id="syncbar" role="status" hidden><span id="synctx"></span><button id="syncundo" class="ghost mini" hidden>Undo</button><button id="syncfresh" class="primary mini" hidden>Start fresh</button><button id="syncx" class="ghost mini" aria-label="Dismiss">✕</button></div>
   <div id="elsebar" role="status" hidden><span>Agent is working elsewhere.</span><button id="elsestop" class="ghost mini">Stop it</button></div>
   <div id="delbar" hidden role="alert"><span id="deltx"></span><button id="delok" class="ghost mini">Delete chat</button><button id="delno" class="ghost mini">Keep it</button></div>
@@ -889,7 +892,7 @@ function render(e) {
   switch (e.type) {
     case 'USER_MESSAGE': { const { t, body } = turn('user'); t.dataset.seq = e.seq; body.append(el('div', 'bubble', e.text)); if (e.fromAgent) body.append(el('div', 'fromtag', 'from agent')); els = { agent: els.agent }; scroll(); break; }
     case 'RUN_STARTED': runOpen = true; els = { agent: els.agent, runId: e.runId }; $('stop').hidden = false; $('nudge').hidden = false; $('send').hidden = true; live('Working…'); break;
-    case 'RUN_FINISHED': endRun(); refreshThreads(); scheduleStats(); break;
+    case 'RUN_FINISHED': endRun(); if (e.context) drawCtx(e.context); refreshThreads(); scheduleStats(); break;
     case 'RUN_ERROR': endRun(); agentBody().append(e.message === 'cancelled' ? el('div', 'raw', 'Stopped.') : e.message === 'reset' ? el('div', 'raw', 'Run closed on the hub.') : e.message === 'interrupted' ? el('div', 'raw', 'This run was interrupted (the hub restarted or lost it). The agent may have carried on; anything it finished is pulled in by sync.') : el('div', 'err', 'Error: ' + e.message)); refreshThreads(); scheduleStats(); break;
     case 'STEP_STARTED': live(e.name); break;
     case 'ACTIVITY': live(e.activity); break;
@@ -1024,7 +1027,7 @@ function setView() { // the chat bar and the move-to-project picker follow wheth
   if (!threadId) fab(false); // the card belongs to the button
   drawTarget();
 }
-function clearLog(agent) { $('msgs').replaceChildren(); dirty.clear(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
+function clearLog(agent) { $('ctx').hidden = true; $('msgs').replaceChildren(); dirty.clear(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
 
 function logoPic() { // the wordmark; the light-line variant on dark themes (the page follows prefers-color-scheme)
   const pic = document.createElement('picture'), src = document.createElement('source'), img = new Image();
@@ -1566,6 +1569,17 @@ async function loadStats() { // footers under each finished reply, and the total
   for (const run of runs) { const t = document.querySelector(`.turn.agent[data-run="${run.runId}"]`); if (t && !t.querySelector('.gstat') && run.status === 'ok') t.querySelector('.body').append(statFooter(run)); }
   statsFor = totals; $('tot').hidden = !totals.replies;
   if (totals.replies) $('tot').textContent = `${totals.replies} repl${totals.replies === 1 ? 'y' : 'ies'}${totals.completionTokens ? ' · ' + (totals.estimated ? '~' : '') + fmtNum(totals.completionTokens) + ' tok' : ''}`;
+}
+// Context meter: how full the agent's context window is, from the latest run that reported it (RUN_FINISHED.context). Used tokens of the
+// window and a bar when the window is known (agent setting contextWindow, or the connector), used tokens alone when it is not.
+function drawCtx(c) {
+  if (!c || !(c.used > 0)) return;
+  const m = $('ctx'), max = c.max > 0 ? c.max : 0, pct = max ? Math.round((100 * c.used) / max) : null;
+  m.querySelector('.ctxbar').hidden = !max; m.querySelector('.ctxbar i').style.width = max ? Math.min(100, pct) + '%' : '0';
+  m.querySelector('.ctxt').textContent = max ? `${fmtNum(c.used)} / ${fmtNum(max)} · ${pct}%` : `${fmtNum(c.used)} tok context`;
+  m.classList.toggle('warn', pct !== null && pct >= 75 && pct < 90); m.classList.toggle('full', pct !== null && pct >= 90);
+  m.title = `Context: ${c.used.toLocaleString()}${max ? ' of ' + max.toLocaleString() : ''} tokens, the prompt of the agent's latest model call` + (max ? '' : ' (set contextWindow for this agent to see how full it is)');
+  m.hidden = false;
 }
 const scheduleStats = () => { clearTimeout(statsTimer); statsTimer = setTimeout(loadStats, 150); }; // one fetch after a replay of many events
 $('tot').onclick = () => {

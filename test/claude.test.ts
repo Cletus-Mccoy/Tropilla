@@ -44,7 +44,7 @@ test('a plain answer: the request the API documents (key, version, model, stream
     const ev = await collect(make({ baseUrl: api.baseUrl, model: 'claude-test-model', system: 'Be brief.' }).run(input('hi there', [{ role: 'user', text: 'earlier' }, { role: 'assistant', text: 'earlier answer' }])));
     assert.deepEqual(types(ev), ['TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'CUSTOM']);
     assert.equal(text(ev), 'Hello, world!');
-    assert.deepEqual(usage(ev), { prompt_tokens: 125, completion_tokens: 6, input_tokens: 25, cache_read_input_tokens: 100, cache_creation_input_tokens: 0 }, 'prompt = input + cache read + cache creation');
+    assert.deepEqual(usage(ev), { prompt_tokens: 125, completion_tokens: 6, input_tokens: 25, cache_read_input_tokens: 100, cache_creation_input_tokens: 0, context_tokens: 125 }, 'prompt = input + cache read + cache creation');
     const r = api.seen[0]!;
     assert.equal(r.url, '/v1/messages'); assert.equal(r.headers['x-api-key'], KEY); assert.equal(r.headers['anthropic-version'], API_VERSION);
     assert.deepEqual(r.body, { model: 'claude-test-model', max_tokens: 8192, messages: [{ role: 'user', content: 'earlier' }, { role: 'assistant', content: 'earlier answer' }, { role: 'user', content: 'hi there' }], stream: true, system: 'Be brief.' });
@@ -63,7 +63,7 @@ test('thinking, a web search the API runs and a cited answer: reasoning, a tool 
     assert.equal((ev[5] as any).content, 'Release notes - https://example.com/release\nA blog post - https://example.org/blog');
     assert.equal(text(ev), 'The release is out (see the notes).');
     assert.equal((ev[8] as any).source, 'claude:citation');
-    assert.deepEqual(usage(ev), { prompt_tokens: 480, completion_tokens: 211, input_tokens: 480, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, 'message_delta restates the cumulative figures: they replace, never add');
+    assert.deepEqual(usage(ev), { prompt_tokens: 480, completion_tokens: 211, input_tokens: 480, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, context_tokens: 480 }, 'message_delta restates the cumulative figures: they replace, never add');
     assert.deepEqual(api.seen[0]!.body.thinking, { type: 'enabled', budget_tokens: 2000 });
     assert.deepEqual(api.seen[0]!.body.tools, [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }]);
   } finally { api.close(); }
@@ -77,7 +77,7 @@ test('a turn the API pauses is continued: the paused content goes back as the as
     assert.equal(text(ev), 'Done after the pause.');
     assert.deepEqual(api.seen[1]!.body.messages.at(-1), { role: 'assistant', content: [{ type: 'server_tool_use', id: 'srvtoolu_test02', name: 'web_search', input: { query: 'slow topic' } }] });
     assert.deepEqual(api.seen[1]!.body.messages.slice(0, -1), [{ role: 'user', content: 'slow question' }]);
-    assert.deepEqual(usage(ev), { prompt_tokens: 640, completion_tokens: 49, input_tokens: 640, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+    assert.deepEqual(usage(ev), { prompt_tokens: 640, completion_tokens: 49, input_tokens: 640, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, context_tokens: 340 }, 'the context is the last request\'s prompt, not the sum');
     assert.ok(!ev.some((e) => e.type === 'ACTIVITY'));
     // a run that keeps pausing stops after maxContinuations, and says so
     const loop = await fakeAnthropic([{ sse: fixture('claude-pause-1') }]);
@@ -186,7 +186,7 @@ test('live capture, a one-word answer: text and the exact token counts the API r
     const ev = await collect(make({ baseUrl: api.baseUrl }).run(input('Reply with the single word: ok')));
     assert.deepEqual(types(ev), ['TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'CUSTOM']);
     assert.equal(text(ev), 'ok');
-    assert.deepEqual(usage(ev), { prompt_tokens: 18, completion_tokens: 4, input_tokens: 18, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+    assert.deepEqual(usage(ev), { prompt_tokens: 18, completion_tokens: 4, input_tokens: 18, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, context_tokens: 18 });
   } finally { api.close(); }
 });
 
@@ -200,7 +200,7 @@ test('live capture, a web search the API ran: one tool card with its result, the
     assert.equal(result.toolCallId, start[0].toolCallId); assert.match(result.content, /https:\/\/en\.wikipedia\.org\/wiki\/Node\.js/);
     assert.ok(types(ev).indexOf('TOOL_CALL_RESULT') < types(ev).indexOf('TEXT_MESSAGE_START'), 'the search comes before the answer');
     assert.match(text(ev), /Node\.js release is 26\.13\.0/);
-    assert.deepEqual(usage(ev), { prompt_tokens: 14963, completion_tokens: 142, input_tokens: 14963, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+    assert.deepEqual(usage(ev), { prompt_tokens: 14963, completion_tokens: 142, input_tokens: 14963, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, context_tokens: 14963 });
   } finally { api.close(); }
 });
 

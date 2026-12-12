@@ -454,6 +454,20 @@
       if (ms > 3000) throw new Error('a very long output took ' + ms + ' ms to show');
       newChat();
     });
+    await step('the context meter (card 40): hidden without data, used of max with a bar, used alone without a window, gone in a new chat', async () => {
+      window.newChat(); // the page's own New chat (clears the log), not the driver's helper of the same name
+      if (visible($('ctx'))) throw new Error('the meter shows on a new chat');
+      let seq = 1; const ev = (e) => render({ ...e, seq: seq++, runId: 'c', ts: Date.now() });
+      ev({ type: 'USER_MESSAGE', text: 'go' }); ev({ type: 'RUN_STARTED' }); ev({ type: 'RUN_FINISHED' });
+      if (visible($('ctx'))) throw new Error('the meter shows without context data');
+      ev({ type: 'RUN_STARTED' }); ev({ type: 'RUN_FINISHED', context: { used: 98000, max: 131072 } });
+      if (!visible($('ctx'))) throw new Error('the meter does not show');
+      if ($('ctx').textContent !== '98.0k / 131k · 75%') throw new Error('meter text: ' + $('ctx').textContent);
+      if (!$('ctx').classList.contains('warn') || !visible($('ctx').querySelector('.ctxbar'))) throw new Error('75% has no amber bar');
+      ev({ type: 'RUN_STARTED' }); ev({ type: 'RUN_FINISHED', context: { used: 980 } });
+      if ($('ctx').textContent !== '980 tok context' || visible($('ctx').querySelector('.ctxbar'))) throw new Error('without a window: ' + $('ctx').textContent);
+      window.newChat(); if (visible($('ctx'))) throw new Error('the meter stays after New chat');
+    });
     await step('Security: create an API token (shown once, with a copy button), see it with a masked hint, revoke it after a confirm and it is rejected at once', async () => {
       $('setbtn').click(); await waitFor('Settings', () => visible($('gm'))); $('tabSec').click(); await waitFor('the Security tab', () => visible($('pSec')) && visible($('secOn')));
       { // the cards share one vertical gap, the same as the tab's own

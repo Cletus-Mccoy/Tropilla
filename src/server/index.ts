@@ -363,6 +363,9 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     // Generation stats: time, first output, size and tool calls are measured here; tokens come from the connector's usage event when it
     // sends one, otherwise they are estimated from the text (characters / 4) and flagged as such.
     const t0 = Date.now(); let ttft: number | null = null, toolCalls = 0; let usage: { prompt?: number; completion?: number } | undefined;
+    // Context fill: the connector reports the prompt size of its latest model call (`context_tokens`) and, when it knows it, the window
+    // (`context_window`); the latest report wins. The agent's own `contextWindow` setting overrides the window. Sent on RUN_FINISHED.
+    let ctxUsed: number | undefined, ctxMax: number | undefined;
     const chars = new Map<string, number>();
     const measure = (ev: HubEventBody) => {
       if ((ev.type === 'TEXT_MESSAGE_CONTENT' || ev.type === 'REASONING_CONTENT' || ev.type === 'TEXT_MESSAGE_SNAPSHOT') && ttft === null) ttft = Date.now() - t0;
@@ -372,6 +375,9 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       else if (ev.type === 'CUSTOM' && ev.name === 'usage' && ev.value && typeof ev.value === 'object') {
         const u = ev.value as { prompt_tokens?: unknown; completion_tokens?: unknown };
         if (typeof u.prompt_tokens === 'number' || typeof u.completion_tokens === 'number') usage = { prompt: Number(u.prompt_tokens), completion: Number(u.completion_tokens) };
+        const c = ev.value as { context_tokens?: unknown; context_window?: unknown };
+        if (typeof c.context_tokens === 'number' && Number.isFinite(c.context_tokens) && c.context_tokens > 0) ctxUsed = Math.round(c.context_tokens);
+        if (typeof c.context_window === 'number' && Number.isFinite(c.context_window) && c.context_window > 0) ctxMax = Math.round(c.context_window);
       }
     };
     const finish = (status: 'ok' | 'error' | 'cancelled') => { // stored before the closing event, so the page can read it as soon as the run ends
@@ -391,7 +397,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     try {
       for await (const ev of connectors.get(agentId)!.run({ threadId, runId, message, history, signal: ac.signal, userId: 'owner' })) { measure(ev); push(ev); }
       finish('ok');
-      push({ type: 'RUN_FINISHED' });
+      const max = agent.contextWindow ?? ctxMax;
+      push(ctxUsed ? { type: 'RUN_FINISHED', context: { used: ctxUsed, ...(max ? { max } : {}) } } : { type: 'RUN_FINISHED' });
     } catch (err) {
       finish(ac.signal.aborted ? 'cancelled' : 'error');
       push({ type: 'RUN_ERROR', message: ac.signal.aborted ? 'cancelled' : redact(String((err as Error).message ?? err)) });

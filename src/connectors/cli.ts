@@ -113,7 +113,7 @@ export const cli: ConnectorFactory = (agent: AgentConfig): Connector => {
         if (parser.error) throw new Error(clean(parser.error));
         if (exit.code !== 0) throw new Error(clean(`${preset} exited with ${exit.signal ?? `code ${exit.code}`}${stderr.length ? `: ${stderr.slice(-3).join(' | ')}` : ''}`));
         if (!anyOutput) throw new Error(clean(`${preset} finished without saying anything${stderr.length ? `: ${stderr.slice(-3).join(' | ')}` : ''}`));
-        if (parser.usage) yield { type: 'CUSTOM', name: 'usage', value: parser.usage };
+        if (parser.usage || parser.context) yield { type: 'CUSTOM', name: 'usage', value: { ...parser.usage, ...(parser.context ? { context_tokens: parser.context } : {}) } };
       } finally {
         input.signal.removeEventListener('abort', onAbort);
         active.delete(input.threadId);

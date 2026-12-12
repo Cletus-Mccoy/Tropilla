@@ -1,6 +1,6 @@
 FROM node:22-alpine AS base
 LABEL org.opencontainers.image.title="tropilla" \
-      org.opencontainers.image.description="Lightweight web UI to chat with multiple AI agents, with per-agent connectors that show live progress" \
+      org.opencontainers.image.description="One chat for all your AI agents, with live progress" \
       org.opencontainers.image.licenses="Apache-2.0"
 WORKDIR /app
 ENV NODE_ENV=production

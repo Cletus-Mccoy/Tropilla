@@ -13,7 +13,7 @@ connectors/            # TROPILLA_CONNECTORS_DIR=/connectors  (or "connectorsDir
     index.mjs
 ```
 
-In Docker, mount it read-only: `- ./connectors:/connectors:ro` and set `TROPILLA_CONNECTORS_DIR=/connectors`. Every subfolder with a `connector.json` is one connector; a folder without one is ignored (a shared helper folder, for example). A connector that cannot load is listed with the reason under **Settings → Connectors → Connectors that did not load**, and the others carry on: a broken connector is never fatal. An agent in the config that uses a type that did not load stops the start, naming the type, as for any unknown type.
+In Docker, mount it read-only: `- ./connectors:/connectors:ro` and set `TROPILLA_CONNECTORS_DIR=/connectors`. Every subfolder with a `connector.json` is one connector; a folder without one is ignored (a shared helper folder, for example). A connector that cannot load is listed with the reason under **Settings → Connectors → Connectors that did not load**, and the others carry on: a broken connector is never fatal. An agent in the config that uses a type that did not load is put in an error state, shown with the reason in Settings, and the other agents keep working (since 0.16.0; before that it stopped the start).
 
 ## 2. The manifest
 

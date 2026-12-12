@@ -85,7 +85,7 @@ test('the interface accent is teal, with readable text on it in light and dark',
 test('the README, the name section and the artwork notes agree on the new name', () => {
   assert.match(readme, /^<p align="center">[\s\S]*alt="Tropilla: lightweight agent management"/);
   assert.match(readme, /^# Tropilla$/m);
-  assert.match(readme, /Lightweight agent management: one chat for all your AI agents/);
+  assert.match(readme, /<strong>One chat for all your AI agents, with live progress\.<\/strong>/);
   assert.match(readme, /## Name\n\n\*\*Tropilla\*\* is the troop of horses that travels together behind a lead mare wearing a bell, the \*madrina\*/);
   assert.match(readme, /may be regenerated later/);
   assert.match(readFileSync(new URL('../docs/ROADMAP.md', import.meta.url), 'utf8'), /## Name\n\n\*\*Tropilla\*\* \(decided 2026-11-10\)/);

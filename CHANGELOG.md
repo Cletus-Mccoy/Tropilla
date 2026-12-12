@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- Docs: the README now matches the code: the OpenClaw WebSocket connector and the Claude Code runner preset are described as built, the quick-start check is `scripts/quickstart-check.ts`, the clone URL is real and image tags carry the `v` prefix (`v0.17.1`). New top section with a connector table of what each agent shows, a comparison with chat front ends, and the private-address guard (`allowedHosts`, `TROPILLA_ALLOW_PRIVATE_URLS`) next to the local Ollama example. docs/ARCHITECTURE.md no longer calls `allowedHosts` unenforced, and docs/WRITING-A-CONNECTOR.md describes the 0.16.0 behaviour for an agent whose connector did not load. The package and image descriptions use the same one-line description.
+
 ## 0.17.1
 
 - **The chat shows that OpenClaw is waiting for its sub-agent** (card 47). After `sessions_spawn` and `sessions_yield` OpenClaw ends its turn while the sub-agent works, so the chat looked finished and stalled. The status line now stays busy with *Waiting for the sub-agent to report back* and the time since, the chat reads back from the agent every 8 seconds instead of 20 while it waits, and the late answer ends it (as do a new message, a new run, switching chats, or an hour without an answer). Built from the event log, so a reopened chat shows the same state.

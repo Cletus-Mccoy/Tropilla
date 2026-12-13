@@ -43,6 +43,8 @@ export type ConnectorManifest = {
   entry: string;
   capabilities: Capability[];
   config?: ConfigSchema;
+  /** Options a user sets per chat, in the same schema. Every field is optional and none is a secret; a run gets them as `RunInput.chatOptions`. */
+  chatConfig?: ConfigSchema;
 };
 
 export type ConnectorContext = {
@@ -95,7 +97,19 @@ export function validateManifest(raw: unknown): ManifestResult {
     const e = validateSchema(m.config);
     if (e) return bad(`config: ${e}`);
   }
-  return { ok: true, manifest: { id, name: m.name.trim(), version: m.version, apiVersion: m.apiVersion, entry: m.entry, capabilities: [...caps] as Capability[], ...(m.config ? { config: m.config as ConfigSchema } : {}) } };
+  if (m.chatConfig !== undefined) {
+    const e = validateSchema(m.chatConfig) ?? chatSchemaProblem(m.chatConfig as ConfigSchema);
+    if (e) return bad(`chatConfig: ${e}`);
+  }
+  return { ok: true, manifest: { id, name: m.name.trim(), version: m.version, apiVersion: m.apiVersion, entry: m.entry, capabilities: [...caps] as Capability[], ...(m.config ? { config: m.config as ConfigSchema } : {}), ...(m.chatConfig ? { chatConfig: m.chatConfig as ConfigSchema } : {}) } };
+}
+
+/** What a chat option may not be: a credential (it is stored with the chat and shown on the page) or required (a chat always works without it). */
+export function chatSchemaProblem(s: ConfigSchema): string | undefined {
+  const secretField = Object.entries(s.properties).find(([, f]) => f['x-secret']);
+  if (secretField) return `field ${secretField[0]}: a chat option cannot be a secret`;
+  if (s.required?.length) return 'a chat option cannot be required';
+  return undefined;
 }
 
 function validateSchema(s: unknown): string | undefined {
@@ -121,7 +135,7 @@ const typeOk = (f: ConfigField, v: unknown): boolean =>
   f.type === 'array' ? Array.isArray(v) && v.every((x) => typeof x === 'string') : typeof v === f.type;
 
 /** Check an agent's options against the manifest's schema; returns the problems (empty = fine). A secret may be given as `<name>` or `<name>Env`. */
-export function checkOptions(manifest: ConnectorManifest, options: Record<string, unknown>): string[] {
+export function checkOptions(manifest: Pick<ConnectorManifest, 'config'>, options: Record<string, unknown>): string[] {
   const props = manifest.config?.properties ?? {};
   const out: string[] = [];
   for (const r of manifest.config?.required ?? []) {

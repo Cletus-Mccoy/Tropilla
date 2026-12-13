@@ -7,6 +7,12 @@ import { scrub } from '../core/redact.ts';
 
 export type A0Options = { baseUrl: string; username: string; password: string };
 
+/** An answer Agent Zero refused, with its HTTP status so a caller can tell "unknown chat" from "not allowed". */
+export class A0Error extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
 export class A0Session {
   private cookies = new Map<string, string>();
   private csrf = '';
@@ -63,11 +69,12 @@ export class A0Session {
         headers: { 'content-type': 'application/json', cookie: this.cookieHeader(), 'x-csrf-token': this.csrf },
         body: JSON.stringify(payload),
       });
+      if (res.status === 403 && attempt) throw new A0Error(this.clean(`agent-zero ${name}: 403 ${(await res.text()).slice(0, 200)}`), 403); // a fresh login changed nothing: it is a refusal
       if (res.status === 302 || res.status === 401 || res.status === 403) {
         await this.login(signal);
         continue;
       }
-      if (!res.ok) throw new Error(this.clean(`agent-zero ${name}: ${res.status} ${(await res.text()).slice(0, 200)}`));
+      if (!res.ok) throw new A0Error(this.clean(`agent-zero ${name}: ${res.status} ${(await res.text()).slice(0, 200)}`), res.status);
       return res.json();
     }
     throw new Error(`agent-zero ${name}: session could not be re-established`);

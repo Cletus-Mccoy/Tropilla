@@ -57,7 +57,9 @@ directory (secrets blanked). It holds prompts and output: remove the option and 
 2. **`session: true`** makes each hub chat a Hermes session: Hermes keeps the history, and what is typed in Hermes itself shows up in
    the hub chat. Without it the hub resends the whole conversation every turn and nothing is read back.
 3. **Concurrent runs** are capped by Hermes (`max_concurrent_runs`, 10 by default); more answer 429. Raise it if several chats run at once.
-4. A Hermes restart during a reply ends that reply as failed in the hub (it is not passed off as complete); send the message again.
+4. **A model per chat:** Hermes decides the model itself and ignores a name it does not know. Give it `model_routes` (API server
+   settings); the hub reads them from `/v1/models` and offers them under the message box. Without routes there is no choice.
+5. A Hermes restart during a reply ends that reply as failed in the hub (it is not passed off as complete); send the message again.
 
 ## Agent Zero (`type: "agent-zero"`)
 
@@ -70,6 +72,9 @@ directory (secrets blanked). It holds prompts and output: remove the option and 
    and fails with "agent-zero login failed" when the login is wrong.
 2. `baseUrl` is the address of Agent Zero's web UI, without a path.
 3. Agent Zero keeps its own memory per chat (`history: "none"`); what happens in its own UI shows up in the hub chat.
+4. **A model per chat:** with more than one model preset in Agent Zero, the hub offers them under the message box and sets the chosen
+   one on that chat before the message goes out. Agent Zero must allow an override per chat; if it does not, the run stops and says so.
+   A preset changed in Agent Zero's own UI is set back to the chat's choice, with a note in the chat.
 
 ## OpenAI-compatible (`type: "openai-compat"`: LiteLLM, vLLM, Ollama, others)
 
@@ -77,6 +82,8 @@ directory (secrets blanked). It holds prompts and output: remove the option and 
 2. **`streamUsage: true`** asks the server for exact token counts in the stream. Turn it on when the server accepts it; a strict
    server may reject the extra field, so it is off by default and the stats are estimated.
 3. The server must stream (`stream: true`); one that answers in one piece still works but shows nothing until the end.
+4. **A model per chat:** `"chatModels": ["model-a", "model-b"]` lists the names people may pick under the message box. `model` stays
+   the default and is always in the list. Give them names that say something: they are shown as they are.
 
 ## Claude (`type: "claude"`)
 
@@ -84,6 +91,7 @@ directory (secrets blanked). It holds prompts and output: remove the option and 
    login is not an API key and is never used.
 2. Thinking is off until `thinkingBudget` is set (at least 1024, below `maxTokens`); web search needs `webSearch: true` and web search
    enabled for your organisation in the Console.
+3. `chatModels` offers other models per chat, as for OpenAI-compatible agents.
 
 ## Command-line agents (`type: "cli"`: Codex, Qwen Code, OpenCode)
 
@@ -91,3 +99,5 @@ directory (secrets blanked). It holds prompts and output: remove the option and 
    `RUNNER_ALLOWED_BASE_URLS` to the model gateways the agents may use. Details in [RUNNER.md](RUNNER.md).
 2. `gatewayUrl` is the OpenAI-compatible endpoint the CLI talks to (including `/v1`), `model` a name it serves, `apiKeyEnv` its key.
 3. A gateway the CLI cannot reach makes some CLIs wait silently; the runner's idle limit (`RUNNER_IDLE_SECONDS`, 180) ends the run.
+4. `chatModels` offers other models per chat, as for OpenAI-compatible agents. If the gateway key is limited to certain models, the
+   limit must include every name you offer.

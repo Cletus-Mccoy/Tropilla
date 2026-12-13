@@ -4,6 +4,7 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 
 ## Unreleased
 
+- Docs: contributions no longer need a DCO `Signed-off-by` line. The sign-off section is gone from CONTRIBUTING.md and the checkbox from the pull request template; Apache-2.0 section 5 already covers what you contribute.
 - Docs: CONTRIBUTING.md and the pull request template say up front that GitHub is a mirror of our forge, that pull requests are merged there with the contributor's commits unchanged, and that the GitHub pull request shows as merged after the next mirror sync.
 - Docs: the README now matches the code: the OpenClaw WebSocket connector and the Claude Code runner preset are described as built, the quick-start check is `scripts/quickstart-check.ts`, the clone URL is real and image tags carry the `v` prefix (`v0.17.1`). New top section with a connector table of what each agent shows, a comparison with chat front ends, and the private-address guard (`allowedHosts`, `TROPILLA_ALLOW_PRIVATE_URLS`) next to the local Ollama example. docs/ARCHITECTURE.md no longer calls `allowedHosts` unenforced, and docs/WRITING-A-CONNECTOR.md describes the 0.16.0 behaviour for an agent whose connector did not load. The package and image descriptions use the same one-line description.
 

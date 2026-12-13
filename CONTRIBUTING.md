@@ -31,15 +31,6 @@ GitHub is a read-only mirror of our own forge. Open your pull request on GitHub 
 - New source files carry the header `// SPDX-License-Identifier: Apache-2.0` (a test checks it).
 - Update `CHANGELOG.md` and, for a user-visible change, the README or `docs/`.
 
-## Sign your work (DCO)
-
-We use the [Developer Certificate of Origin](https://developercertificate.org/) instead of a CLA. By signing off you state that you wrote the change or have the right to submit it under the project's licence (Apache-2.0). Add a `Signed-off-by` line to every commit:
-
-```sh
-git commit -s -m "fix: describe the change"
-# Signed-off-by: Your Name <you@example.com>
-```
-
 ## Security issues
 
 Please do not open a public issue for a vulnerability: see [SECURITY.md](SECURITY.md).

@@ -18,29 +18,53 @@ jobs:
       image: tropilla-ci:latest
     steps:
       - name: Checkout from the forge
+        env:
+          JOB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git clone -q --depth 1 "http://x-access-token:${{ github.token }}@${FORGE_URL#http://}/${{ github.repository }}.git" /work
+          # The job token never goes into a URL: git sends it as an Authorization header scoped to this repo, through
+          # GIT_CONFIG_* env, so it is not on a command line or in .git/config.
+          repo_url="${FORGE_URL}/${{ github.repository }}.git"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${repo_url}.extraHeader"
+          GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "${JOB_TOKEN}" | base64 -w0)"
+          export GIT_CONFIG_VALUE_0
+          git clone -q --depth 1 "${repo_url}" /work
           cd /work
           git fetch -q --depth 1 origin "${{ github.ref }}"
           git checkout -q FETCH_HEAD
 
+      # A push whose tree a green pull_request run already tested (a fast-forward merge, or a squash of an up-to-date
+      # branch) skips the steps below and still ends green; the log names the pull request run. Any doubt or error runs
+      # the job fully (scripts/ci/tested-tree.py).
+      - name: Tree already tested by its pull request?
+        id: tested
+        continue-on-error: true
+        env:
+          JOB_TOKEN: ${{ github.token }}
+          REQUIRED_CHECK: 'ci / ci (pull_request)'
+        run: python3 /work/scripts/ci/tested-tree.py
+
       - name: Install
+        if: ${{ steps.tested.outputs.tested != 'true' }}
         run: cd /work && npm ci --no-audit --no-fund
 
       - name: Typecheck
+        if: ${{ steps.tested.outputs.tested != 'true' }}
         run: cd /work && npm run typecheck
 
       - name: Licence gate (dependencies and docs/THIRD-PARTY.md)
+        if: ${{ steps.tested.outputs.tested != 'true' }}
         run: cd /work && npm run licenses:check
 
       # Fails on a high or critical advisory in a production dependency; development tools are only reported; an unreachable registry is
       # reported and passes (a CI that goes red on someone else's outage gets ignored).
       - name: Advisory gate (npm audit)
+        if: ${{ steps.tested.outputs.tested != 'true' }}
         run: cd /work && npm run advisories
 
       # The browser test needs Chrome or Chromium; try to get one, and the test skips itself (loudly) when there is none.
       - name: Chromium for the browser test (best effort)
+        if: ${{ steps.tested.outputs.tested != 'true' }}
         run: |
           if command -v chromium >/dev/null || command -v chromium-browser >/dev/null || command -v google-chrome >/dev/null; then echo "a browser is already installed"; exit 0; fi
           if [ "$(id -u)" = "0" ] && command -v apt-get >/dev/null; then # deb.debian.org (a CDN) downloads at about 100 KB/s from this runner, which made this step take half an hour; the Dutch mirror gives
@@ -49,18 +73,22 @@ jobs:
           (timeout 300 sh -c 'apt-get update -qq && apt-get install -y -qq chromium') >/dev/null 2>&1 || echo "could not install chromium in time"; else echo "no root or no apt: the browser test will be skipped"; fi
 
       - name: Test (includes the browser test when a browser is available)
+        if: ${{ steps.tested.outputs.tested != 'true' }}
         run: cd /work && npm test
 
       # Runs the README quick start for real (docker compose when the runner has it, plain node otherwise) and chats with the demo agent.
       - name: Quick start check
+        if: ${{ steps.tested.outputs.tested != 'true' }}
         run: cd /work && node scripts/quickstart-check.ts
 
       - name: Container scan (skips when the runner has no Docker)
+        if: ${{ steps.tested.outputs.tested != 'true' }}
         run: cd /work && sh scripts/scan.sh
 
   # Both images, built on the runner's `build` lane (one slot) so a slow build does not hold a test slot. Build only:
   # nothing is pushed and the job holds no registry credential, since a pull_request run executes untrusted code.
-  # Releases are published by .github/workflows/release.yml. The job container is the runner's docker CLI image: sh and
+  # Releases are published by .github/workflows/release.yml. It also runs on a push whose tree was already tested: a
+  # cached build of seconds, on its own lane. The job container is the runner's docker CLI image: sh and
   # wget, no git or node, so the source comes as an archive.
   image:
     runs-on: build

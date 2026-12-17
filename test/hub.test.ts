@@ -38,7 +38,8 @@ test('a run maps reasoning, tool call and text to hub events and is replayable',
     const types = await readEvents(base, threadId);
     assert.deepEqual(
       types.filter((t) => t !== 'TEXT_MESSAGE_CONTENT'),
-      ['USER_MESSAGE', 'RUN_STARTED', 'REASONING_CONTENT', 'TOOL_CALL_START', 'TOOL_CALL_ARGS', 'TOOL_CALL_ARGS', 'TOOL_CALL_END', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_END', 'RUN_FINISHED'],
+      // the two stored TOOL_CALL_ARGS deltas are replayed joined (replay-merge.test.ts)
+      ['USER_MESSAGE', 'RUN_STARTED', 'REASONING_CONTENT', 'TOOL_CALL_START', 'TOOL_CALL_ARGS', 'TOOL_CALL_END', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_END', 'RUN_FINISHED'],
     );
 
     // Resume: only events after seq 5.

@@ -1038,7 +1038,7 @@ async function follow(id, agentId) {
       let i; while ((i = buf.indexOf('\n\n')) >= 0) {
         const block = buf.slice(0, i); buf = buf.slice(i + 2);
         const line = block.split('\n').find((l) => l.startsWith('data: '));
-        if (line && !ac.signal.aborted) { const ev = JSON.parse(line.slice(6)); render(ev); if (typeof ev.seq === 'number') { noteSeen(id, ev.seq); if (jump && ev.seq >= jump.seq) doJump(); } }
+        if (line && !ac.signal.aborted) { const ev = JSON.parse(line.slice(6)); render(ev); if (typeof ev.seq === 'number') { noteSeen(id, ev.lastSeq ?? ev.seq); /* a joined replay delta holds up to lastSeq */ if (jump && ev.seq >= jump.seq) doJump(); } }
       }
     }
   } catch (err) { if (err.name !== 'AbortError') $('msgs').append(el('div', 'err', 'Connection lost: ' + err.message)); }

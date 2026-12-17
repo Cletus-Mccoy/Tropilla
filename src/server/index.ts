@@ -25,6 +25,7 @@ import { UpdateChecker, runningVersion, DEFAULT_UPDATE_URL } from './updates.ts'
 import { Auth, BodyTooLarge, inlineScriptHashes, securityHeaders } from './auth.ts';
 import { auditRetentionDays, AUDIT_GROUPS } from './audit.ts';
 import { RateLimiter, limitsFromEnv } from './ratelimit.ts';
+import { mergeDeltas, resumeSeq } from './replay.ts';
 import { Store, USER_ROLES, type UserRole, type UserRow } from './store.ts';
 import { runnerManagerClient, type RunnerManagerClient } from './runner-manager-client.ts';
 import { hintOf, redact, SecretStore } from './secrets.ts';
@@ -1276,12 +1277,12 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           let last = after;
           const send = (e: AnyStoredEvent) => {
             if (e.seq <= last) return;
-            last = e.seq;
-            res.write(`id: ${e.seq}\ndata: ${JSON.stringify(e)}\n\n`);
+            last = resumeSeq(e); // a joined replay event resumes after the last delta it holds
+            res.write(`id: ${last}\ndata: ${JSON.stringify(e)}\n\n`);
           };
           const onEvent = (e: AnyStoredEvent) => send(e);
           bus.on(threadId, onEvent); // subscribe first, then replay: no gap, de-duped by seq
-          for (const e of store.events(threadId, after)) send(e);
+          for (const e of mergeDeltas(store.events(threadId, after))) send(e); // replay joins per-token deltas; live events stay as they come
           const beat = setInterval(() => res.write(': hb\n\n'), 15_000);
           req.on('close', () => {
             streams--;

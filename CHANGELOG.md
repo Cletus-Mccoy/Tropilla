@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- **Accounts, step 1: every chat belongs to a user** (card 52, docs/AUTH.md stage 3 step 1). A `users` table with the roles `admin` and `member`, and an owner on every chat, project, project proposal, organize job, browser session and API token. Nothing changes for an existing install: on its first start the hub creates one admin, the owner, and everything that exists becomes theirs; the access token, its sessions, the old API tokens and a hub without a token all act as the owner. Every route is scoped to the caller: another user's chat, project, proposal, job, automatic move or rename is answered as unknown (404), search, the home cards and the activity list show only the caller's own chats, and the auto-organizer only files a chat into a project of the same user. The hub-wide routes (settings and credentials, adding and configuring agents, runners, the audit log, usage across users, the update switch) are for admins. The audit log records the acting user (`user` on each entry). A disabled user's sessions and API tokens stop working at once. There is no way to sign in as another user yet: that is the next step, so the isolation tests in `test/isolation.test.ts` come first, as the decision record asks.
+
 ## 0.18.0
 
 - **Options per chat**, first used for the model: a small choice under the message box, remembered with the chat. The agent's own setting stays the default, a chat without a choice behaves as before, and nothing shows when there is nothing to choose. OpenAI-compatible, Claude and command-line agents offer the names in the new option `chatModels`; Hermes offers its own model routes; Agent Zero its model presets. A choice that is no longer available never fails silently: the chat says what was used instead, or the run stops with the reason.

@@ -115,15 +115,17 @@ export class Stats {
   }
 
   /** Per agent, for the home cards: replies and tokens since local midnight, and how its latest run ended. Numbers only. */
-  overview(now = Date.now()): { agentId: string; repliesToday: number; tokens: number; estimated: boolean; lastStatus: string | null }[] {
+  overview(now = Date.now(), owner?: string): { agentId: string; repliesToday: number; tokens: number; estimated: boolean; lastStatus: string | null }[] {
     const d = new Date(now); d.setHours(0, 0, 0, 0);
+    // With an owner: only the runs of that user's chats (card 52), so one user's home cards say nothing about another's use.
+    const mine = owner === undefined ? '' : ' AND thread_id IN (SELECT id FROM threads WHERE owner_id = ?)', args = owner === undefined ? [] : [owner];
     const rows = this.db.prepare(
       `SELECT agent_id AS agentId, COUNT(*) AS runs,
               COALESCE(SUM(COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0)),0) AS tk,
               COALESCE(MAX(estimated),0) AS est
-       FROM message_stats WHERE ts >= ? AND status='ok' GROUP BY agent_id`,
-    ).all(d.getTime()) as { agentId: string; runs: number; tk: number; est: number }[];
-    const last = this.db.prepare('SELECT agent_id AS agentId, status FROM message_stats m WHERE ts = (SELECT MAX(ts) FROM message_stats WHERE agent_id = m.agent_id)').all() as { agentId: string; status: string }[];
+       FROM message_stats WHERE ts >= ? AND status='ok'${mine} GROUP BY agent_id`,
+    ).all(d.getTime(), ...args) as { agentId: string; runs: number; tk: number; est: number }[];
+    const last = this.db.prepare(`SELECT agent_id AS agentId, status FROM message_stats m WHERE ts = (SELECT MAX(ts) FROM message_stats WHERE agent_id = m.agent_id${mine})${mine}`).all(...args, ...args) as { agentId: string; status: string }[];
     const ids = new Set([...rows.map((r) => r.agentId), ...last.map((l) => l.agentId)]);
     return [...ids].map((agentId) => {
       const r = rows.find((x) => x.agentId === agentId);
@@ -141,12 +143,12 @@ export class Stats {
   }
 
   /** Newest first. `before` is the id of the last entry already shown. */
-  activity(o: { agentId?: string; before?: number; limit?: number } = {}): Activity[] {
+  activity(o: { agentId?: string; before?: number; limit?: number; /** Only this user's chats, plus the agent-level rows that belong to no chat (card 52). */ owner?: string } = {}): Activity[] {
     const limit = Math.min(200, Math.max(1, o.limit ?? 50));
     const rows = this.db.prepare(
       `SELECT a.id, a.ts, a.kind, a.agent_id AS agentId, a.thread_id AS threadId, a.detail, t.title AS title FROM activity a LEFT JOIN threads t ON t.id = a.thread_id
-       WHERE (? IS NULL OR a.agent_id = ?) AND (? IS NULL OR a.id < ?) ORDER BY a.id DESC LIMIT ?`,
-    ).all(o.agentId ?? null, o.agentId ?? null, o.before ?? null, o.before ?? null, limit) as Record<string, unknown>[];
+       WHERE (? IS NULL OR a.agent_id = ?) AND (? IS NULL OR a.id < ?) AND (? IS NULL OR a.thread_id IS NULL OR t.owner_id = ?) ORDER BY a.id DESC LIMIT ?`,
+    ).all(o.agentId ?? null, o.agentId ?? null, o.before ?? null, o.before ?? null, o.owner ?? null, o.owner ?? null, limit) as Record<string, unknown>[];
     return rows.map((r) => ({ id: Number(r.id), ts: Number(r.ts), kind: r.kind as ActivityKind, agentId: r.agentId === null ? null : String(r.agentId), threadId: r.threadId === null ? null : String(r.threadId), title: r.title === null ? null : String(r.title), detail: String(r.detail) }));
   }
 

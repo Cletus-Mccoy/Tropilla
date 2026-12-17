@@ -23,7 +23,11 @@ const MAX_FAIL_KEYS = 5000;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const safeEqual = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
-export type AuthResult = { ok: true; via: 'none' | 'bearer' | 'api-token' | 'cookie'; readOnly?: boolean } | { ok: false; reason: 'missing' | 'invalid' | 'locked'; retryAfter?: number };
+/**
+ * `userId` is the account the request acts as (card 52). In single-user mode (the shared token, a session it opened, or no token at all) that
+ * is always the owner, the first admin; an API token acts as the user it was issued to, a session as the user who signed in.
+ */
+export type AuthResult = { ok: true; via: 'none' | 'bearer' | 'api-token' | 'cookie'; userId: string; readOnly?: boolean } | { ok: false; reason: 'missing' | 'invalid' | 'locked'; retryAfter?: number };
 
 export class Auth {
   readonly required: boolean;
@@ -33,14 +37,14 @@ export class Auth {
   private allowedHostNames: Set<string>;
   private now: () => number;
   private fails = new Map<string, { n: number; last: number }>();
-  private onEvent: (kind: AuditKind, ip: string, detail?: string) => void;
+  private onEvent: (kind: AuditKind, ip: string, detail?: string, userId?: string) => void;
   /** Failures before the first delay, and the longest lockout in seconds. */
   readonly freeAttempts = 5;
   readonly maxLockSeconds = 300;
   private trustedProxies: string[];
   get failureKeys(): number { return this.fails.size; }
 
-  constructor(o: { token?: string; store: Store; allowedOrigins?: string[]; trustedProxies?: string[]; now?: () => number; onEvent?: (kind: AuditKind, ip: string, detail?: string) => void }) {
+  constructor(o: { token?: string; store: Store; allowedOrigins?: string[]; trustedProxies?: string[]; now?: () => number; onEvent?: (kind: AuditKind, ip: string, detail?: string, userId?: string) => void }) {
     this.onEvent = o.onEvent ?? (() => {});
     this.token = o.token; this.required = !!o.token; this.store = o.store; this.allowedOrigins = (o.allowedOrigins ?? []).map((x) => x.toLowerCase().replace(/\/$/, '')); this.now = o.now ?? Date.now;
     this.trustedProxies = o.trustedProxies ?? [];
@@ -99,18 +103,19 @@ export class Auth {
 
   /** Who is this request? Bearer token or API token first (explicit credentials), then the session cookie. A wrong credential counts as a failure. */
   check(req: IncomingMessage): AuthResult {
-    if (!this.required) return { ok: true, via: 'none' };
+    if (!this.required) return { ok: true, via: 'none', userId: this.store.ownerId };
     const key = this.clientKey(req); const wait = this.lockedFor(key);
     if (wait) { this.onEvent('login_locked', key, 'api'); return { ok: false, reason: 'locked', retryAfter: wait }; }
     const bearer = /^Bearer (.+)$/i.exec(String(req.headers.authorization ?? ''))?.[1];
     if (bearer) {
-      if (this.isToken(bearer)) { this.recordOk(key); return { ok: true, via: 'bearer' }; }
+      if (this.isToken(bearer)) { this.recordOk(key); return { ok: true, via: 'bearer', userId: this.store.ownerId }; }
       const api = this.store.useApiToken(sha(bearer), this.now());
-      if (api) { this.recordOk(key); return { ok: true, via: 'api-token', readOnly: api.readOnly }; }
+      if (api) { this.recordOk(key); return { ok: true, via: 'api-token', userId: api.userId, readOnly: api.readOnly }; }
       this.recordFail(key); this.onEvent('auth_failed', key, 'bearer credential not accepted'); return { ok: false, reason: 'invalid' };
     }
     const sid = this.cookieSession(req);
-    if (sid && this.store.touchAuthSession(sha(sid), this.now(), SESSION_TTL_MS)) return { ok: true, via: 'cookie' };
+    const user = sid ? this.store.touchAuthSession(sha(sid), this.now(), SESSION_TTL_MS) : undefined;
+    if (user) return { ok: true, via: 'cookie', userId: user };
     return { ok: false, reason: sid ? 'invalid' : 'missing' };
   }
 
@@ -156,13 +161,14 @@ export class Auth {
     const key = this.clientKey(req); const wait = this.lockedFor(key);
     if (wait) { this.onEvent('login_locked', key, 'login'); return { ok: false, status: 429, retryAfter: wait }; }
     if (!this.isToken(given)) { this.recordFail(key); this.onEvent('login_failed', key); return { ok: false, status: 401 }; }
-    this.recordOk(key); this.onEvent('login_ok', key);
+    this.recordOk(key); this.onEvent('login_ok', key, undefined, this.store.ownerId); // the shared token signs in as the owner
     const id = randomBytes(32).toString('base64url');
     this.store.createAuthSession(sha(id), this.now(), SESSION_TTL_MS, String(req.headers['user-agent'] ?? '').slice(0, 120));
     return { ok: true, cookie: this.cookie(req, id, SESSION_TTL_MS / 1000) };
   }
   logout(req: IncomingMessage): string {
-    const sid = this.cookieSession(req); if (sid) { this.store.deleteAuthSession(sha(sid)); this.onEvent('logout', this.clientKey(req)); }
+    const sid = this.cookieSession(req);
+    if (sid) { const user = this.store.authSessionUser(sha(sid)); this.store.deleteAuthSession(sha(sid)); this.onEvent('logout', this.clientKey(req), undefined, user); }
     return this.cookie(req, '', 0);
   }
   private cookie(req: IncomingMessage, value: string, maxAge: number): string {
@@ -171,9 +177,9 @@ export class Auth {
   }
 
   /** A new API token: shown once, stored hashed. */
-  newApiToken(name: string, o: { expiresInDays?: number | null; readOnly?: boolean } = {}): { id: number; token: string; expiresAt: number | null } {
+  newApiToken(name: string, o: { expiresInDays?: number | null; readOnly?: boolean; userId?: string } = {}): { id: number; token: string; expiresAt: number | null } {
     const token = 'tpk_' + randomBytes(24).toString('base64url'), expiresAt = o.expiresInDays ? this.now() + o.expiresInDays * DAY : null;
-    return { id: this.store.createApiToken(name.slice(0, 60), sha(token), this.now(), { expiresAt, readOnly: o.readOnly, hint: token.slice(-4) }), token, expiresAt };
+    return { id: this.store.createApiToken(name.slice(0, 60), sha(token), this.now(), { expiresAt, readOnly: o.readOnly, hint: token.slice(-4), userId: o.userId ?? this.store.ownerId }), token, expiresAt };
   }
 }
 

@@ -20,14 +20,20 @@ export type ThreadRow = {
   autoDismissed: boolean;
   /** Who named the chat: the user, the auto-titler, or nobody (the first words of the first message). */
   titleSource: 'user' | 'auto' | 'default';
+  /** The user the chat belongs to (card 52): nobody else can list, read, stream, search or change it. */
+  ownerId: string;
 };
+/** An account (card 52). The hub's own view of a person: who they are to the hub and what they may do; how they sign in is the auth layer's business. */
+export type UserRole = 'admin' | 'member';
+export type UserRow = { id: string; name: string; role: UserRole; createdAt: number; disabledAt: number | null };
+export const USER_ROLES: readonly UserRole[] = ['admin', 'member'];
 export type TitleChange = { id: number; ts: number; threadId: string; oldTitle: string; newTitle: string; undoneAt: number | null };
 export type AutoMove = {
   id: number; ts: number; threadId: string; title: string; projectId: string; projectName: string; confidence: number; reason: string;
   /** Set once the user undid the move. */
   undoneAt: number | null;
 };
-export type AutoCandidate = { id: string; title: string; lastSeq: number; lastAt: number };
+export type AutoCandidate = { id: string; title: string; lastSeq: number; lastAt: number; ownerId: string };
 export type Proposal = {
   id: string; ts: number; name: string; description: string;
   /** Member chats with the model's confidence; `title` is filled when listing. */
@@ -41,7 +47,7 @@ export type SearchHit = {
   /** HTML-safe: everything is escaped except the <mark> tags around the matches. */
   snippet: string;
 };
-export type SearchOpts = { agent?: string; project?: string; after?: number; limit?: number };
+export type SearchOpts = { agent?: string; project?: string; after?: number; limit?: number; /** Only this user's chats (every route passes it). */ owner?: string };
 
 const MARK_OPEN = '\u0001';
 const MARK_CLOSE = '\u0002';
@@ -54,7 +60,13 @@ const THREAD_COLS =
   'id, agent_id AS agentId, title, created_at AS createdAt, project_id AS projectId, ' +
   '(SELECT COALESCE(MAX(seq), 0) FROM events WHERE events.thread_id = threads.id) AS lastSeq, ' +
   '(SELECT COALESCE(MAX(ts), 0) FROM events WHERE events.thread_id = threads.id) AS lastAt, ' +
-  "project_source AS projectSource, auto_dismissed AS autoDismissed, COALESCE(title_source, 'default') AS titleSource";
+  "project_source AS projectSource, auto_dismissed AS autoDismissed, COALESCE(title_source, 'default') AS titleSource, owner_id AS ownerId";
+
+/**
+ * A filter on the owning user: nothing when `owner` is undefined (the hub's own workers, which see every chat), otherwise ` AND <col> = ?`.
+ * Every request handler passes the caller's user id; the column names are constants of this file, never input.
+ */
+const by = (owner: string | undefined, col = 'owner_id'): { sql: string; args: string[] } => (owner === undefined ? { sql: '', args: [] } : { sql: ` AND ${col} = ?`, args: [owner] });
 
 const toThread = (r: unknown): ThreadRow => ({ ...(r as ThreadRow), autoDismissed: !!(r as { autoDismissed: number }).autoDismissed });
 
@@ -67,6 +79,11 @@ export class Store {
   readonly stats: Stats;
   readonly audit: Audit;
   private pending = new Map<string, Map<string, Pending>>(); // threadId -> (message or tool call ref -> text so far)
+  /**
+   * The owner: the first admin. A hub that ran with the single token before accounts existed gets this user on its first start, and every
+   * chat, project, proposal, session and API token that existed becomes theirs; in single-user (token) mode every request acts as them.
+   */
+  readonly ownerId: string;
 
   constructor(dataDir: string) {
     if (dataDir !== ':memory:') mkdirSync(dataDir, { recursive: true, mode: 0o700 }); // a directory that exists keeps its mode
@@ -133,10 +150,55 @@ export class Store {
     if (!tcols.includes('expires_at')) this.db.exec('ALTER TABLE api_tokens ADD COLUMN expires_at INTEGER');
     if (!tcols.includes('read_only')) this.db.exec('ALTER TABLE api_tokens ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0');
     if (!tcols.includes('hint')) this.db.exec('ALTER TABLE api_tokens ADD COLUMN hint TEXT');
+    // Accounts (card 52, docs/AUTH.md stage 3, step 1): users, and an owner column on everything a user can see.
+    this.db.exec('CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, created_at INTEGER NOT NULL, disabled_at INTEGER)');
+    const owned: [string, string][] = [['threads', 'owner_id'], ['projects', 'owner_id'], ['proposals', 'owner_id'], ['auth_sessions', 'user_id'], ['api_tokens', 'user_id']];
+    for (const [t, c] of owned) {
+      if (!(this.db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((x) => x.name === c)) this.db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} TEXT`);
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS threads_owner ON threads (owner_id); CREATE INDEX IF NOT EXISTS projects_owner ON projects (owner_id)');
+    this.ownerId = this.ensureOwner();
+    // The migration: what predates accounts (no owner yet) is the owner's. Idempotent, so it runs on every start and costs nothing after the first.
+    this.db.exec('BEGIN');
+    try { for (const [t, c] of owned) this.db.prepare(`UPDATE ${t} SET ${c}=? WHERE ${c} IS NULL`).run(this.ownerId); this.db.exec('COMMIT'); }
+    catch (e) { this.db.exec('ROLLBACK'); throw e; }
     this.stats = new Stats(this.db);
     this.audit = new Audit(this.db);
     this.searchEnabled = this.initSearch();
     if (this.searchEnabled) this.backfillSearch();
+  }
+
+  // ---- users ----
+
+  /** The owner's id, pinned in the settings so it never moves to another admin; created on the first start. */
+  private ensureOwner(): string {
+    const pinned = this.getSetting('ownerUserId');
+    if (pinned && this.getUser(pinned)) return pinned;
+    const first = this.db.prepare("SELECT id FROM users WHERE role='admin' ORDER BY created_at, id LIMIT 1").get() as { id: string } | undefined;
+    const id = first?.id ?? this.createUser({ name: 'Owner', role: 'admin' }).id;
+    this.setSetting('ownerUserId', id);
+    return id;
+  }
+
+  createUser(o: { name: string; role: UserRole }, now = Date.now()): UserRow {
+    if (!USER_ROLES.includes(o.role)) throw new Error(`unknown role ${String(o.role)}`);
+    const id = randomUUID(), name = o.name.trim().slice(0, 60) || 'user';
+    this.db.prepare('INSERT INTO users (id, name, role, created_at) VALUES (?,?,?,?)').run(id, name, o.role, now);
+    return { id, name, role: o.role, createdAt: now, disabledAt: null };
+  }
+
+  getUser(id: string): UserRow | undefined {
+    const r = this.db.prepare('SELECT id, name, role, created_at AS createdAt, disabled_at AS disabledAt FROM users WHERE id=?').get(id) as UserRow | undefined;
+    return r ? { ...r } : undefined;
+  }
+
+  /** A disabled user's sessions and API tokens stop working at once; their data stays. */
+  setUserDisabled(id: string, disabled: boolean, now = Date.now()): boolean {
+    return Number(this.db.prepare('UPDATE users SET disabled_at=? WHERE id=?').run(disabled ? now : null, id).changes) === 1;
+  }
+
+  listUsers(): UserRow[] {
+    return (this.db.prepare('SELECT id, name, role, created_at AS createdAt, disabled_at AS disabledAt FROM users ORDER BY created_at, id').all() as UserRow[]).map((r) => ({ ...r }));
   }
 
   // ---- full-text search over the event log (SQLite FTS5, same file, nothing leaves the server) ----
@@ -276,6 +338,7 @@ export class Store {
     if (o.agent) { where.push('t.agent_id = ?'); args.push(o.agent); }
     if (o.project) { where.push('t.project_id = ?'); args.push(o.project); }
     if (o.after) { where.push('d.ts > ?'); args.push(o.after); }
+    if (o.owner !== undefined) { where.push('t.owner_id = ?'); args.push(o.owner); }
     args.push(Math.min(Math.max(o.limit ?? 30, 1), 100));
     const rows = this.db
       .prepare(
@@ -317,24 +380,27 @@ export class Store {
   }
   deleteSecretRow(name: string): void { this.db.prepare('DELETE FROM secrets WHERE name=?').run(name); }
 
-  createProject(id: string, name: string): ProjectRow {
+  createProject(id: string, name: string, owner = this.ownerId): ProjectRow {
     const createdAt = Date.now();
     const n = name.trim().slice(0, 60);
-    this.db.prepare('INSERT INTO projects (id, name, created_at) VALUES (?,?,?)').run(id, n, createdAt);
+    this.db.prepare('INSERT INTO projects (id, name, created_at, owner_id) VALUES (?,?,?,?)').run(id, n, createdAt, owner);
     return { id, name: n, createdAt };
   }
 
-  getProject(id: string): ProjectRow | undefined {
-    return this.db.prepare('SELECT id, name, created_at AS createdAt FROM projects WHERE id=?').get(id) as ProjectRow | undefined;
+  /** A project, only when it belongs to `owner` (when given). */
+  getProject(id: string, owner?: string): ProjectRow | undefined {
+    const o = by(owner);
+    return this.db.prepare(`SELECT id, name, created_at AS createdAt FROM projects WHERE id=?${o.sql}`).get(id, ...o.args) as ProjectRow | undefined;
   }
 
-  listProjects(): ProjectRow[] {
+  listProjects(owner?: string): ProjectRow[] {
+    const o = by(owner, 'p.owner_id');
     return this.db
       .prepare(
         'SELECT p.id, p.name, p.created_at AS createdAt, (SELECT COUNT(*) FROM threads t WHERE t.project_id = p.id) AS chats ' +
-          'FROM projects p ORDER BY p.name COLLATE NOCASE',
+          `FROM projects p WHERE 1=1${o.sql} ORDER BY p.name COLLATE NOCASE`,
       )
-      .all() as ProjectRow[];
+      .all(...o.args) as ProjectRow[];
   }
 
   renameProject(id: string, name: string): void {
@@ -418,19 +484,21 @@ export class Store {
     }
   }
 
-  getTitleChange(id: number): TitleChange | undefined {
-    return this.db.prepare('SELECT id, ts, thread_id AS threadId, old_title AS oldTitle, new_title AS newTitle, undone_at AS undoneAt FROM title_changes WHERE id=?').get(id) as TitleChange | undefined;
+  getTitleChange(id: number, owner?: string): TitleChange | undefined {
+    const o = by(owner, '(SELECT owner_id FROM threads WHERE threads.id = title_changes.thread_id)');
+    return this.db.prepare(`SELECT id, ts, thread_id AS threadId, old_title AS oldTitle, new_title AS newTitle, undone_at AS undoneAt FROM title_changes WHERE id=?${o.sql}`).get(id, ...o.args) as TitleChange | undefined;
   }
 
-  listTitleChanges(limit = 30, afterId = 0): TitleChange[] {
+  listTitleChanges(limit = 30, afterId = 0, owner?: string): TitleChange[] {
+    const o = by(owner, '(SELECT owner_id FROM threads WHERE threads.id = title_changes.thread_id)');
     return this.db
-      .prepare('SELECT id, ts, thread_id AS threadId, old_title AS oldTitle, new_title AS newTitle, undone_at AS undoneAt FROM title_changes WHERE id > ? ORDER BY id DESC LIMIT ?')
-      .all(afterId, Math.min(100, Math.max(1, limit))) as TitleChange[];
+      .prepare(`SELECT id, ts, thread_id AS threadId, old_title AS oldTitle, new_title AS newTitle, undone_at AS undoneAt FROM title_changes WHERE id > ?${o.sql} ORDER BY id DESC LIMIT ?`)
+      .all(afterId, ...o.args, Math.min(100, Math.max(1, limit))) as TitleChange[];
   }
 
   /** Restore the old title and mark it as the user's, so the auto-titler does not rename the chat again. */
-  undoTitleChange(id: number): { ok: true; change: TitleChange } | { ok: false; status: 404 | 409; error: string } {
-    const c = this.getTitleChange(id);
+  undoTitleChange(id: number, owner?: string): { ok: true; change: TitleChange } | { ok: false; status: 404 | 409; error: string } {
+    const c = this.getTitleChange(id, owner);
     if (!c) return { ok: false, status: 404, error: 'unknown automatic rename' };
     if (c.undoneAt) return { ok: false, status: 409, error: 'already undone' };
     const t = this.getThread(c.threadId);
@@ -455,9 +523,10 @@ export class Store {
            SELECT id, title,
              (SELECT COALESCE(MAX(seq), 0) FROM events e WHERE e.thread_id = threads.id) AS lastSeq,
              (SELECT COALESCE(MAX(ts), 0) FROM events e WHERE e.thread_id = threads.id) AS lastAt,
-             auto_checked_seq AS checked, created_at
+             auto_checked_seq AS checked, created_at, owner_id AS ownerId
            FROM threads
            WHERE project_id IS NULL AND project_source IS NULL AND auto_dismissed = 0
+             AND EXISTS (SELECT 1 FROM projects p WHERE p.owner_id = threads.owner_id)
              AND EXISTS (SELECT 1 FROM events e WHERE e.thread_id = threads.id AND e.type IN ('TEXT_MESSAGE_START', 'TEXT_MESSAGE_SNAPSHOT'))
          ) WHERE lastAt <= ? AND (checked IS NULL OR lastSeq > checked)
          ORDER BY created_at DESC LIMIT ?`,
@@ -472,7 +541,8 @@ export class Store {
 
   /** File a chat into an existing project on the auto-organizer's say-so, and log it. Refuses anything the guards forbid. */
   autoMove(threadId: string, projectId: string, confidence: number, reason: string): AutoMove | undefined {
-    const p = this.getProject(projectId);
+    const p = this.getProject(projectId, this.getThread(threadId)?.ownerId ?? ''); // only into a project of the chat's own user
+
     if (!p) return undefined;
     this.db.exec('BEGIN');
     try {
@@ -492,26 +562,28 @@ export class Store {
     }
   }
 
-  getAutoMove(id: number): AutoMove | undefined {
+  getAutoMove(id: number, owner?: string): AutoMove | undefined {
+    const o = by(owner, '(SELECT owner_id FROM threads WHERE threads.id = m.thread_id)');
     return this.db
       .prepare(`SELECT m.id, m.ts, m.thread_id AS threadId, COALESCE((SELECT title FROM threads WHERE id = m.thread_id), '(deleted chat)') AS title,
                        m.project_id AS projectId, m.project_name AS projectName, m.confidence, m.reason, m.undone_at AS undoneAt
-                FROM auto_moves m WHERE m.id=?`)
-      .get(id) as AutoMove | undefined;
+                FROM auto_moves m WHERE m.id=?${o.sql}`)
+      .get(id, ...o.args) as AutoMove | undefined;
   }
 
   /** Recent automatic moves, newest first; `afterId` returns only newer ones (for the toast). */
-  listAutoMoves(limit = 30, afterId = 0): AutoMove[] {
+  listAutoMoves(limit = 30, afterId = 0, owner?: string): AutoMove[] {
+    const o = by(owner, '(SELECT owner_id FROM threads WHERE threads.id = m.thread_id)');
     return this.db
       .prepare(`SELECT m.id, m.ts, m.thread_id AS threadId, COALESCE((SELECT title FROM threads WHERE id = m.thread_id), '(deleted chat)') AS title,
                        m.project_id AS projectId, m.project_name AS projectName, m.confidence, m.reason, m.undone_at AS undoneAt
-                FROM auto_moves m WHERE m.id > ? ORDER BY m.id DESC LIMIT ?`)
-      .all(afterId, Math.min(100, Math.max(1, limit))) as AutoMove[];
+                FROM auto_moves m WHERE m.id > ?${o.sql} ORDER BY m.id DESC LIMIT ?`)
+      .all(afterId, ...o.args, Math.min(100, Math.max(1, limit))) as AutoMove[];
   }
 
   /** Put the chat back to "no project", mark it dismissed so it is not sorted again, and mark the log entry. */
-  undoAutoMove(id: number): { ok: true; move: AutoMove } | { ok: false; status: 404 | 409; error: string } {
-    const m = this.getAutoMove(id);
+  undoAutoMove(id: number, owner?: string): { ok: true; move: AutoMove } | { ok: false; status: 404 | 409; error: string } {
+    const m = this.getAutoMove(id, owner);
     if (!m) return { ok: false, status: 404, error: 'unknown automatic move' };
     if (m.undoneAt) return { ok: false, status: 409, error: 'already undone' };
     const t = this.getThread(m.threadId);
@@ -523,16 +595,16 @@ export class Store {
 
   // ---- auth: sessions and API tokens ----
 
-  createAuthSession(idHash: string, now: number, ttlMs: number, ua: string): void {
+  createAuthSession(idHash: string, now: number, ttlMs: number, ua: string, userId = this.ownerId): void {
     this.db.prepare('DELETE FROM auth_sessions WHERE expires_at < ?').run(now);
-    this.db.prepare('INSERT INTO auth_sessions (id_hash, created_at, last_seen, expires_at, ua) VALUES (?,?,?,?,?)').run(idHash, now, now, now + ttlMs, ua);
+    this.db.prepare('INSERT INTO auth_sessions (id_hash, created_at, last_seen, expires_at, ua, user_id) VALUES (?,?,?,?,?,?)').run(idHash, now, now, now + ttlMs, ua, userId);
   }
-  /** Is this session valid? Slides the expiry forward (at most once a day, to avoid a write per request). */
-  touchAuthSession(idHash: string, now: number, ttlMs: number): boolean {
-    const r = this.db.prepare('SELECT last_seen, expires_at FROM auth_sessions WHERE id_hash=?').get(idHash) as { last_seen: number; expires_at: number } | undefined;
-    if (!r || r.expires_at < now) return false;
+  /** The user of a valid session (undefined: unknown, expired, or the user is disabled). Slides the expiry forward (at most once a day, to avoid a write per request). */
+  touchAuthSession(idHash: string, now: number, ttlMs: number): string | undefined {
+    const r = this.db.prepare('SELECT s.last_seen, s.expires_at, s.user_id FROM auth_sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash=? AND u.disabled_at IS NULL').get(idHash) as { last_seen: number; expires_at: number; user_id: string } | undefined;
+    if (!r || r.expires_at < now) return undefined;
     if (now - r.last_seen > 86_400_000) this.db.prepare('UPDATE auth_sessions SET last_seen=?, expires_at=? WHERE id_hash=?').run(now, now + ttlMs, idHash);
-    return true;
+    return r.user_id;
   }
   /** Every session signed out and every API token revoked (the access token changed). */
   revokeAllAccess(now: number): { sessions: number; apiTokens: number } {
@@ -541,26 +613,31 @@ export class Store {
       apiTokens: Number(this.db.prepare('UPDATE api_tokens SET revoked_at=? WHERE revoked_at IS NULL').run(now).changes),
     };
   }
+  /** Whose session this is, without touching it (for the audit line of a sign-out). */
+  authSessionUser(idHash: string): string | undefined { return (this.db.prepare('SELECT user_id FROM auth_sessions WHERE id_hash=?').get(idHash) as { user_id: string } | undefined)?.user_id; }
   deleteAuthSession(idHash: string): void { this.db.prepare('DELETE FROM auth_sessions WHERE id_hash=?').run(idHash); }
   authSessionCount(): number { return Number((this.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get() as { n: number }).n); }
 
-  createApiToken(name: string, hash: string, now: number, o: { expiresAt?: number | null; readOnly?: boolean; hint?: string } = {}): number {
-    return Number(this.db.prepare('INSERT INTO api_tokens (name, hash, created_at, expires_at, read_only, hint) VALUES (?,?,?,?,?,?)').run(name, hash, now, o.expiresAt ?? null, o.readOnly ? 1 : 0, o.hint ?? null).lastInsertRowid);
+  createApiToken(name: string, hash: string, now: number, o: { expiresAt?: number | null; readOnly?: boolean; hint?: string; userId?: string } = {}): number {
+    return Number(this.db.prepare('INSERT INTO api_tokens (name, hash, created_at, expires_at, read_only, hint, user_id) VALUES (?,?,?,?,?,?,?)').run(name, hash, now, o.expiresAt ?? null, o.readOnly ? 1 : 0, o.hint ?? null, o.userId ?? this.ownerId).lastInsertRowid);
   }
-  /** The token if it is live (not revoked, not expired): its id and whether it may only read. Records when it was last used, at most once a minute. */
-  useApiToken(hash: string, now: number): { id: number; readOnly: boolean } | undefined {
-    const r = this.db.prepare('SELECT id, read_only AS ro, last_used AS lu, expires_at AS exp FROM api_tokens WHERE hash=? AND revoked_at IS NULL').get(hash) as { id: number; ro: number; lu: number | null; exp: number | null } | undefined;
+  /** The token if it is live (not revoked, not expired, its user not disabled): its id, its user and whether it may only read. Records when it was last used, at most once a minute. */
+  useApiToken(hash: string, now: number): { id: number; readOnly: boolean; userId: string } | undefined {
+    const r = this.db.prepare('SELECT t.id, t.read_only AS ro, t.last_used AS lu, t.expires_at AS exp, t.user_id AS uid FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.hash=? AND t.revoked_at IS NULL AND u.disabled_at IS NULL').get(hash) as { id: number; ro: number; lu: number | null; exp: number | null; uid: string } | undefined;
     if (!r || (r.exp !== null && r.exp <= now)) return undefined;
     if (r.lu === null || now - r.lu >= 60_000) this.db.prepare('UPDATE api_tokens SET last_used=? WHERE id=?').run(now, r.id);
-    return { id: r.id, readOnly: !!r.ro };
+    return { id: r.id, readOnly: !!r.ro, userId: r.uid };
   }
   /** What the Security tab lists: never the token and never its hash, only a masked hint. Revoked tokens are gone; expired ones stay, marked, until revoked. */
-  listApiTokens(now = Date.now()): { id: number; name: string; hint: string | null; createdAt: number; lastUsed: number | null; expiresAt: number | null; readOnly: boolean; expired: boolean }[] {
-    const rows = this.db.prepare('SELECT id, name, hint, created_at AS createdAt, last_used AS lastUsed, expires_at AS expiresAt, read_only AS ro FROM api_tokens WHERE revoked_at IS NULL ORDER BY id DESC').all() as { id: number; name: string; hint: string | null; createdAt: number; lastUsed: number | null; expiresAt: number | null; ro: number }[];
+  listApiTokens(now = Date.now(), userId?: string): { id: number; name: string; hint: string | null; createdAt: number; lastUsed: number | null; expiresAt: number | null; readOnly: boolean; expired: boolean }[] {
+    const o = by(userId, 'user_id');
+    const rows = this.db.prepare(`SELECT id, name, hint, created_at AS createdAt, last_used AS lastUsed, expires_at AS expiresAt, read_only AS ro FROM api_tokens WHERE revoked_at IS NULL${o.sql} ORDER BY id DESC`).all(...o.args) as { id: number; name: string; hint: string | null; createdAt: number; lastUsed: number | null; expiresAt: number | null; ro: number }[];
     return rows.map((r) => ({ id: r.id, name: r.name, hint: r.hint, createdAt: r.createdAt, lastUsed: r.lastUsed, expiresAt: r.expiresAt, readOnly: !!r.ro, expired: r.expiresAt !== null && r.expiresAt <= now }));
   }
-  revokeApiToken(id: number, now: number): boolean {
-    return Number(this.db.prepare('UPDATE api_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL').run(now, id).changes) === 1;
+  /** Revoke a token; with `userId`, only one of that user's. */
+  revokeApiToken(id: number, now: number, userId?: string): boolean {
+    const o = by(userId, 'user_id');
+    return Number(this.db.prepare(`UPDATE api_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL${o.sql}`).run(now, id, ...o.args).changes) === 1;
   }
 
   // ---- organize jobs ----
@@ -579,35 +656,40 @@ export class Store {
   // ---- project proposals ----
 
   /** Unsorted chats a proposal may draw on: no project, nobody decided for them, an assistant reply; newest first. */
-  proposalCandidates(limit = 40): { id: string; title: string }[] {
+  proposalCandidates(limit = 40, owner?: string): { id: string; title: string }[] {
+    const o = by(owner);
     return this.db
       .prepare(
-        `SELECT id, title FROM threads WHERE project_id IS NULL AND project_source IS NULL
+        `SELECT id, title FROM threads WHERE project_id IS NULL AND project_source IS NULL${o.sql}
            AND EXISTS (SELECT 1 FROM events e WHERE e.thread_id = threads.id AND e.type IN ('TEXT_MESSAGE_START', 'TEXT_MESSAGE_SNAPSHOT'))
          ORDER BY created_at DESC LIMIT ?`,
       )
-      .all(limit) as { id: string; title: string }[];
+      .all(...o.args, limit) as { id: string; title: string }[];
   }
 
   private static memberKey(ids: string[]): string { return [...ids].sort().join(','); }
 
   /** Names of dismissed proposals, to feed back to the model. */
-  dismissedProposalNames(): string[] {
-    return (this.db.prepare("SELECT name FROM proposals WHERE status='dismissed' ORDER BY ts DESC LIMIT 20").all() as { name: string }[]).map((r) => r.name);
+  dismissedProposalNames(owner?: string): string[] {
+    const o = by(owner);
+    return (this.db.prepare(`SELECT name FROM proposals WHERE status='dismissed'${o.sql} ORDER BY ts DESC LIMIT 20`).all(...o.args) as { name: string }[]).map((r) => r.name);
   }
 
   /** Replace the open proposals with a fresh set; one the user dismissed before (same members, or same name) is not stored again. */
-  storeProposals(list: { name: string; description: string; members: { threadId: string; confidence: number }[] }[]): Proposal[] {
-    this.db.prepare("DELETE FROM proposals WHERE status='open'").run();
-    const dis = this.db.prepare("SELECT name, member_key FROM proposals WHERE status='dismissed'").all() as { name: string; member_key: string }[];
+  storeProposals(list: { name: string; description: string; members: { threadId: string; confidence: number }[] }[], owner = this.ownerId): Proposal[] {
+    this.db.prepare("DELETE FROM proposals WHERE status='open' AND owner_id=?").run(owner);
+    const dis = this.db.prepare("SELECT name, member_key FROM proposals WHERE status='dismissed' AND owner_id=?").all(owner) as { name: string; member_key: string }[];
     const keys = new Set(dis.map((d) => d.member_key)), names = new Set(dis.map((d) => d.name.toLowerCase()));
-    const ins = this.db.prepare('INSERT INTO proposals (id, ts, name, description, members, member_key) VALUES (?,?,?,?,?,?)');
+    const ins = this.db.prepare('INSERT INTO proposals (id, ts, name, description, members, member_key, owner_id) VALUES (?,?,?,?,?,?,?)');
     for (const p of list) {
-      const key = Store.memberKey(p.members.map((m) => m.threadId));
+      // Only the owner's own chats can be members, whatever the model answered.
+      const members = p.members.filter((m) => this.getThread(m.threadId, owner));
+      if (!members.length) continue;
+      const key = Store.memberKey(members.map((m) => m.threadId));
       if (keys.has(key) || names.has(p.name.toLowerCase())) continue;
-      ins.run(randomUUID(), Date.now(), p.name, p.description, JSON.stringify(p.members), key);
+      ins.run(randomUUID(), Date.now(), p.name, p.description, JSON.stringify(members), key, owner);
     }
-    return this.listProposals();
+    return this.listProposals(3, owner);
   }
 
   private toProposal(r: { id: string; ts: number; name: string; description: string; members: string; status: Proposal['status']; project_id: string | null; undone_at: number | null }): Proposal {
@@ -616,38 +698,42 @@ export class Store {
   }
 
   /** Open proposals with only the members that are still unsorted; a proposal left with fewer than `minMembers` is hidden. */
-  listProposals(minMembers = 3): Proposal[] {
-    const rows = this.db.prepare("SELECT * FROM proposals WHERE status='open' ORDER BY ts DESC, name").all() as Parameters<Store['toProposal']>[0][];
+  listProposals(minMembers = 3, owner?: string): Proposal[] {
+    const o = by(owner);
+    const rows = this.db.prepare(`SELECT * FROM proposals WHERE status='open'${o.sql} ORDER BY ts DESC, name`).all(...o.args) as Parameters<Store['toProposal']>[0][];
     return rows.map((r) => this.toProposal(r)).map((p) => ({
       ...p, members: p.members.filter((m) => { const t = this.getThread(m.threadId); return t && !t.projectId && !t.projectSource; }),
     })).filter((p) => p.members.length >= minMembers);
   }
 
-  getProposal(id: string): Proposal | undefined {
-    const r = this.db.prepare('SELECT * FROM proposals WHERE id=?').get(id) as Parameters<Store['toProposal']>[0] | undefined;
+  getProposal(id: string, owner?: string): Proposal | undefined {
+    const o = by(owner);
+    const r = this.db.prepare(`SELECT * FROM proposals WHERE id=?${o.sql}`).get(id, ...o.args) as Parameters<Store['toProposal']>[0] | undefined;
     return r ? this.toProposal(r) : undefined;
   }
 
-  dismissProposal(id: string): boolean {
-    return Number(this.db.prepare("UPDATE proposals SET status='dismissed' WHERE id=? AND status='open'").run(id).changes) === 1;
+  dismissProposal(id: string, owner?: string): boolean {
+    const o = by(owner);
+    return Number(this.db.prepare(`UPDATE proposals SET status='dismissed' WHERE id=? AND status='open'${o.sql}`).run(id, ...o.args).changes) === 1;
   }
 
   /**
    * Create the project and file the members that are still unsorted, each logged like an automatic move (so the Auto-sorted list and
    * its Undo cover it). One transaction. Returns undefined when the proposal is not open or fewer than `minMembers` are left.
    */
-  acceptProposal(id: string, name: string | undefined, minMembers = 3): { project: ProjectRow; moves: AutoMove[] } | undefined {
-    const p = this.getProposal(id);
+  acceptProposal(id: string, name: string | undefined, minMembers = 3, owner?: string): { project: ProjectRow; moves: AutoMove[] } | undefined {
+    const p = this.getProposal(id, owner);
     if (!p || p.status !== 'open') return undefined;
-    const live = this.listProposals(minMembers).find((x) => x.id === id);
+    const own = (this.db.prepare('SELECT owner_id FROM proposals WHERE id=?').get(id) as { owner_id: string }).owner_id;
+    const live = this.listProposals(minMembers, own).find((x) => x.id === id);
     if (!live) return undefined;
     const pname = (name ?? p.name).trim().slice(0, 60) || p.name;
     this.db.exec('BEGIN');
     try {
-      const project = this.createProject(randomUUID(), pname);
+      const project = this.createProject(randomUUID(), pname, own);
       const moveIds: number[] = [];
       for (const m of live.members) {
-        const r = this.db.prepare("UPDATE threads SET project_id=?, project_source='auto' WHERE id=? AND project_id IS NULL AND project_source IS NULL").run(project.id, m.threadId);
+        const r = this.db.prepare("UPDATE threads SET project_id=?, project_source='auto' WHERE id=? AND owner_id=? AND project_id IS NULL AND project_source IS NULL").run(project.id, m.threadId, own);
         if (Number(r.changes) !== 1) continue;
         const ins = this.db.prepare('INSERT INTO auto_moves (ts, thread_id, project_id, project_name, confidence, reason) VALUES (?,?,?,?,?,?)')
           .run(Date.now(), m.threadId, project.id, project.name, m.confidence, 'accepted proposal');
@@ -660,8 +746,9 @@ export class Store {
   }
 
   /** Undo an accepted proposal: every move back to "no project" and the project removed if nothing else was put in it. */
-  undoProposal(id: string): { ok: true } | { ok: false; status: 404 | 409; error: string } {
-    const r = this.db.prepare('SELECT status, project_id, move_ids, undone_at FROM proposals WHERE id=?').get(id) as { status: string; project_id: string | null; move_ids: string | null; undone_at: number | null } | undefined;
+  undoProposal(id: string, owner?: string): { ok: true } | { ok: false; status: 404 | 409; error: string } {
+    const o = by(owner);
+    const r = this.db.prepare(`SELECT status, project_id, move_ids, undone_at FROM proposals WHERE id=?${o.sql}`).get(id, ...o.args) as { status: string; project_id: string | null; move_ids: string | null; undone_at: number | null } | undefined;
     if (!r) return { ok: false, status: 404, error: 'unknown proposal' };
     if (r.status !== 'accepted' || r.undone_at) return { ok: false, status: 409, error: 'nothing to undo' };
     for (const mid of JSON.parse(r.move_ids ?? '[]') as number[]) this.undoAutoMove(mid);
@@ -671,16 +758,18 @@ export class Store {
     return { ok: true };
   }
 
-  createThread(id: string, agentId: string, title: string, projectId: string | null = null): ThreadRow {
+  createThread(id: string, agentId: string, title: string, projectId: string | null = null, owner = this.ownerId): ThreadRow {
     const createdAt = Date.now();
     this.db
-      .prepare('INSERT INTO threads (id, agent_id, title, created_at, project_id, project_source) VALUES (?,?,?,?,?,?)')
-      .run(id, agentId, title.slice(0, 80), createdAt, projectId, projectId ? 'user' : null);
-    return { id, agentId, title: title.slice(0, 80), createdAt, projectId, lastSeq: 0, lastAt: 0, projectSource: projectId ? 'user' : null, autoDismissed: false, titleSource: 'default' };
+      .prepare('INSERT INTO threads (id, agent_id, title, created_at, project_id, project_source, owner_id) VALUES (?,?,?,?,?,?,?)')
+      .run(id, agentId, title.slice(0, 80), createdAt, projectId, projectId ? 'user' : null, owner);
+    return { id, agentId, title: title.slice(0, 80), createdAt, projectId, lastSeq: 0, lastAt: 0, projectSource: projectId ? 'user' : null, autoDismissed: false, titleSource: 'default', ownerId: owner };
   }
 
-  getThread(id: string): ThreadRow | undefined {
-    const r = this.db.prepare(`SELECT ${THREAD_COLS} FROM threads WHERE id=?`).get(id);
+  /** A chat, only when it belongs to `owner` (when given): another user's chat is as unknown as one that does not exist. */
+  getThread(id: string, owner?: string): ThreadRow | undefined {
+    const o = by(owner);
+    const r = this.db.prepare(`SELECT ${THREAD_COLS} FROM threads WHERE id=?${o.sql}`).get(id, ...o.args);
     return r ? toThread(r) : undefined;
   }
 
@@ -695,10 +784,11 @@ export class Store {
   }
 
   /** Chats by latest activity (their newest event), newest first; a chat without events counts from its creation. */
-  listThreads(): ThreadRow[] {
+  listThreads(owner?: string): ThreadRow[] {
+    const o = by(owner);
     return this.db
-      .prepare(`SELECT ${THREAD_COLS} FROM threads ORDER BY MAX(lastAt, createdAt) DESC, createdAt DESC LIMIT 500`)
-      .all()
+      .prepare(`SELECT ${THREAD_COLS} FROM threads WHERE 1=1${o.sql} ORDER BY MAX(lastAt, createdAt) DESC, createdAt DESC LIMIT 500`)
+      .all(...o.args)
       .map(toThread);
   }
 

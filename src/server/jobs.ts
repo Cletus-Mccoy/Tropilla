@@ -26,6 +26,8 @@ export type Job = {
   lastError?: string;
   /** Set when the hub restarted while this job ran and it carried on from where it stopped. */
   resumed?: boolean;
+  /** The user who started it (card 52); it only ever looks at that user's chats and projects. A job from before accounts is the owner's. */
+  owner?: string;
   results: OrganizeResult[];
 };
 
@@ -41,6 +43,7 @@ export class Jobs {
   private jobs = new Map<string, Job>();
   private aborts = new Map<string, AbortController>();
   private latestId: string | undefined;
+  private latestBy = new Map<string, string>(); // user -> their latest job
   private interrupted: { job: Job; chats: { id: string; title: string }[] }[] = [];
   private store: Store | undefined;
 
@@ -51,12 +54,17 @@ export class Jobs {
       const j = job as Job;
       this.jobs.set(j.id, j);
       this.latestId = j.id;
+      this.latestBy.set(this.ownerOf(j), j.id);
       if (j.status === 'running') this.interrupted.push({ job: j, chats });
     }
   }
 
-  get(id: string): Job | undefined {
-    return this.jobs.get(id === 'latest' ? (this.latestId ?? '') : id);
+  private ownerOf(j: Job): string { return j.owner ?? this.store?.ownerId ?? ''; }
+
+  /** A job by id, or `latest`; with `owner`, only a job of that user (another user's job is unknown). */
+  get(id: string, owner?: string): Job | undefined {
+    const j = this.jobs.get(id === 'latest' ? ((owner === undefined ? this.latestId : this.latestBy.get(owner)) ?? '') : id);
+    return j && (owner === undefined || this.ownerOf(j) === owner) ? j : undefined;
   }
 
   running(): Job | undefined {
@@ -64,10 +72,10 @@ export class Jobs {
   }
 
   /** Start suggesting a project for every chat that has none. The caller has checked that projects exist. */
-  startOrganize(store: Store, manager: Manager, ratePerMin = 30): Job {
-    const projects = store.listProjects().map((p) => ({ id: p.id, name: p.name }));
-    const chats = store.listThreads().filter((t) => !t.projectId).slice(0, MAX_CHATS).map((t) => ({ id: t.id, title: t.title }));
-    const job: Job = { id: randomUUID(), type: 'organize', status: 'running', total: chats.length, done: 0, failed: 0, startedAt: Date.now(), results: [] };
+  startOrganize(store: Store, manager: Manager, ratePerMin = 30, owner = store.ownerId): Job {
+    const projects = store.listProjects(owner).map((p) => ({ id: p.id, name: p.name }));
+    const chats = store.listThreads(owner).filter((t) => !t.projectId).slice(0, MAX_CHATS).map((t) => ({ id: t.id, title: t.title }));
+    const job: Job = { id: randomUUID(), type: 'organize', status: 'running', total: chats.length, done: 0, failed: 0, startedAt: Date.now(), owner, results: [] };
     this.launch(job, chats, projects, store, manager, ratePerMin);
     return job;
   }
@@ -81,7 +89,7 @@ export class Jobs {
     for (const { job, chats } of todo) {
       if (!manager) { job.status = 'cancelled'; job.finishedAt = Date.now(); job.lastError = 'the hub restarted and the Wrangler is not set up, so the job was stopped'; store.saveJob(job, chats); continue; }
       job.resumed = true;
-      const projects = store.listProjects().map((p) => ({ id: p.id, name: p.name }));
+      const projects = store.listProjects(job.owner ?? store.ownerId).map((p) => ({ id: p.id, name: p.name }));
       this.launch(job, chats, projects, store, manager, ratePerMin);
     }
   }
@@ -91,6 +99,7 @@ export class Jobs {
     this.jobs.set(job.id, job);
     this.aborts.set(job.id, ac);
     this.latestId = job.id;
+    this.latestBy.set(job.owner ?? store.ownerId, job.id);
     for (const old of [...this.jobs.keys()].slice(0, -KEEP)) this.jobs.delete(old);
     store.saveJob(job, chats);
     const gap = Math.max(0, Math.round(60_000 / Math.max(1, ratePerMin)));
@@ -107,7 +116,7 @@ export class Jobs {
     const failed = job.results.filter((r) => r.error).map((r) => ({ id: r.threadId, title: r.title }));
     job.results = job.results.filter((r) => !r.error);
     job.done -= failed.length; job.failed = 0; job.status = 'running'; delete job.finishedAt; delete job.lastError;
-    const projects = store.listProjects().map((p) => ({ id: p.id, name: p.name }));
+    const projects = store.listProjects(job.owner ?? store.ownerId).map((p) => ({ id: p.id, name: p.name }));
     this.launch(job, failed, projects, store, manager, ratePerMin);
     return job;
   }

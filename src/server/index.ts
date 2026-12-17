@@ -36,6 +36,18 @@ const AGENT_SECRET_FIELDS = ['apiKey', 'token', 'password', 'username'];
 const MIN_PROPOSAL_MEMBERS = 3;
 const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
 
+/**
+ * The hub-wide routes only an admin may use (card 52): the hub's settings and credentials, adding, removing and configuring agents, the
+ * runners, the audit log, usage across all users and the update switch. Everything else is per user and scoped to the caller's own data.
+ */
+export function adminOnly(path: string, method: string): boolean {
+  const write = !['GET', 'HEAD', 'OPTIONS'].includes(method);
+  if (['/api/audit', '/api/settings', '/api/manage/test', '/api/stats', '/api/stats/settings', '/api/runners', '/api/connectors'].includes(path)) return true;
+  if (path === '/api/update' || path === '/api/agents') return write;
+  const a = /^\/api\/agents\/[\w-]+(?:\/(secrets(?:\/\w+)?|settings|enabled|prefs))?$/.exec(path);
+  return !!a && (write || /^(secrets|settings)/.test(a[1] ?? ''));
+}
+
 export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions; fetchFn?: typeof fetch; updateDelayMs?: number; loaders?: Record<string, () => Promise<ConnectorFactory>>; runnerManager?: RunnerManagerClient; runnerRetryMs?: number; runnerHeartbeatMs?: number } = {}): Promise<{ server: Server; store: Store }> {
   const token = opts.token ?? resolveToken(cfg.tokenEnv);
   if (!token && !isLoopback(cfg.host)) {
@@ -361,7 +373,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   auto.sync(); // the backlog is looked at on start when automatic sorting was left on
 
   // Authentication (docs/AUTH.md, stage 1): the same shared token (TROPILLA_TOKEN), now behind a login that sets an HttpOnly SameSite cookie.
-  const auth = new Auth({ token, store, allowedOrigins: cfg.allowedOrigins, trustedProxies: cfg.trustedProxies, onEvent: (kind, ip, detail) => store.audit.record(kind, { ip, detail }) });
+  const auth = new Auth({ token, store, allowedOrigins: cfg.allowedOrigins, trustedProxies: cfg.trustedProxies, onEvent: (kind, ip, detail, user) => store.audit.record(kind, { ip, detail, user }) });
   const maxBody = cfg.maxBodyBytes ?? 1_000_000, maxStreams = cfg.maxStreams ?? 100;
   let streams = 0;
   const baseHeaders = securityHeaders();
@@ -522,7 +534,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
   // The audit log (docs/OPERATIONS.md): who (how the request was authenticated), from where, what. Short facts, never a value.
   const actorOf = (w: { via: string }) => (w.via === 'bearer' ? 'token' : w.via === 'cookie' ? 'session' : w.via === 'api-token' ? 'api-token' : 'open');
-  const audit = (kind: Parameters<typeof store.audit.record>[0], req: import('node:http').IncomingMessage, w: { via: string }, detail = '') => store.audit.record(kind, { actor: actorOf(w), ip: auth.clientKey(req), detail });
+  const audit = (kind: Parameters<typeof store.audit.record>[0], req: import('node:http').IncomingMessage, w: { via: string; userId?: string }, detail = '') => store.audit.record(kind, { actor: actorOf(w), user: w.userId ?? '', ip: auth.clientKey(req), detail });
 
   // Rate limits (src/server/ratelimit.ts): per client address; the environment wins over the config.
   const limiter = new RateLimiter({ ...cfg.rateLimits, ...Object.fromEntries(Object.entries(limitsFromEnv()).filter(([, v]) => v !== undefined)) });
@@ -611,6 +623,12 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (hasBody && !/^application\/json\s*(;|$)/i.test(String(req.headers['content-type'] ?? ''))) return json(res, 415, { error: 'send content-type: application/json' });
       }
       if (path.startsWith('/api/') && overLimit('api', req, res)) return;
+      // Accounts (card 52): every request acts as one user. Their chats, projects, proposals, jobs, automatic moves and renames, search
+      // and API tokens are theirs alone: another user's are answered as unknown (404), never as forbidden, so their existence does not leak.
+      // The hub-wide routes (settings, credentials, agents, the audit log, usage across users) are for admins.
+      const me = who.userId, user = store.getUser(me);
+      if (!user || user.disabledAt) return json(res, 401, { error: 'unauthorized' });
+      if (user.role !== 'admin' && adminOnly(path, req.method ?? 'GET')) return json(res, 403, { error: 'only an admin can do this', code: 'ADMIN_ONLY' });
       if (req.method === 'POST' && (path === '/api/runs' || path === '/api/tokens' || path.startsWith('/api/manage/')) && overLimit('write', req, res)) return;
 
       // API tokens are for chatting and reading from scripts: the hub's settings, credentials and connection tests need the shared token or a browser session.
@@ -619,18 +637,18 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (path === '/api/tokens' || /^\/api\/tokens\/\d+$/.test(path)) {
         if (!auth.required) return json(res, 400, { error: 'API tokens are only available when the hub has an access token (TROPILLA_TOKEN)' });
         if (who.via === 'api-token') return json(res, 403, { error: 'an API token cannot manage API tokens' });
-        if (path === '/api/tokens' && req.method === 'GET') return json(res, 200, { tokens: store.listApiTokens() });
+        if (path === '/api/tokens' && req.method === 'GET') return json(res, 200, { tokens: store.listApiTokens(Date.now(), me) });
         if (path === '/api/tokens' && req.method === 'POST') {
           const { name, expiresInDays, readOnly } = await readBody(req);
           if (typeof name !== 'string' || !name.trim() || name.length > 60) return json(res, 400, { error: 'name must be 1 to 60 characters' });
           if (expiresInDays !== undefined && expiresInDays !== null && !(Number.isInteger(expiresInDays) && expiresInDays >= 1 && expiresInDays <= 3650)) return json(res, 400, { error: 'expiresInDays must be a whole number of days from 1 to 3650, or null for no expiry' });
           if (readOnly !== undefined && typeof readOnly !== 'boolean') return json(res, 400, { error: 'readOnly must be true or false' });
-          const t = auth.newApiToken(name.trim(), { expiresInDays: expiresInDays ?? null, readOnly: readOnly === true });
+          const t = auth.newApiToken(name.trim(), { expiresInDays: expiresInDays ?? null, readOnly: readOnly === true, userId: me });
           audit('token_created', req, who, `${name.trim()}${readOnly === true ? ', read-only' : ''}, ${expiresInDays ? `${expiresInDays} days` : 'never expires'}`);
           return json(res, 201, { id: t.id, name: name.trim(), token: t.token, hint: t.token.slice(-4), expiresAt: t.expiresAt, readOnly: readOnly === true, note: 'shown once: store it now' });
         }
         const d = path.match(/^\/api\/tokens\/(\d+)$/);
-        if (d && req.method === 'DELETE') return store.revokeApiToken(Number(d[1]), Date.now()) ? (audit('token_revoked', req, who, `token ${d[1]}`), json(res, 200, { ok: true })) : json(res, 404, { error: 'unknown or already revoked token' });
+        if (d && req.method === 'DELETE') return store.revokeApiToken(Number(d[1]), Date.now(), me) ? (audit('token_revoked', req, who, `token ${d[1]}`), json(res, 200, { ok: true })) : json(res, 404, { error: 'unknown or already revoked token' });
       }
 
       if (req.method === 'GET' && path === '/api/agents') {
@@ -646,11 +664,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (req.method === 'GET' && path === '/api/activity') {
         const q = url.searchParams, before = q.get('before'), agent = q.get('agent');
         if (before !== null && !/^\d+$/.test(before)) return json(res, 400, { error: 'before must be an entry id' });
-        return json(res, 200, store.stats.activity({ ...(agent ? { agentId: agent } : {}), ...(before ? { before: Number(before) } : {}), limit: 50 }));
+        return json(res, 200, store.stats.activity({ ...(agent ? { agentId: agent } : {}), ...(before ? { before: Number(before) } : {}), limit: 50, owner: me }));
       }
       // Home cards: one row per agent, running first, then by last activity. Numbers and titles only, no message text.
       if (req.method === 'GET' && path === '/api/overview') {
-        const threads = store.listThreads(), nums = store.stats.overview();
+        const threads = store.listThreads(me), nums = store.stats.overview(Date.now(), me);
         const rows = cfg.agents.map((a) => {
           const mine = threads.filter((t) => t.agentId === a.id), runningT = mine.find((t) => active.has(t.id));
           const lastT = [...mine].sort((x, y) => Math.max(y.lastAt, y.createdAt) - Math.max(x.lastAt, x.createdAt))[0];
@@ -665,16 +683,16 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const rank = (r: { state: string }) => (r.state === 'running' ? 0 : 1);
         return json(res, 200, rows.sort((x, y) => rank(x) - rank(y) || ((y as { lastAt?: number }).lastAt ?? 0) - ((x as { lastAt?: number }).lastAt ?? 0)));
       }
-      if (req.method === 'GET' && path === '/api/threads') return json(res, 200, store.listThreads().map((t) => ({ ...t, running: active.has(t.id) })));
-      if (req.method === 'GET' && path === '/api/projects') return json(res, 200, store.listProjects());
+      if (req.method === 'GET' && path === '/api/threads') return json(res, 200, store.listThreads(me).map((t) => ({ ...t, running: active.has(t.id) })));
+      if (req.method === 'GET' && path === '/api/projects') return json(res, 200, store.listProjects(me));
       if (req.method === 'POST' && path === '/api/projects') {
         const { name } = await readBody(req);
         if (typeof name !== 'string' || !name.trim()) return json(res, 400, { error: 'name is required' });
-        return json(res, 201, store.createProject(randomUUID(), name));
+        return json(res, 201, store.createProject(randomUUID(), name, me));
       }
       const pj = path.match(/^\/api\/projects\/([\w-]+)$/);
       if (pj) {
-        if (!store.getProject(pj[1]!)) return json(res, 404, { error: 'unknown project' });
+        if (!store.getProject(pj[1]!, me)) return json(res, 404, { error: 'unknown project' });
         if (req.method === 'PATCH') {
           const { name } = await readBody(req);
           if (typeof name !== 'string' || !name.trim()) return json(res, 400, { error: 'name is required' });
@@ -688,12 +706,12 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
       const tp = path.match(/^\/api\/threads\/([\w-]+)$/);
       if (tp && req.method === 'PATCH') {
-        if (!store.getThread(tp[1]!)) return json(res, 404, { error: 'unknown thread' });
+        if (!store.getThread(tp[1]!, me)) return json(res, 404, { error: 'unknown thread' });
         const body = await readBody(req);
         const hasProject = 'projectId' in body, hasDismiss = 'autoDismissed' in body, hasTitle = 'title' in body;
         if (!hasProject && !hasDismiss && !hasTitle) return json(res, 400, { error: 'projectId, autoDismissed or title is required' });
         if (hasTitle && (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 120)) return json(res, 400, { error: 'title must be 1 to 120 characters' });
-        if (hasProject && body.projectId !== null && (typeof body.projectId !== 'string' || !store.getProject(body.projectId))) {
+        if (hasProject && body.projectId !== null && (typeof body.projectId !== 'string' || !store.getProject(body.projectId, me))) {
           return json(res, 400, { error: 'projectId must be an existing project id or null' });
         }
         if (hasDismiss && typeof body.autoDismissed !== 'boolean') return json(res, 400, { error: 'autoDismissed must be true or false' });
@@ -705,7 +723,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
       if (tp && req.method === 'DELETE') { // delete a chat and everything the hub stores for it; the agent's own session is not touched
         const id = tp[1]!;
-        if (!store.getThread(id)) return json(res, 404, { error: 'unknown thread' });
+        if (!store.getThread(id, me)) return json(res, 404, { error: 'unknown thread' });
         // A running reply or a read-back would write into a chat that is gone: the user stops it first. No await between this check and the delete.
         if (active.has(id)) return json(res, 409, { error: 'a reply is running in this chat; stop it first', code: 'RUN_ACTIVE' });
         if (syncing.has(id)) return json(res, 409, { error: 'this chat is being read back from its agent; try again in a moment', code: 'SYNC_ACTIVE' });
@@ -716,7 +734,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       // Per-chat options: of a chat, and (GET only) what a new chat with an agent could set.
       const co = path.match(/^\/api\/threads\/([\w-]+)\/options$/);
       if (co && (req.method === 'GET' || req.method === 'PUT')) {
-        const th = store.getThread(co[1]!); if (!th) return json(res, 404, { error: 'unknown thread' });
+        const th = store.getThread(co[1]!, me); if (!th) return json(res, 404, { error: 'unknown thread' });
         const a = cfg.agents.find((x) => x.id === th.agentId);
         if (req.method === 'PUT') {
           if (!a || !connectors.has(a.id)) return json(res, 409, { error: 'the agent of this chat is not available', code: 'AGENT_UNAVAILABLE' });
@@ -739,7 +757,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       // Read-through sync (0.7.6, docs/SYNC.md): messages typed or produced directly in an agent that keeps its own session.
       const sy = path.match(/^\/api\/threads\/([\w-]+)\/sync(?:\/(undo))?$/);
       if (sy && req.method === 'POST') {
-        const id = sy[1]!, th = store.getThread(id);
+        const id = sy[1]!, th = store.getThread(id, me);
         if (!th) return json(res, 404, { error: 'unknown thread' });
         if (sy[2] === 'undo') {
           const { batch } = await readBody(req);
@@ -775,7 +793,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       const named = (text: string, id: string) => { for (let i = text.indexOf(id); i >= 0; i = text.indexOf(id, i + 1)) { if (!/[\w:.-]/.test(text[i - 1] ?? '') && !/[\w:.-]/.test(text[i + id.length] ?? '')) return true; } return false; };
       const sa = path.match(/^\/api\/threads\/([\w-]+)\/subagents(?:\/([^/]{1,400}))?$/);
       if (sa && req.method === 'GET') {
-        const id = sa[1]!, th = store.getThread(id);
+        const id = sa[1]!, th = store.getThread(id, me);
         if (!th) return json(res, 404, { error: 'unknown thread' });
         const c = connectors.get(th.agentId);
         if (!c?.subagentTranscript) return json(res, 501, { error: 'this agent cannot show sub-agent transcripts', code: 'NOT_SUPPORTED' });
@@ -920,7 +938,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       // Generation stats (numbers only; see docs/STATS.md).
       const ts = path.match(/^\/api\/threads\/([\w-]+)\/stats$/);
       if (ts && req.method === 'GET') {
-        if (!store.getThread(ts[1]!)) return json(res, 404, { error: 'unknown thread' });
+        if (!store.getThread(ts[1]!, me)) return json(res, 404, { error: 'unknown thread' });
         return json(res, 200, { runs: store.stats.runsForThread(ts[1]!), totals: store.stats.threadTotals(ts[1]!) });
       }
       if (path === '/api/stats' && req.method === 'GET') {
@@ -937,21 +955,21 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
       if (req.method === 'GET' && path === '/api/auto/moves') {
         const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
-        return json(res, 200, { moves: store.listAutoMoves(num('limit') ?? 30, num('after') ?? 0) });
+        return json(res, 200, { moves: store.listAutoMoves(num('limit') ?? 30, num('after') ?? 0, me) });
       }
       if (req.method === 'GET' && path === '/api/auto/titles') {
         const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
-        return json(res, 200, { titles: store.listTitleChanges(num('limit') ?? 30, num('after') ?? 0) });
+        return json(res, 200, { titles: store.listTitleChanges(num('limit') ?? 30, num('after') ?? 0, me) });
       }
       const ut = path.match(/^\/api\/auto\/titles\/(\d+)\/undo$/);
       if (ut && req.method === 'POST') {
-        const r = store.undoTitleChange(Number(ut[1]));
-        return r.ok ? json(res, 200, { change: r.change, thread: store.getThread(r.change.threadId) }) : json(res, r.status, { error: r.error });
+        const r = store.undoTitleChange(Number(ut[1]), me);
+        return r.ok ? json(res, 200, { change: r.change, thread: store.getThread(r.change.threadId, me) }) : json(res, r.status, { error: r.error });
       }
       if (req.method === 'POST' && path === '/api/manage/suggest-title') {
         if (!manager) return json(res, 503, { error: 'the Wrangler is not configured' });
         const { threadId } = await readBody(req);
-        const th = typeof threadId === 'string' ? store.getThread(threadId) : undefined;
+        const th = typeof threadId === 'string' ? store.getThread(threadId, me) : undefined;
         if (!th) return json(res, 404, { error: 'unknown thread' });
         try {
           const r = await manager.suggestTitle({ title: th.title, turns: store.history(th.id).slice(0, 4) }, { threadId: th.id }); // a suggestion only: the user applies it
@@ -960,8 +978,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
       const um = path.match(/^\/api\/auto\/moves\/(\d+)\/undo$/);
       if (um && req.method === 'POST') {
-        const r = store.undoAutoMove(Number(um[1]));
-        return r.ok ? json(res, 200, { move: r.move, thread: store.getThread(r.move.threadId) }) : json(res, r.status, { error: r.error });
+        const r = store.undoAutoMove(Number(um[1]), me);
+        return r.ok ? json(res, 200, { move: r.move, thread: store.getThread(r.move.threadId, me) }) : json(res, r.status, { error: r.error });
       }
       if (path === '/api/settings' && req.method === 'GET') return json(res, 200, { manager: managerView() });
       if (path === '/api/settings' && req.method === 'PUT') {
@@ -1011,34 +1029,34 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         }
       }
       // Project proposals (0.7.3): the manager groups unsorted chats into new projects; nothing is created until the user accepts.
-      if (path === '/api/manage/proposals' && req.method === 'GET') return json(res, 200, { proposals: store.listProposals(MIN_PROPOSAL_MEMBERS) });
+      if (path === '/api/manage/proposals' && req.method === 'GET') return json(res, 200, { proposals: store.listProposals(MIN_PROPOSAL_MEMBERS, me) });
       if (path === '/api/manage/proposals' && req.method === 'POST') {
         if (!manager) return json(res, 503, { error: 'the Wrangler is not configured' });
         if (proposing || jobs.running() || auto.busy) return json(res, 409, { error: 'the Wrangler is busy, try again in a moment' });
-        const cand = store.proposalCandidates(40);
-        if (cand.length < MIN_PROPOSAL_MEMBERS) return json(res, 200, { proposals: store.listProposals(MIN_PROPOSAL_MEMBERS), note: `Only ${cand.length} chat${cand.length === 1 ? ' has' : 's have'} no project: at least ${MIN_PROPOSAL_MEMBERS} are needed.` });
+        const cand = store.proposalCandidates(40, me);
+        if (cand.length < MIN_PROPOSAL_MEMBERS) return json(res, 200, { proposals: store.listProposals(MIN_PROPOSAL_MEMBERS, me), note: `Only ${cand.length} chat${cand.length === 1 ? ' has' : 's have'} no project: at least ${MIN_PROPOSAL_MEMBERS} are needed.` });
         proposing = true;
         try {
           const found = await manager.proposeProjects({
             chats: cand.map((c) => ({ id: c.id, title: c.title, turns: store.history(c.id).slice(0, 2) })),
-            existing: store.listProjects().map((p) => p.name),
-            dismissed: store.dismissedProposalNames(),
+            existing: store.listProjects(me).map((p) => p.name),
+            dismissed: store.dismissedProposalNames(me),
           });
           const thr = autoSettings().threshold; // members below the confidence threshold are left out, so a thin cluster is not offered
           const kept = found
             .map((p) => ({ name: p.name, description: p.description, members: p.members.filter((m) => m.confidence >= thr).map((m) => ({ threadId: m.id, confidence: m.confidence })) }))
             .filter((p) => p.members.length >= MIN_PROPOSAL_MEMBERS);
-          return json(res, 200, { proposals: store.storeProposals(kept) });
+          return json(res, 200, { proposals: store.storeProposals(kept, me) });
         } catch (err) { return json(res, 502, { error: String((err as Error).message) }); }
         finally { proposing = false; }
       }
       const pp = path.match(/^\/api\/manage\/proposals\/([\w-]+)\/(accept|dismiss|undo)$/);
       if (pp && req.method === 'POST') {
-        if (pp[2] === 'dismiss') return store.dismissProposal(pp[1]!) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'unknown or already decided proposal' });
-        if (pp[2] === 'undo') { const r = store.undoProposal(pp[1]!); return r.ok ? json(res, 200, { ok: true }) : json(res, r.status, { error: r.error }); }
+        if (pp[2] === 'dismiss') return store.dismissProposal(pp[1]!, me) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'unknown or already decided proposal' });
+        if (pp[2] === 'undo') { const r = store.undoProposal(pp[1]!, me); return r.ok ? json(res, 200, { ok: true }) : json(res, r.status, { error: r.error }); }
         const body = await readBody(req);
         if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 60)) return json(res, 400, { error: 'name must be 1 to 60 characters' });
-        const r = store.acceptProposal(pp[1]!, body.name, MIN_PROPOSAL_MEMBERS);
+        const r = store.acceptProposal(pp[1]!, body.name, MIN_PROPOSAL_MEMBERS, me);
         return r ? json(res, 200, { project: r.project, moves: r.moves }) : json(res, 409, { error: 'this proposal is gone or fewer than three of its chats are still unsorted' });
       }
       const jb = path.match(/^\/api\/manage\/jobs(?:\/([\w-]+)(?:\/(cancel|retry))?)?$/);
@@ -1048,12 +1066,12 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           const { type } = await readBody(req);
           if (type !== 'organize') return json(res, 400, { error: 'unknown job type' });
           const live = jobs.running();
-          if (live) return json(res, 409, { error: 'a job is already running', job: live });
+          if (live) return json(res, 409, { error: 'a job is already running', ...(jobs.get(live.id, me) ? { job: live } : {}) }); // one job at a time across users; another user's job is not shown
           if (auto.busy) return json(res, 409, { error: 'automatic sorting is working right now, try again in a moment' });
-          if (!store.listProjects().length) return json(res, 400, { error: 'create a project first: there is nothing to sort chats into' });
-          return json(res, 202, { job: jobs.startOrganize(store, manager, effectiveManager()?.ratePerMin) });
+          if (!store.listProjects(me).length) return json(res, 400, { error: 'create a project first: there is nothing to sort chats into' });
+          return json(res, 202, { job: jobs.startOrganize(store, manager, effectiveManager()?.ratePerMin, me) });
         }
-        const job = jb[1] ? jobs.get(jb[1]) : undefined;
+        const job = jb[1] ? jobs.get(jb[1], me) : undefined;
         if (!job) return json(res, 404, { error: 'unknown job' });
         if (jb[2] === 'cancel' && req.method === 'POST') return json(res, 202, { job: jobs.cancel(job.id) });
         if (jb[2] === 'retry' && req.method === 'POST') {
@@ -1066,9 +1084,9 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (req.method === 'POST' && path === '/api/manage/suggest-project') {
         if (!manager) return json(res, 503, { error: 'the Wrangler is not configured' });
         const { threadId } = await readBody(req);
-        const th = typeof threadId === 'string' ? store.getThread(threadId) : undefined;
+        const th = typeof threadId === 'string' ? store.getThread(threadId, me) : undefined;
         if (!th) return json(res, 404, { error: 'unknown thread' });
-        const projects = store.listProjects().map((p) => ({ id: p.id, name: p.name }));
+        const projects = store.listProjects(me).map((p) => ({ id: p.id, name: p.name }));
         if (!projects.length) return json(res, 200, { project: null, confidence: 0, reason: 'there are no projects yet' });
         try {
           const s = await manager.suggestProject({ title: th.title, turns: store.history(th.id).slice(0, 4), projects }, { threadId: th.id });
@@ -1085,6 +1103,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           project: url.searchParams.get('project') || undefined,
           after: num('after'),
           limit: num('limit'),
+          owner: me,
         });
         return json(res, 200, { q, hits });
       }
@@ -1114,7 +1133,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
       if (req.method === 'POST' && path === '/api/runs') {
         const { agentId, threadId: given, message, projectId, chatOptions } = await readBody(req);
-        if (typeof agentId === 'string' && !cfg.agents.some((a) => a.id === agentId) && typeof given === 'string' && store.getThread(given)?.agentId === agentId) {
+        if (typeof agentId === 'string' && !cfg.agents.some((a) => a.id === agentId) && typeof given === 'string' && store.getThread(given, me)?.agentId === agentId) {
           return json(res, 409, { error: 'the agent of this chat was removed', code: 'AGENT_UNAVAILABLE' });
         }
         if (typeof agentId === 'string' && !connectors.has(agentId) && cfg.agents.some((a) => a.id === agentId)) { // a known agent that is off or broken
@@ -1127,7 +1146,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         let threadId: string = given;
         if (threadId && chatOptions !== undefined) return json(res, 400, { error: 'chatOptions is for a new chat; change an existing one with PUT /api/threads/:id/options' });
         if (threadId) {
-          const t = store.getThread(threadId);
+          const t = store.getThread(threadId, me);
           if (!t || t.agentId !== agentId) return json(res, 404, { error: 'unknown thread' });
           closeOrphanRun(threadId);
           if (active.has(threadId)) {
@@ -1135,14 +1154,14 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
             else { dbg(`chat ${threadId}: send blocked: the hub's run is still open and the agent is not idle`); return json(res, 409, { error: 'a run is already active on this thread', code: 'RUN_ACTIVE' }); }
           }
         } else {
-          if (projectId != null && (typeof projectId !== 'string' || !store.getProject(projectId))) {
+          if (projectId != null && (typeof projectId !== 'string' || !store.getProject(projectId, me))) {
             return json(res, 400, { error: 'unknown project' });
           }
           const first = chatOptions === undefined ? undefined : await checkChatOptions(cfg.agents.find((a) => a.id === agentId)!, chatOptions);
           if (first && !first.ok) return json(res, first.code, { error: first.error });
           if (!connectors.has(agentId)) return json(res, 409, { error: 'the agent was switched off', code: 'AGENT_UNAVAILABLE' }); // while its choices were read
           threadId = randomUUID();
-          store.createThread(threadId, agentId, message, projectId ?? null);
+          store.createThread(threadId, agentId, message, projectId ?? null, me);
           if (first) store.setChatOptions(threadId, Object.fromEntries(Object.entries(first.options).filter(([, v]) => v !== null)));
           try { store.stats.recordActivity('chat_created', agentId, threadId); } catch { /* bookkeeping only */ }
         }
@@ -1155,7 +1174,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       const m = path.match(/^\/api\/threads\/([\w-]+)\/(events|cancel|nudge|reset|state)$/);
       if (m) {
         const threadId = m[1]!;
-        if (!store.getThread(threadId)) return json(res, 404, { error: 'unknown thread' });
+        if (!store.getThread(threadId, me)) return json(res, 404, { error: 'unknown thread' });
         if (m[2] === 'cancel' && req.method === 'POST') {
           await stopRun(threadId);
           closeOrphanRun(threadId, 'cancelled'); // a Stop on a chat the log shows as running, with nothing running, also closes it

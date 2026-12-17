@@ -253,7 +253,7 @@ test('an older database gets the new token columns in place and its token keeps 
   db.close();
   const s = new Store(dir);
   assert.deepEqual(s.listApiTokens().map((x) => [x.name, x.readOnly, x.expiresAt, x.hint, x.expired]), [['legacy', false, null, null, false]]);
-  assert.deepEqual(s.useApiToken('hh', Date.now()), { id: 1, readOnly: false });
+  assert.deepEqual(s.useApiToken('hh', Date.now()), { id: 1, readOnly: false, userId: s.ownerId }, 'a token from before accounts acts as the owner');
   new Store(dir); // opening twice must not fail on the existing columns
 });
 

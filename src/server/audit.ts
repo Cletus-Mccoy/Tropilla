@@ -5,7 +5,8 @@ import type { DatabaseSync } from 'node:sqlite';
  * The audit log: who did what, when, for the security-relevant actions (docs/AUTH.md, docs/OPERATIONS.md).
  *
  * Short facts only. `detail` is a field name or a setting name, never a value, a secret, a token or message text. `actor` says how the
- * request was authenticated (`token`, `session`, `api-token:<name>`, `open` when the hub has no token), `ip` is the client address the
+ * request was authenticated (`token`, `session`, `api-token`, `open` when the hub has no token) and `user` which account acted (card 52:
+ * the user's id, empty for an anonymous failure or the hub itself), `ip` is the client address the
  * login limiter uses. Repeated failures from one client inside a minute are folded into one row with a count, so a password-guessing run
  * cannot flood the table. Rows older than the retention (default 365 days) are pruned. There is deliberately no Clear: the log is not
  * deleted by "Clear stats" and nothing in the API removes it.
@@ -32,7 +33,7 @@ const FOLD: readonly AuditKind[] = ['login_failed', 'login_locked', 'auth_failed
 export const AUDIT_MAX_ROWS = 20_000;
 const DAY = 86_400_000, FOLD_MS = 60_000;
 
-export type AuditEntry = { id: number; ts: number; kind: AuditKind; actor: string; ip: string; detail: string; count: number };
+export type AuditEntry = { id: number; ts: number; kind: AuditKind; actor: string; user: string; ip: string; detail: string; count: number };
 
 export class Audit {
   private db: DatabaseSync;
@@ -46,18 +47,20 @@ export class Audit {
       CREATE INDEX IF NOT EXISTS audit_log_ts ON audit_log (ts);
       CREATE INDEX IF NOT EXISTS audit_log_kind ON audit_log (kind, ts);
     `);
+    // The acting user (card 52). Rows written before accounts existed stay empty: the single token was the only actor then.
+    if (!(this.db.prepare('PRAGMA table_info(audit_log)').all() as { name: string }[]).some((c) => c.name === 'user_id')) this.db.exec("ALTER TABLE audit_log ADD COLUMN user_id TEXT NOT NULL DEFAULT ''");
   }
 
   /** Never throws: a failed write must not break the action it describes. */
-  record(kind: AuditKind, o: { actor?: string; ip?: string; detail?: string } = {}, now = Date.now()): void {
+  record(kind: AuditKind, o: { actor?: string; user?: string; ip?: string; detail?: string } = {}, now = Date.now()): void {
     try {
-      const actor = (o.actor ?? '').slice(0, 80), ip = (o.ip ?? '').slice(0, 64), detail = (o.detail ?? '').replace(/[\r\n]+/g, ' ').slice(0, 160);
+      const actor = (o.actor ?? '').slice(0, 80), user = (o.user ?? '').slice(0, 80), ip = (o.ip ?? '').slice(0, 64), detail = (o.detail ?? '').replace(/[\r\n]+/g, ' ').slice(0, 160);
       if (FOLD.includes(kind)) {
         const r = this.db.prepare('UPDATE audit_log SET count = count + 1, ts = ? WHERE id = (SELECT id FROM audit_log WHERE kind = ? AND ip = ? AND actor = ? AND ts > ? ORDER BY id DESC LIMIT 1)')
           .run(now, kind, ip, actor, now - FOLD_MS);
         if (Number(r.changes) > 0) return;
       }
-      const added = this.db.prepare('INSERT INTO audit_log (ts, kind, actor, ip, detail) VALUES (?,?,?,?,?)').run(now, kind, actor, ip, detail);
+      const added = this.db.prepare('INSERT INTO audit_log (ts, kind, actor, user_id, ip, detail) VALUES (?,?,?,?,?,?)').run(now, kind, actor, user, ip, detail);
       // A ceiling on rows, so failed requests cannot fill the disk: the oldest failure rows go first, then the oldest of any kind.
       const id = Number(added.lastInsertRowid);
       if (id % 500 === 0 && this.count() > this.maxRows) {
@@ -72,8 +75,8 @@ export class Audit {
     const kinds = o.kind && (AUDIT_KINDS as readonly string[]).includes(o.kind) ? [o.kind] : o.group && AUDIT_GROUPS[o.group] ? [...AUDIT_GROUPS[o.group]!] : [];
     const where = [o.before ? 'id < ?' : '', kinds.length ? `kind IN (${kinds.map(() => '?').join(',')})` : ''].filter(Boolean);
     const args: (string | number)[] = [...(o.before ? [o.before] : []), ...kinds, limit];
-    const rows = this.db.prepare(`SELECT id, ts, kind, actor, ip, detail, count FROM audit_log ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`).all(...args) as Record<string, unknown>[];
-    return rows.map((r) => ({ id: Number(r.id), ts: Number(r.ts), kind: r.kind as AuditKind, actor: String(r.actor), ip: String(r.ip), detail: String(r.detail), count: Number(r.count) }));
+    const rows = this.db.prepare(`SELECT id, ts, kind, actor, user_id, ip, detail, count FROM audit_log ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`).all(...args) as Record<string, unknown>[];
+    return rows.map((r) => ({ id: Number(r.id), ts: Number(r.ts), kind: r.kind as AuditKind, actor: String(r.actor), user: String(r.user_id ?? ''), ip: String(r.ip), detail: String(r.detail), count: Number(r.count) }));
   }
 
   count(): number { return Number((this.db.prepare('SELECT COUNT(*) AS n FROM audit_log').get() as { n: number }).n); }

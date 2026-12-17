@@ -142,7 +142,7 @@ export class AutoOrganizer {
         if (this.stopped(ac)) return false;
         if (!this.deps.settings().enabled) return true;
         const manager = this.deps.manager()!;
-        const projects = this.store.listProjects().map((p) => ({ id: p.id, name: p.name }));
+        const projects = this.store.listProjects(t.ownerId).map((p) => ({ id: p.id, name: p.name })); // the chat's own user's projects only (card 52)
         if (!projects.length) return true; // it never creates projects: nothing to do until there are some
         try {
           const s = await manager.suggestProject({ title: t.title, turns: this.store.history(t.id).slice(0, 4), projects }, { signal: ac.signal, threadId: t.id });

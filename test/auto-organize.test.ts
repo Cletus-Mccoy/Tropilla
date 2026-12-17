@@ -350,7 +350,7 @@ test('an existing database is migrated in place: chats keep working and become e
 
 test('deleting a project makes chats the worker filed eligible again, but keeps chats the user filed decided', () => {
   const store = new Store(':memory:');
-  store.createProject('p', 'P');
+  store.createProject('p', 'P'); store.createProject('q', 'Q'); // a chat is a candidate only while its user has a project to sort into
   seedChat(store, 'by-auto', 'Filed by the worker'); seedChat(store, 'by-user', 'Filed by hand');
   assert.ok(store.autoMove('by-auto', 'p', 0.95, 'r'));
   store.setThreadProject('by-user', 'p');

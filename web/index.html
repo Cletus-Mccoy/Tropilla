@@ -910,7 +910,11 @@ function render(e) {
     case 'USER_MESSAGE': { stopWait(); const { t, body } = turn('user'); t.dataset.seq = e.seq; body.append(el('div', 'bubble', e.text)); if (e.fromAgent) body.append(el('div', 'fromtag', 'from agent')); els = { agent: els.agent }; scroll(); break; }
     case 'RUN_STARTED': stopWait(); runOpen = true; els = { agent: els.agent, runId: e.runId }; $('stop').hidden = false; $('nudge').hidden = false; $('send').hidden = true; live('Working…'); break;
     case 'RUN_FINISHED': { const w = els.waiting; endRun(); if (e.context) drawCtx(e.context); if (w) startWait(e.ts, w); refreshThreads(); scheduleStats(); break; }
-    case 'CUSTOM': if (e.name === 'waiting' && e.value && e.value.for === 'subagent') els.waiting = Array.isArray(e.value.children) ? e.value.children : []; break;
+    case 'CUSTOM': if (e.name === 'waiting' && e.value && e.value.for === 'subagent') els.waiting = Array.isArray(e.value.children) ? e.value.children : [];
+      // A connector that reports the context fill during the run (Hermes tool events, OpenClaw snapshots) moves the meter live; the window
+      // shown so far wins over the connector's (it already honours the agent's contextWindow setting), and RUN_FINISHED has the last word.
+      else if (e.name === 'usage' && runOpen && e.value && e.value.context_tokens > 0) drawCtx({ used: e.value.context_tokens, max: ctxMaxShown || e.value.context_window });
+      break;
     case 'RUN_ERROR': endRun(); agentBody().append(e.message === 'cancelled' ? el('div', 'raw', 'Stopped.') : e.message === 'reset' ? el('div', 'raw', 'Run closed on the hub.') : e.message === 'interrupted' ? el('div', 'raw', 'This run was interrupted (the hub restarted or lost it). The agent may have carried on; anything it finished is pulled in by sync.') : el('div', 'err', 'Error: ' + e.message)); refreshThreads(); scheduleStats(); break;
     case 'STEP_STARTED': live(e.name); break;
     case 'ACTIVITY': live(e.activity); break;
@@ -1051,7 +1055,7 @@ function setView() { // the chat bar and the move-to-project picker follow wheth
   if (!threadId) fab(false); // the card belongs to the button
   drawTarget();
 }
-function clearLog(agent) { $('ctx').hidden = true; $('msgs').replaceChildren(); dirty.clear(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
+function clearLog(agent) { $('ctx').hidden = true; ctxMaxShown = 0; $('msgs').replaceChildren(); dirty.clear(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
 
 function logoPic() { // the wordmark; the light-line variant on dark themes (the page follows prefers-color-scheme)
   const pic = document.createElement('picture'), src = document.createElement('source'), img = new Image();
@@ -1596,9 +1600,11 @@ async function loadStats() { // footers under each finished reply, and the total
 }
 // Context meter: how full the agent's context window is, from the latest run that reported it (RUN_FINISHED.context). Used tokens of the
 // window and a bar when the window is known (agent setting contextWindow, or the connector), used tokens alone when it is not.
+let ctxMaxShown = 0;
 function drawCtx(c) {
   if (!c || !(c.used > 0)) return;
   const m = $('ctx'), max = c.max > 0 ? c.max : 0, pct = max ? Math.round((100 * c.used) / max) : null;
+  ctxMaxShown = max;
   m.querySelector('.ctxbar').hidden = !max; m.querySelector('.ctxbar i').style.width = max ? Math.min(100, pct) + '%' : '0';
   m.querySelector('.ctxt').textContent = max ? `${fmtNum(c.used)} / ${fmtNum(max)} · ${pct}%` : `${fmtNum(c.used)} tok context`;
   m.classList.toggle('warn', pct !== null && pct >= 75 && pct < 90); m.classList.toggle('full', pct !== null && pct >= 90);

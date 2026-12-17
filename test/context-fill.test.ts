@@ -121,3 +121,55 @@ test('the page shows the meter from RUN_FINISHED.context: used of max with a bar
   assert.match(fn, /querySelector\('\.ctxbar'\)\.hidden = !max/, 'no bar without a window');
   assert.match(fn, /tok context/, 'used tokens alone when the window is unknown');
 });
+
+// Live meter: a connector that reports the context fill during the run moves the meter before the run ends.
+test('hermes: a tool event that carries context_used/context_max also reports the context fill; one without does not', async () => {
+  const { hermesProgress } = await import('../src/connectors/hermes.ts');
+  const ev = (o: object) => hermesProgress({ event: 'hermes.tool.progress', data: JSON.stringify(o) } as never) ?? [];
+  const usage = (out: HubEventBody[]) => out.filter((e) => e.type === 'CUSTOM' && (e as { name?: string }).name === 'usage').map((e) => (e as { value?: unknown }).value);
+  assert.deepEqual(usage(ev({ tool: 'terminal', toolCallId: 't1', status: 'running', context_used: 119368, context_max: 262144 })), [{ context_tokens: 119368, context_window: 262144 }]);
+  assert.deepEqual(usage(ev({ tool: 'terminal', toolCallId: 't1', status: 'running', context_used: 5000 })), [{ context_tokens: 5000 }], 'no window: used only');
+  assert.deepEqual(usage(ev({ tool: 'terminal', toolCallId: 't1', status: 'running' })), [], 'an older Hermes: tool events only');
+  assert.deepEqual(usage(ev({ tool: 'terminal', toolCallId: 't1', status: 'completed', context_used: 5000 })), [], 'only the running event reports');
+  assert.deepEqual(usage(ev({ tool: 'terminal', toolCallId: 't1', status: 'running', context_used: 0 })), [], 'zero is no report');
+  const kinds = ev({ tool: 'terminal', label: 'ls', toolCallId: 't1', status: 'running', context_used: 10 }).map((e) => e.type);
+  assert.deepEqual(kinds, ['TOOL_CALL_START', 'TOOL_CALL_ARGS', 'CUSTOM'], 'the tool events come first, unchanged');
+});
+
+test('hermes through the hub: the mid-run report reaches the event log before RUN_FINISHED, and the end-of-turn report has the last word', async () => {
+  const server: Server = createServer(async (req, res) => {
+    for await (const _ of req) { /* drain */ }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`event: hermes.tool.progress\ndata: ${JSON.stringify({ tool: 'terminal', label: 'ls', toolCallId: 'c1', status: 'running', context_used: 46100, context_max: 262144 })}\n\n`);
+    res.write(`event: hermes.tool.progress\ndata: ${JSON.stringify({ tool: 'terminal', toolCallId: 'c1', status: 'completed' })}\n\n`);
+    res.write(`event: hermes.tool.progress\ndata: ${JSON.stringify({ tool: 'terminal', label: 'cat', toolCallId: 'c2', status: 'running', context_used: 119368, context_max: 262144 })}\n\n`);
+    res.write(`event: hermes.tool.progress\ndata: ${JSON.stringify({ tool: 'terminal', toolCallId: 'c2', status: 'completed' })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'done' }, finish_reason: 'stop' }], usage: { prompt_tokens: 900000, completion_tokens: 40, total_tokens: 900040, context_used: 121000, context_max: 262144 } })}\n\n`);
+    res.write('data: [DONE]\n\n'); res.end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
+  const store = new Store(':memory:');
+  const { server: hub } = await createHub({ host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [{ id: 'hm', type: 'hermes', options: { baseUrl } }] }, { store });
+  await new Promise<void>((r) => hub.listen(0, '127.0.0.1', r));
+  try {
+    const r = await fetch(`http://127.0.0.1:${(hub.address() as { port: number }).port}/api/runs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: 'hm', message: 'hi' }) });
+    const { threadId } = await r.json() as { threadId: string };
+    await until(() => store.events(threadId).some((e) => e.type === 'RUN_FINISHED' || e.type === 'RUN_ERROR'));
+    const evs = store.events(threadId);
+    const mid = evs.filter((e) => e.type === 'CUSTOM' && (e as { name?: string }).name === 'usage').map((e) => (e as { value?: { context_tokens?: number } }).value?.context_tokens);
+    assert.deepEqual(mid.slice(0, 2), [46100, 119368], 'one report per tool call, in order');
+    const end = evs.find((e) => e.type === 'RUN_FINISHED') as AnyStoredEvent & { context?: { used: number; max?: number } };
+    assert.ok(end, 'the run finished');
+    assert.ok(evs.indexOf(end) > evs.findIndex((e) => e.type === 'CUSTOM'), 'the live reports come before the end');
+    assert.deepEqual(end.context, { used: 121000, max: 262144 }, 'the end-of-turn fill wins, never the summed prompt tokens');
+  } finally { hub.closeAllConnections(); hub.close(); server.closeAllConnections(); server.close(); }
+});
+
+test('the page moves the meter on a usage report during an open run, keeping the window already shown', () => {
+  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  assert.match(html, /else if \(e\.name === 'usage' && runOpen && e\.value && e\.value\.context_tokens > 0\) drawCtx\(\{ used: e\.value\.context_tokens, max: ctxMaxShown \|\| e\.value\.context_window \}\);/);
+  const fn = html.slice(html.indexOf('function drawCtx'), html.indexOf('const scheduleStats'));
+  assert.match(fn, /ctxMaxShown = max;/, 'drawCtx remembers the window it shows');
+  assert.match(html, /function clearLog\(agent\) \{ \$\('ctx'\)\.hidden = true; ctxMaxShown = 0;/, 'a new chat forgets it');
+});

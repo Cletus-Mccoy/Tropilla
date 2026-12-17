@@ -11,7 +11,7 @@ import { isLoopback, loadConfig, resolveToken, type HubConfig, type ManagerConfi
 import { CONNECTOR_API_VERSION, loadConnectorDir, type ConfigField, type ConfigSchema, type ConnectorManifest, type LoadFailure } from '../core/connector-api.ts';
 import { checkValue, describeFields, missingRequired, otherOptions, secretNames, type SecretState } from '../core/agent-settings.ts';
 import { BUILTIN_CHAT_SCHEMAS, BUILTIN_SCHEMAS } from '../connectors/schemas.ts';
-import type { AgentConfig, Connector, ConnectorFactory } from '../core/connector.ts';
+import { AgentBusyError, type AgentConfig, type Connector, type ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
 import { makeManager, allowedKeyEnvs, sameOrigin, managerKey, type Manager } from '../core/manager.ts';
 import { DEFAULT_RETENTION_DAYS } from './stats.ts';
@@ -48,7 +48,7 @@ export function adminOnly(path: string, method: string): boolean {
   return !!a && (write || /^(secrets|settings)/.test(a[1] ?? ''));
 }
 
-export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions; fetchFn?: typeof fetch; updateDelayMs?: number; loaders?: Record<string, () => Promise<ConnectorFactory>>; runnerManager?: RunnerManagerClient; runnerRetryMs?: number; runnerHeartbeatMs?: number } = {}): Promise<{ server: Server; store: Store }> {
+export async function createHub(cfg: HubConfig, opts: { token?: string; store?: Store; auto?: AutoOptions; fetchFn?: typeof fetch; updateDelayMs?: number; loaders?: Record<string, () => Promise<ConnectorFactory>>; runnerManager?: RunnerManagerClient; runnerRetryMs?: number; runnerHeartbeatMs?: number; busyRetryMs?: number } = {}): Promise<{ server: Server; store: Store }> {
   const token = opts.token ?? resolveToken(cfg.tokenEnv);
   if (!token && !isLoopback(cfg.host)) {
     throw new Error(`refusing to bind ${cfg.host} without auth: set tokenEnv in the config (or bind to 127.0.0.1)`);
@@ -363,6 +363,9 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   bus.setMaxListeners(0);
   const active = new Map<string, AbortController>(); // threadId -> running run
   const activeRun = new Map<string, string>(); // threadId -> runId of that run
+  const busyWait = new Set<string>(); // chats whose run waits for a busy agent to take it (AgentBusyError): not stale, just waiting
+  const draining = new Set<string>(); // chats whose next queued message is being sent: the queue is not started twice
+  const holdQueue = new Set<string>(); // chats where the queue waits a moment (a nudge restarts the run first)
   const runStartedAt = new Map<string, number>();
   const reachSeen = new Map<string, boolean>(); // agentId -> the last answer of the reachability check, so only a change lands on the timeline
   const auto = new AutoOrganizer(
@@ -453,7 +456,21 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const known = chatSchemaOf(agent)?.properties ?? {}, chatOptions = Object.fromEntries(Object.entries(store.chatOptions(threadId)).filter(([k]) => Object.hasOwn(known, k)));
     push({ type: 'RUN_STARTED' });
     try {
-      for await (const ev of connectors.get(agentId)!.run({ threadId, runId, message, history, signal: ac.signal, userId: 'owner', ...(Object.keys(chatOptions).length ? { chatOptions } : {}) })) { measure(ev); push(ev); }
+      // A busy agent (AgentBusyError before any event) is asked again with backoff until it takes the run or the user stops it.
+      for (let attempt = 0, yielded = false, told = false; ; attempt++) {
+        const c = connectors.get(agentId);
+        if (!c) throw new Error('the agent was switched off');
+        try {
+          for await (const ev of c.run({ threadId, runId, message, history, signal: ac.signal, userId: 'owner', ...(Object.keys(chatOptions).length ? { chatOptions } : {}) })) { yielded = true; measure(ev); push(ev); }
+          break;
+        } catch (err) {
+          if (!(err instanceof AgentBusyError) || yielded || ac.signal.aborted) throw err;
+          const wait = err.retryAfterMs ?? Math.min(30_000, (opts.busyRetryMs ?? 2000) * 2 ** Math.min(attempt, 8));
+          if (!told) { push({ type: 'ACTIVITY', activity: 'Waiting: the agent is busy', detail: { reason: redact(err.message) } }); told = true; }
+          busyWait.add(threadId);
+          try { await sleepUnless(wait, ac.signal); } finally { busyWait.delete(threadId); }
+        }
+      }
       finish('ok');
       // The setting and the detected window belong to the agent's own model: with another model picked for this chat only the run's own report counts.
       const other = usedModel !== undefined && usedModel !== modelOf(agent);
@@ -463,8 +480,55 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       finish(ac.signal.aborted ? 'cancelled' : 'error');
       push({ type: 'RUN_ERROR', message: ac.signal.aborted ? 'cancelled' : redact(String((err as Error).message ?? err)) });
     } finally {
-      if (active.get(threadId) === ac) { active.delete(threadId); activeRun.delete(threadId); }
+      if (active.get(threadId) === ac) { active.delete(threadId); activeRun.delete(threadId); drainQueue(threadId); } // the closing event is stored: the next queued message may go
     }
+  }
+
+  /** Resolves after `ms`, or rejects at once when the run is stopped. */
+  function sleepUnless(ms: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(new Error('cancelled'));
+      const t = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+      const onAbort = () => { clearTimeout(t); reject(new Error('cancelled')); };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  /** Store the user's message and start the run for it (detached: it survives client disconnects). */
+  function startRun(threadId: string, agentId: string, message: string): string {
+    const runId = randomUUID();
+    emit({ type: 'USER_MESSAGE', text: message, seq: store.nextSeq(threadId), threadId, runId, ts: Date.now() });
+    void runAgent(threadId, runId, agentId, message);
+    return runId;
+  }
+
+  /** The run id queue events are filed under: the open run's, or the last run's when none is open. */
+  const queueRunId = (threadId: string) => activeRun.get(threadId) ?? store.lastRunEvent(threadId)?.runId ?? 'queue';
+  const queueChanged = (threadId: string) =>
+    emit({ type: 'QUEUE_CHANGED', queue: store.queue(threadId), seq: store.nextSeq(threadId), threadId, runId: queueRunId(threadId), ts: Date.now() });
+
+  /**
+   * Send the chat's next queued message when nothing runs there. Choosing it and starting its run happen in one synchronous step, so a
+   * message sent meanwhile lands behind it in the queue. While the agent itself still says it is working (it finishes after the hub's run
+   * closed), the hub waits and asks again: Tropilla sends only to an idle agent, so the agent never queues a message of its own.
+   */
+  function drainQueue(threadId: string, attempt = 0): void {
+    if (active.has(threadId) || draining.has(threadId) || holdQueue.has(threadId)) return;
+    const t = store.getThread(threadId);
+    if (!t) return;
+    if (!connectors.has(t.agentId)) return; // the agent is off: the messages stay queued until it is back and the chat is used again
+    if (!store.queue(threadId).length) return;
+    draining.add(threadId);
+    void agentState(threadId).then((st) => {
+      draining.delete(threadId);
+      if (active.has(threadId) || holdQueue.has(threadId)) return;
+      if (st === 'working' && attempt < 60) { const r = setTimeout(() => drainQueue(threadId, attempt + 1), Math.min(5000, 500 * (attempt + 1))); r.unref?.(); return; }
+      const next = store.queue(threadId)[0]; // read again: it may have been edited or removed while the agent was asked
+      if (!next || !connectors.has(t.agentId) || !store.unqueue(threadId, next.id)) { if (next) drainQueue(threadId); return; }
+      dbg(`chat ${threadId}: sending queued message ${next.id}`);
+      queueChanged(threadId);
+      startRun(threadId, t.agentId, next.text);
+    });
   }
 
   const dbg = (msg: string) => { if (/^(1|true|on)$/i.test(process.env.TROPILLA_DEBUG ?? '')) console.debug(`[tropilla] ${msg}`); };
@@ -479,6 +543,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     return true;
   }
   for (const t of store.listThreads()) closeOrphanRun(t.id);
+  for (const id of store.queuedThreads()) drainQueue(id); // messages queued before a restart go out now, in order
 
   /** Clear the hub's own run state for a chat without touching the agent. */
   async function resetRun(threadId: string, why = 'reset'): Promise<boolean> {
@@ -490,6 +555,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (active.get(threadId) === ac) { // the connector did not let go: drop its bookkeeping and close the run in the log ourselves
         active.delete(threadId); activeRun.delete(threadId);
         if (store.lastRunEvent(threadId)?.type === 'RUN_STARTED') emit({ type: 'RUN_ERROR', message: why, seq: store.nextSeq(threadId), threadId, runId: runId ?? 'reset', ts: Date.now() } as AnyStoredEvent);
+        drainQueue(threadId); // a message queued behind the reset run is never dropped
       }
       return true;
     }
@@ -498,7 +564,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
   /** The hub has a run open for this chat, it is old enough to judge, and the agent itself says it is idle. */
   async function runIsStale(threadId: string): Promise<boolean> {
-    if (!active.has(threadId) || Date.now() - (runStartedAt.get(threadId) ?? 0) < (cfg.staleRunMs ?? 15000)) return false;
+    if (!active.has(threadId) || busyWait.has(threadId) || Date.now() - (runStartedAt.get(threadId) ?? 0) < (cfg.staleRunMs ?? 15000)) return false;
     return (await agentState(threadId)) === 'idle';
   }
 
@@ -1194,9 +1260,14 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           const t = store.getThread(threadId, me);
           if (!t || t.agentId !== agentId) return json(res, 404, { error: 'unknown thread' });
           closeOrphanRun(threadId);
-          if (active.has(threadId)) {
-            if (await runIsStale(threadId)) { dbg(`chat ${threadId}: send found a stale run (the agent is idle): closing it`); await resetRun(threadId, 'reset'); }
-            else { dbg(`chat ${threadId}: send blocked: the hub's run is still open and the agent is not idle`); return json(res, 409, { error: 'a run is already active on this thread', code: 'RUN_ACTIVE' }); }
+          if (active.has(threadId) && await runIsStale(threadId)) { dbg(`chat ${threadId}: send found a stale run (the agent is idle): closing it`); await resetRun(threadId, 'reset'); }
+          // From here to the reply nothing awaits: a reply that is running, or messages already waiting, put this one at the end of the queue.
+          if (active.has(threadId) || draining.has(threadId) || store.queue(threadId).length) {
+            const q = store.enqueue(threadId, randomUUID(), message, Date.now());
+            emit({ type: 'MESSAGE_QUEUED', message: q, seq: store.nextSeq(threadId), threadId, runId: queueRunId(threadId), ts: Date.now() });
+            dbg(`chat ${threadId}: a reply is running: message ${q.id} queued`);
+            drainQueue(threadId); // nothing running (the queue was left after a restart, or the agent was off): start it now
+            return json(res, 202, { threadId, queued: q });
           }
         } else {
           if (projectId != null && (typeof projectId !== 'string' || !store.getProject(projectId, me))) {
@@ -1210,10 +1281,27 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           if (first) store.setChatOptions(threadId, Object.fromEntries(Object.entries(first.options).filter(([, v]) => v !== null)));
           try { store.stats.recordActivity('chat_created', agentId, threadId); } catch { /* bookkeeping only */ }
         }
-        const runId = randomUUID();
-        emit({ type: 'USER_MESSAGE', text: message, seq: store.nextSeq(threadId), threadId, runId, ts: Date.now() });
-        void runAgent(threadId, runId, agentId, message); // detached: survives client disconnects
+        const runId = startRun(threadId, agentId, message);
         return json(res, 202, { threadId, runId });
+      }
+
+      // The chat's message queue: read it, change a queued message, or take one out before it is sent.
+      const qm = path.match(/^\/api\/threads\/([\w-]+)\/queue(?:\/([\w-]+))?$/);
+      if (qm) {
+        const threadId = qm[1]!, qid = qm[2], t = store.getThread(threadId, me);
+        if (!t) return json(res, 404, { error: 'unknown thread' });
+        if (!qid && req.method === 'GET') return json(res, 200, { queue: store.queue(threadId) });
+        if (qid && (req.method === 'PATCH' || req.method === 'DELETE')) {
+          if (!canUse(t.agentId)) return notAllowed();
+          if (req.method === 'PATCH') {
+            const { text } = await readBody(req);
+            if (typeof text !== 'string' || !text.trim()) return json(res, 400, { error: 'text is required' });
+            if (!store.editQueued(threadId, qid, text)) return json(res, 404, { error: 'that message is no longer queued (it may have been sent)' });
+          } else if (!store.unqueue(threadId, qid)) return json(res, 404, { error: 'that message is no longer queued (it may have been sent)' });
+          queueChanged(threadId);
+          return json(res, 200, { queue: store.queue(threadId) });
+        }
+        return json(res, 405, { error: 'method not allowed' });
       }
 
       const m = path.match(/^\/api\/threads\/([\w-]+)\/(events|cancel|nudge|reset|state)$/);
@@ -1252,14 +1340,15 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
             emit({ type: 'ACTIVITY', activity: 'Nudged', seq: store.nextSeq(threadId), threadId, runId: activeRun.get(threadId)!, ts: Date.now() });
             return json(res, 202, { ok: true, mode: 'native' });
           }
-          // No native nudge: end this run and ask the agent to carry on in a new one.
-          await stopRun(threadId);
-          for (let i = 0; i < 100 && active.has(threadId); i++) await new Promise((r) => setTimeout(r, 100));
-          if (active.has(threadId)) return json(res, 409, { error: 'the run did not stop in time' });
-          const message = 'Please continue where you left off.';
-          const runId = randomUUID();
-          emit({ type: 'USER_MESSAGE', text: message, seq: store.nextSeq(threadId), threadId, runId, ts: Date.now() });
-          void runAgent(threadId, runId, agentId, message);
+          // No native nudge: end this run and ask the agent to carry on in a new one. Queued messages wait behind it.
+          holdQueue.add(threadId);
+          let runId: string;
+          try {
+            await stopRun(threadId);
+            for (let i = 0; i < 100 && active.has(threadId); i++) await new Promise((r) => setTimeout(r, 100));
+            if (active.has(threadId)) return json(res, 409, { error: 'the run did not stop in time' });
+            runId = startRun(threadId, agentId, 'Please continue where you left off.');
+          } finally { holdQueue.delete(threadId); drainQueue(threadId); }
           return json(res, 202, { ok: true, mode: 'resend', runId });
         }
         if (m[2] === 'events' && req.method === 'GET') {

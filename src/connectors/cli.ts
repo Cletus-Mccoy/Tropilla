@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../core/connector.ts';
+import { AgentBusyError, type AgentConfig, type Connector, type ConnectorFactory, type RunInput } from '../core/connector.ts';
 import { secret } from '../core/config.ts';
 import { detectedWindow, lookupAnthropicWindow, lookupContextWindow } from '../core/context-window.ts';
 import { guardedFetch } from '../core/netguard.ts';
@@ -88,6 +88,10 @@ export const cli: ConnectorFactory = (agent: AgentConfig): Connector => {
         if (!res.ok || !res.body) {
           const text = await res.text().catch(() => '');
           let msg = ''; try { msg = String(JSON.parse(text).error ?? ''); } catch { msg = text.slice(0, 200); }
+          if (res.status === 429) { // the runner is at its limit of runs at once (the runs of other chats count): the hub waits and tries again
+            const ra = Number(res.headers.get('retry-after'));
+            throw new AgentBusyError(clean(`the runner is busy${msg ? `: ${msg}` : ''}`), Number.isFinite(ra) && ra > 0 ? ra * 1000 : undefined);
+          }
           throw new Error(clean(res.status === 401 ? 'the runner refused the token (401): check runnerToken' : `the runner refused the run (${res.status})${msg ? `: ${msg}` : ''}`));
         }
         const dec = new TextDecoder(); let buf = '';

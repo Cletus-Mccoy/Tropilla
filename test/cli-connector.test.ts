@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { test } from 'node:test';
 import { builtinConnectors } from '../src/connectors/index.ts';
-import type { AgentConfig, Connector, RunInput } from '../src/core/connector.ts';
+import { AgentBusyError, type AgentConfig, type Connector, type RunInput } from '../src/core/connector.ts';
 import { canary, formatReport, runConformance, type Scenario } from '../src/core/conformance.ts';
 import type { HubEventBody } from '../src/core/events.ts';
 import { BUILTIN_CAPABILITIES } from '../src/server/describe.ts';
@@ -91,7 +91,9 @@ test('failures say what is wrong, in words: a refused token, a busy runner, an u
   const rn401 = await fakeRunner(() => [], { status: 401 });
   try { await fail(make({ runnerUrl: rn401.url, runnerToken: 'tok-0123456789abcdef' }), /runner refused the token \(401\)/); } finally { rn401.close(); }
   const rn429 = await fakeRunner(() => [], { status: 429, error: 'too many runs at once (limit 2)' });
-  try { await fail(make({ runnerUrl: rn429.url, runnerToken: 'tok-0123456789abcdef' }), /runner refused the run \(429\): too many runs at once/); } finally { rn429.close(); }
+  try { // a full runner is "busy", not a failure: the hub waits and tries again (AgentBusyError)
+    await assert.rejects(collect(make({ runnerUrl: rn429.url, runnerToken: 'tok-0123456789abcdef' }).run(input('hi'))), (e: unknown) => e instanceof AgentBusyError && /runner is busy: too many runs at once/.test((e as Error).message));
+  } finally { rn429.close(); }
   await fail(make({ runnerUrl: 'http://127.0.0.1:1', runnerToken: 'tok-0123456789abcdef' }), /could not reach the runner at http:\/\/127\.0\.0\.1:1/);
   await fail(make({ runnerToken: 'tok-0123456789abcdef' }), /no runner configured/);
   await fail(make({ runnerUrl: 'http://x.test' }), /no runner token/);

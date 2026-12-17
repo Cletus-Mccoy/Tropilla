@@ -54,11 +54,15 @@ export type UserMessageEvent = {
 /** A message the user sent while a reply was still running in that chat: it waits in the chat's queue and goes out when the run ends. */
 export type QueuedMessage = { id: string; text: string; createdAt: number };
 
+/** Why a chat's queue is paused: the user pressed Stop, or the last run failed. A paused queue sends nothing until the user resumes it. */
+export type QueuePause = 'stopped' | 'error';
+
 /**
  * Written by the hub for the chat's message queue, never by connectors. `MESSAGE_QUEUED` adds one message at the end;
- * `QUEUE_CHANGED` carries the whole queue after an edit, a removal or a message leaving it to be sent. The latest of them is the queue.
+ * `QUEUE_CHANGED` carries the whole queue after an edit, a removal, a message leaving it to be sent, a pause or a resume, and `paused`
+ * while it is paused. The latest of them is the queue.
  */
-export type QueueEvent = ({ type: 'MESSAGE_QUEUED'; message: QueuedMessage } | { type: 'QUEUE_CHANGED'; queue: QueuedMessage[] }) & {
+export type QueueEvent = ({ type: 'MESSAGE_QUEUED'; message: QueuedMessage } | { type: 'QUEUE_CHANGED'; queue: QueuedMessage[]; paused?: QueuePause }) & {
   seq: number;
   threadId: string;
   runId: string;

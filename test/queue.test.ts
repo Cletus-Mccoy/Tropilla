@@ -14,25 +14,29 @@ import { Store } from '../src/server/store.ts';
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
 const until = async (f: () => boolean | Promise<boolean>, ms = 6000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 20)); } };
 
-/** A connector whose runs hold until the test releases them; `busy` makes the next runs throw AgentBusyError first. */
+/**
+ * A connector whose runs hold until the test releases them (or fails them); `busy` makes the next runs throw AgentBusyError first;
+ * `working` is what the agent says about itself.
+ */
 function gate() {
-  const runs: { message: string; release: () => void }[] = [];
+  const runs: { message: string; release: () => void; fail: () => void }[] = [];
   let live = 0, maxLive = 0;
-  const g = { runs, busy: 0, get maxLive() { return maxLive; }, starts: 0 };
+  const g = { runs, busy: 0, working: false, get maxLive() { return maxLive; }, starts: 0 };
   const factory: ConnectorFactory = () => ({
-    async state() { return { working: false }; },
+    async state() { return { working: g.working }; },
     async *run(input: RunInput): AsyncIterable<HubEventBody> {
       g.starts++;
       if (g.busy > 0) { g.busy--; throw new AgentBusyError('runner is full', 10); }
       live++; maxLive = Math.max(maxLive, live);
       try {
-        let release!: () => void;
+        let release!: () => void, boom = false;
         const held = new Promise<void>((r) => { release = r; input.signal.addEventListener('abort', () => r(), { once: true }); });
-        runs.push({ message: input.message, release });
+        runs.push({ message: input.message, release, fail: () => { boom = true; release(); } });
         const id = `m${runs.length}`;
         yield { type: 'TEXT_MESSAGE_START', messageId: id, role: 'assistant' };
         await held;
         if (input.signal.aborted) throw new Error('cancelled');
+        if (boom) throw new Error('the agent broke');
         yield { type: 'TEXT_MESSAGE_CONTENT', messageId: id, delta: `answer to ${input.message}` };
         yield { type: 'TEXT_MESSAGE_END', messageId: id };
       } finally { live--; }
@@ -223,9 +227,157 @@ test('page: the composer stays usable during a reply, and queued messages show u
   assert.doesNotMatch(html, /if \(!message \|\| runOpen\) return;/, 'Send is not blocked while a reply runs');
   assert.match(html, /<div id="queue" role="list" aria-label="Queued messages" hidden><\/div>/);
   assert.match(html, /case 'MESSAGE_QUEUED':/);
-  assert.match(html, /case 'QUEUE_CHANGED': queued = Array\.isArray\(e\.queue\) \? e\.queue : \[\]; drawQueue\(\);/);
-  assert.match(html, /\$\('send'\)\.textContent = 'Queue'/);
+  assert.match(html, /case 'QUEUE_CHANGED': queued = Array\.isArray\(e\.queue\) \? e\.queue : \[\]; queuePause = e\.paused \|\| null; drawQueue\(\);/);
+  assert.match(html, /\$\('send'\)\.textContent = q \? 'Queue' : 'Send'/);
   assert.match(html, /api\(`\/api\/threads\/\$\{threadId\}\/queue\/\$\{q\.id\}`, \{ method: 'DELETE' \}\)/);
   assert.match(html, /method: 'PATCH', body: JSON\.stringify\(\{ text \}\)/);
   assert.doesNotMatch(html, /\$\('send'\)\.hidden = true/, 'the Send button is not hidden during a run');
+});
+
+const lastQueueEvent = (s: Store, id: string) => s.events(id).filter((e) => e.type === 'QUEUE_CHANGED').at(-1) as Extract<AnyStoredEvent, { type: 'QUEUE_CHANGED' }> | undefined;
+
+test('queue: Stop just stops: the queue pauses, nothing more is sent, and Resume sends the next message', async () => {
+  const { g, factory } = gate();
+  const h = await hub(factory);
+  try {
+    const id = (await h.call('POST', '/api/runs', { agentId: 'g', message: 'long job' })).json.threadId as string;
+    await until(() => g.runs.length === 1);
+    await h.call('POST', '/api/runs', { agentId: 'g', threadId: id, message: 'next a' });
+    await h.call('POST', '/api/runs', { agentId: 'g', threadId: id, message: 'next b' });
+    assert.equal((await h.call('POST', `/api/threads/${id}/cancel`)).status, 202);
+    await until(() => closed(h.store, id) === 1);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(g.runs.length, 1, 'nothing was sent after Stop');
+    assert.equal(lastQueueEvent(h.store, id)?.paused, 'stopped');
+    const q = await h.call('GET', `/api/threads/${id}/queue`);
+    assert.equal(q.json.paused, 'stopped'); assert.deepEqual(q.json.queue.map((x: any) => x.text), ['next a', 'next b']);
+    // a message sent to a paused queue waits at its end
+    assert.equal((await h.call('POST', '/api/runs', { agentId: 'g', threadId: id, message: 'next c' })).status, 202);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(g.runs.length, 1);
+    assert.equal((await h.call('POST', `/api/threads/${id}/queue/resume`)).status, 200);
+    await until(() => g.runs.length === 2);
+    assert.equal(g.runs[1]!.message, 'next a');
+    assert.equal(lastQueueEvent(h.store, id)?.paused, undefined, 'resumed');
+    g.runs[1]!.release(); await until(() => g.runs.length === 3); g.runs[2]!.release(); await until(() => g.runs.length === 4); g.runs[3]!.release();
+    await until(() => closed(h.store, id) === 4);
+    assert.deepEqual(userTexts(h.store, id), ['long job', 'next a', 'next b', 'next c']);
+    assert.equal(h.store.queuePaused(id), undefined);
+  } finally { for (const r of g.runs) r.release(); h.close(); }
+});
+
+test('queue: Send now stops the running reply and sends the chosen queued message at once; the rest carries on after it', async () => {
+  const { g, factory } = gate();
+  const h = await hub(factory);
+  try {
+    const id = (await h.call('POST', '/api/runs', { agentId: 'g', message: 'wrong track' })).json.threadId as string;
+    await until(() => g.runs.length === 1);
+    await h.call('POST', '/api/runs', { agentId: 'g', threadId: id, message: 'later' });
+    const urgent = (await h.call('POST', '/api/runs', { agentId: 'g', threadId: id, message: 'do this instead' })).json.queued.id as string;
+    const r = await h.call('POST', `/api/threads/${id}/queue/send-now`, { id: urgent });
+    assert.equal(r.status, 202); assert.ok(r.json.runId);
+    await until(() => g.runs.length === 2);
+    assert.equal(g.runs[1]!.message, 'do this instead');
+    assert.equal((h.store.events(id).find((e) => e.type === 'RUN_ERROR') as { message: string }).message, 'cancelled', 'the running reply was stopped');
+    assert.equal(h.store.queuePaused(id), undefined, 'Send now does not pause the queue');
+    assert.deepEqual(h.store.queue(id).map((q) => q.text), ['later']);
+    g.runs[1]!.release();
+    await until(() => g.runs.length === 3);
+    assert.equal(g.runs[2]!.message, 'later');
+    g.runs[2]!.release();
+    await until(() => closed(h.store, id) === 3);
+    assert.deepEqual(userTexts(h.store, id), ['wrong track', 'do this instead', 'later']);
+    assert.equal(g.maxLive, 1);
+    assert.equal((await h.call('POST', `/api/threads/${id}/queue/send-now`, {})).status, 404, 'nothing left to send');
+  } finally { for (const r of g.runs) r.release(); h.close(); }
+});
+
+test('queue: a run error pauses the queue; Send now on a paused queue sends one message and the rest stays paused', async () => {
+  const { g, factory } = gate();
+  const h = await hub(factory);
+  try {
+    const id = (await h.call('POST', '/api/runs', { agentId: 'g', message: 'one' })).json.threadId as string;
+    await until(() => g.runs.length === 1);
+    await h.call('POST', '/api/runs', { agentId: 'g', threadId: id, message: 'two' });
+    await h.call('POST', '/api/runs', { agentId: 'g', threadId: id, message: 'three' });
+    g.runs[0]!.fail();
+    await until(() => closed(h.store, id) === 1);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(g.runs.length, 1, 'nothing is sent into a failing agent');
+    assert.equal(h.store.queuePaused(id), 'error');
+    assert.equal(lastQueueEvent(h.store, id)?.paused, 'error');
+    assert.equal((await h.call('POST', `/api/threads/${id}/queue/send-now`, {})).status, 202);
+    await until(() => g.runs.length === 2);
+    assert.equal(g.runs[1]!.message, 'two');
+    g.runs[1]!.release();
+    await until(() => closed(h.store, id) === 2);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(g.runs.length, 2, 'still paused');
+    assert.deepEqual(h.store.queue(id).map((q) => q.text), ['three']);
+    await h.call('POST', `/api/threads/${id}/queue/resume`);
+    await until(() => g.runs.length === 3);
+    g.runs[2]!.release();
+    await until(() => closed(h.store, id) === 3 && h.store.queuePaused(id) === undefined);
+  } finally { for (const r of g.runs) r.release(); h.close(); }
+});
+
+test('queue: an agent switched back on sends its waiting messages without a new send', async () => {
+  const { g, factory } = gate();
+  const h = await hub(factory);
+  try {
+    const id = (await h.call('POST', '/api/runs', { agentId: 'g', message: 'one' })).json.threadId as string;
+    await until(() => g.runs.length === 1);
+    await h.call('POST', '/api/runs', { agentId: 'g', threadId: id, message: 'waiting' });
+    assert.equal((await h.call('PUT', '/api/agents/g/enabled', { enabled: false })).status, 200);
+    await until(() => closed(h.store, id) === 1);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(g.runs.length, 1, 'an agent switched off gets nothing');
+    assert.deepEqual(h.store.queue(id).map((q) => q.text), ['waiting']);
+    assert.equal(h.store.queuePaused(id), undefined, 'switching an agent off is not a pause');
+    assert.equal((await h.call('PUT', '/api/agents/g/enabled', { enabled: true })).status, 200);
+    await until(() => g.runs.length === 2);
+    assert.equal(g.runs[1]!.message, 'waiting');
+    g.runs[1]!.release();
+    await until(() => closed(h.store, id) === 2);
+  } finally { for (const r of g.runs) r.release(); h.close(); }
+});
+
+test('queue: while the agent says it is working the queue keeps waiting, then sends', async () => {
+  const { g, factory } = gate();
+  const h = await hub(factory);
+  try {
+    const id = (await h.call('POST', '/api/runs', { agentId: 'g', message: 'one' })).json.threadId as string;
+    await until(() => g.runs.length === 1);
+    await h.call('POST', '/api/runs', { agentId: 'g', threadId: id, message: 'two' });
+    g.working = true;
+    g.runs[0]!.release();
+    await until(() => closed(h.store, id) === 1);
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(g.runs.length, 1, 'not sent while the agent says it is working');
+    g.working = false;
+    await until(() => g.runs.length === 2);
+    g.runs[1]!.release();
+    await until(() => closed(h.store, id) === 2);
+  } finally { for (const r of g.runs) r.release(); h.close(); }
+});
+
+test('store: a paused queue is unpaused when it empties and deleted with its chat', () => {
+  const s = new Store(':memory:');
+  s.createThread('t', 'g', 'T');
+  assert.equal(s.pauseQueue('t', 'stopped', 1), false, 'an empty queue is not paused');
+  s.enqueue('t', 'q1', 'later', 1);
+  assert.equal(s.pauseQueue('t', 'error', 2), true);
+  assert.equal(s.queuePaused('t'), 'error');
+  s.unqueue('t', 'q1');
+  assert.equal(s.queuePaused('t'), undefined);
+  s.enqueue('t', 'q2', 'again', 3); s.pauseQueue('t', 'stopped', 4);
+  s.deleteThread('t');
+  assert.equal(s.queuePaused('t'), undefined);
+});
+
+test('page: a paused queue shows Resume, and each queued message has Send now', () => {
+  assert.match(html, /\/queue\/resume`, \{ method: 'POST' \}/);
+  assert.match(html, /\/queue\/send-now`, \{ method: 'POST', body: JSON\.stringify\(\{ id: q\.id \}\) \}/);
+  assert.match(html, /Queue paused: you stopped the reply\./);
+  assert.match(html, /Queue paused: the last reply failed\./);
 });

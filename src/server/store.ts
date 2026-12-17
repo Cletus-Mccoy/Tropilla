@@ -157,6 +157,8 @@ export class Store {
       if (!(this.db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((x) => x.name === c)) this.db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} TEXT`);
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS threads_owner ON threads (owner_id); CREATE INDEX IF NOT EXISTS projects_owner ON projects (owner_id)');
+    // Which agents a member may use (card 52): granted by an admin, none by default. Admins use every agent.
+    this.db.exec('CREATE TABLE IF NOT EXISTS agent_grants (user_id TEXT NOT NULL, agent_id TEXT NOT NULL, PRIMARY KEY (user_id, agent_id))');
     this.ownerId = this.ensureOwner();
     // The migration: what predates accounts (no owner yet) is the owner's. Idempotent, so it runs on every start and costs nothing after the first.
     this.db.exec('BEGIN');
@@ -196,6 +198,28 @@ export class Store {
   setUserDisabled(id: string, disabled: boolean, now = Date.now()): boolean {
     return Number(this.db.prepare('UPDATE users SET disabled_at=? WHERE id=?').run(disabled ? now : null, id).changes) === 1;
   }
+
+  updateUser(id: string, o: { name?: string; role?: UserRole }): boolean {
+    if (o.role !== undefined && !USER_ROLES.includes(o.role)) throw new Error(`unknown role ${String(o.role)}`);
+    const u = this.getUser(id); if (!u) return false;
+    this.db.prepare('UPDATE users SET name=?, role=? WHERE id=?').run(o.name !== undefined ? o.name.trim().slice(0, 60) || u.name : u.name, o.role ?? u.role, id);
+    return true;
+  }
+
+  /** The agents a member was granted. (An admin uses every agent whatever this says.) */
+  agentGrants(userId: string): string[] {
+    return (this.db.prepare('SELECT agent_id FROM agent_grants WHERE user_id=? ORDER BY agent_id').all(userId) as { agent_id: string }[]).map((r) => r.agent_id);
+  }
+  setAgentGrants(userId: string, agentIds: string[]): void {
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('DELETE FROM agent_grants WHERE user_id=?').run(userId);
+      for (const a of new Set(agentIds)) this.db.prepare('INSERT INTO agent_grants (user_id, agent_id) VALUES (?,?)').run(userId, a);
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+  /** A removed agent is nobody's any more: an agent added later under the same id is not granted by accident. */
+  dropAgentGrants(agentId: string): void { this.db.prepare('DELETE FROM agent_grants WHERE agent_id=?').run(agentId); }
 
   listUsers(): UserRow[] {
     return (this.db.prepare('SELECT id, name, role, created_at AS createdAt, disabled_at AS disabledAt FROM users ORDER BY created_at, id').all() as UserRow[]).map((r) => ({ ...r }));

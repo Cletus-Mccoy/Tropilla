@@ -59,6 +59,7 @@ async function setup(o: { bRole?: 'admin' | 'member' } = {}) {
   const aTok = store.createApiToken('a-script', sha('tpk_a_token_0123456789'), Date.now(), { userId: A });
   // B's world: one chat and one project of their own, an API token and a browser session.
   store.createProject('pb', 'B project', B);
+  store.setAgentGrants(B, ['d']); // B may use the agent, so what is tested here is ownership alone
   seedChat(store, 'b1', B, 'B chat', 'hello from b');
   store.createApiToken('b-script', sha('tpk_b_token_0123456789'), Date.now(), { userId: B });
   store.createAuthSession(sha('b-session-id-0123456789abcdef'), Date.now(), 86_400_000, 'test', B);

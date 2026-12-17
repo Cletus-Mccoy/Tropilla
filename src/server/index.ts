@@ -25,7 +25,7 @@ import { UpdateChecker, runningVersion, DEFAULT_UPDATE_URL } from './updates.ts'
 import { Auth, BodyTooLarge, inlineScriptHashes, securityHeaders } from './auth.ts';
 import { auditRetentionDays, AUDIT_GROUPS } from './audit.ts';
 import { RateLimiter, limitsFromEnv } from './ratelimit.ts';
-import { Store } from './store.ts';
+import { Store, USER_ROLES, type UserRole, type UserRow } from './store.ts';
 import { runnerManagerClient, type RunnerManagerClient } from './runner-manager-client.ts';
 import { hintOf, redact, SecretStore } from './secrets.ts';
 
@@ -42,7 +42,7 @@ const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
  */
 export function adminOnly(path: string, method: string): boolean {
   const write = !['GET', 'HEAD', 'OPTIONS'].includes(method);
-  if (['/api/audit', '/api/settings', '/api/manage/test', '/api/stats', '/api/stats/settings', '/api/runners', '/api/connectors'].includes(path)) return true;
+  if (['/api/audit', '/api/settings', '/api/manage/test', '/api/stats', '/api/stats/settings', '/api/runners', '/api/connectors', '/api/users'].includes(path) || /^\/api\/users\/[\w-]+$/.test(path)) return true;
   if (path === '/api/update' || path === '/api/agents') return write;
   const a = /^\/api\/agents\/[\w-]+(?:\/(secrets(?:\/\w+)?|settings|enabled|prefs))?$/.exec(path);
   return !!a && (write || /^(secrets|settings)/.test(a[1] ?? ''));
@@ -629,6 +629,11 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       const me = who.userId, user = store.getUser(me);
       if (!user || user.disabledAt) return json(res, 401, { error: 'unauthorized' });
       if (user.role !== 'admin' && adminOnly(path, req.method ?? 'GET')) return json(res, 403, { error: 'only an admin can do this', code: 'ADMIN_ONLY' });
+      // Which agents this user may use: an admin every one, a member those an admin granted (none by default). An agent a member may not
+      // use is left out of every list; using it (a message, a nudge, a read-back, its options or a reachability check) is refused.
+      const granted = user.role === 'admin' ? null : new Set(store.agentGrants(me));
+      const canUse = (agentId: string) => !granted || granted.has(agentId);
+      const notAllowed = () => json(res, 403, { error: 'this agent is not available to you: ask an admin', code: 'AGENT_NOT_ALLOWED' });
       if (req.method === 'POST' && (path === '/api/runs' || path === '/api/tokens' || path.startsWith('/api/manage/')) && overLimit('write', req, res)) return;
 
       // API tokens are for chatting and reading from scripts: the hub's settings, credentials and connection tests need the shared token or a browser session.
@@ -652,7 +657,41 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
 
       if (req.method === 'GET' && path === '/api/agents') {
-        return json(res, 200, cfg.agents.map(agentView));
+        return json(res, 200, cfg.agents.filter((a) => canUse(a.id)).map(agentView));
+      }
+      // Users (card 52), admins only: who has an account, their role, whether they are disabled, and which agents a member may use.
+      // An account here has no way to sign in yet; that comes with the sign-in stage of docs/AUTH.md.
+      const userView = (u: UserRow) => ({ ...u, owner: u.id === store.ownerId, agents: u.role === 'admin' ? null : store.agentGrants(u.id) });
+      const checkAgents = (v: unknown): string[] | string => (Array.isArray(v) && v.every((x) => typeof x === 'string' && cfg.agents.some((a) => a.id === x)) ? (v as string[]) : 'agents must be a list of agent ids');
+      if (path === '/api/users' && req.method === 'GET') return json(res, 200, { users: store.listUsers().map(userView) });
+      if (path === '/api/users' && req.method === 'POST') {
+        const b = await readBody(req);
+        if (typeof b.name !== 'string' || !b.name.trim() || b.name.trim().length > 60) return json(res, 400, { error: 'name must be 1 to 60 characters' });
+        const role = (b.role ?? 'member') as UserRole;
+        if (!USER_ROLES.includes(role)) return json(res, 400, { error: `role must be one of: ${USER_ROLES.join(', ')}` });
+        const agents = b.agents === undefined ? [] : checkAgents(b.agents);
+        if (typeof agents === 'string') return json(res, 400, { error: agents });
+        const u = store.createUser({ name: b.name, role });
+        store.setAgentGrants(u.id, agents);
+        audit('user_created', req, who, `${u.id} (${role})`); // the id, not the name
+        return json(res, 201, userView(u));
+      }
+      const us = path.match(/^\/api\/users\/([\w-]+)$/);
+      if (us && req.method === 'PATCH') {
+        const u = store.getUser(us[1]!); if (!u) return json(res, 404, { error: 'unknown user' });
+        const b = await readBody(req);
+        if (b.name !== undefined && (typeof b.name !== 'string' || !b.name.trim() || b.name.trim().length > 60)) return json(res, 400, { error: 'name must be 1 to 60 characters' });
+        if (b.role !== undefined && !USER_ROLES.includes(b.role)) return json(res, 400, { error: `role must be one of: ${USER_ROLES.join(', ')}` });
+        if (b.disabled !== undefined && typeof b.disabled !== 'boolean') return json(res, 400, { error: 'disabled must be true or false' });
+        const agents = b.agents === undefined ? undefined : checkAgents(b.agents);
+        if (typeof agents === 'string') return json(res, 400, { error: agents });
+        // The owner always stays a working admin, and nobody locks themselves out: there is always someone who can undo a mistake.
+        if ((u.id === store.ownerId || u.id === me) && ((b.role !== undefined && b.role !== 'admin') || b.disabled === true)) return json(res, 409, { error: u.id === store.ownerId ? 'the owner stays an admin and cannot be disabled' : 'you cannot demote or disable yourself' });
+        if (b.name !== undefined || b.role !== undefined) store.updateUser(u.id, { name: b.name, role: b.role });
+        if (b.disabled !== undefined) store.setUserDisabled(u.id, b.disabled);
+        if (agents) store.setAgentGrants(u.id, agents);
+        audit('user_changed', req, who, `${u.id}: ${['name', 'role', 'disabled', 'agents'].filter((k) => b[k] !== undefined).join(', ')}${b.role ? ` (${b.role})` : ''}${b.disabled !== undefined ? ` (${b.disabled ? 'disabled' : 'enabled'})` : ''}`);
+        return json(res, 200, userView(store.getUser(u.id)!));
       }
       if (req.method === 'GET' && path === '/api/audit') {
         if (who.via === 'api-token') return json(res, 403, { error: 'an API token cannot read the audit log' });
@@ -664,12 +703,12 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (req.method === 'GET' && path === '/api/activity') {
         const q = url.searchParams, before = q.get('before'), agent = q.get('agent');
         if (before !== null && !/^\d+$/.test(before)) return json(res, 400, { error: 'before must be an entry id' });
-        return json(res, 200, store.stats.activity({ ...(agent ? { agentId: agent } : {}), ...(before ? { before: Number(before) } : {}), limit: 50, owner: me }));
+        return json(res, 200, store.stats.activity({ ...(agent ? { agentId: agent } : {}), ...(before ? { before: Number(before) } : {}), limit: 50, owner: me }).filter((r) => r.agentId === null || canUse(r.agentId)));
       }
       // Home cards: one row per agent, running first, then by last activity. Numbers and titles only, no message text.
       if (req.method === 'GET' && path === '/api/overview') {
         const threads = store.listThreads(me), nums = store.stats.overview(Date.now(), me);
-        const rows = cfg.agents.map((a) => {
+        const rows = cfg.agents.filter((a) => canUse(a.id)).map((a) => {
           const mine = threads.filter((t) => t.agentId === a.id), runningT = mine.find((t) => active.has(t.id));
           const lastT = [...mine].sort((x, y) => Math.max(y.lastAt, y.createdAt) - Math.max(x.lastAt, x.createdAt))[0];
           const n = nums.find((x) => x.agentId === a.id);
@@ -737,6 +776,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const th = store.getThread(co[1]!, me); if (!th) return json(res, 404, { error: 'unknown thread' });
         const a = cfg.agents.find((x) => x.id === th.agentId);
         if (req.method === 'PUT') {
+          if (!canUse(th.agentId)) return notAllowed();
           if (!a || !connectors.has(a.id)) return json(res, 409, { error: 'the agent of this chat is not available', code: 'AGENT_UNAVAILABLE' });
           const r = await checkChatOptions(a, (await readBody(req))?.options);
           if (!r.ok) return json(res, r.code, { error: r.error });
@@ -752,6 +792,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       const aco = path.match(/^\/api\/agents\/([\w-]+)\/chat-options$/);
       if (aco && req.method === 'GET') {
         const a = cfg.agents.find((x) => x.id === aco[1]); if (!a) return json(res, 404, { error: 'unknown agent' });
+        if (!canUse(a.id)) return notAllowed();
         return json(res, 200, await chatOptionsView(a, {}));
       }
       // Read-through sync (0.7.6, docs/SYNC.md): messages typed or produced directly in an agent that keeps its own session.
@@ -759,6 +800,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (sy && req.method === 'POST') {
         const id = sy[1]!, th = store.getThread(id, me);
         if (!th) return json(res, 404, { error: 'unknown thread' });
+        if (!canUse(th.agentId)) return notAllowed();
         if (sy[2] === 'undo') {
           const { batch } = await readBody(req);
           if (!Number.isInteger(batch)) return json(res, 400, { error: 'batch is required' });
@@ -795,6 +837,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (sa && req.method === 'GET') {
         const id = sa[1]!, th = store.getThread(id, me);
         if (!th) return json(res, 404, { error: 'unknown thread' });
+        if (!canUse(th.agentId)) return notAllowed();
         const c = connectors.get(th.agentId);
         if (!c?.subagentTranscript) return json(res, 501, { error: 'this agent cannot show sub-agent transcripts', code: 'NOT_SUPPORTED' });
         let ref: string | undefined;
@@ -888,7 +931,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (!managed) return json(res, 409, { error: 'the agents are declared in the config file', code: 'AGENTS_DECLARED' });
         const i = cfg.agents.findIndex((x) => x.id === adel[1]); if (i < 0) return json(res, 404, { error: 'unknown agent' });
         const a = cfg.agents[i]!;
-        cfg.agents.splice(i, 1); store.deleteAgent(a.id); // first, before any await: a heartbeat or build in flight then sees it is gone
+        cfg.agents.splice(i, 1); store.deleteAgent(a.id); store.dropAgentGrants(a.id); // first, before any await: a heartbeat or build in flight then sees it is gone
         for (const [tid] of [...active]) if (store.getThread(tid)?.agentId === a.id) { await stopRun(tid); await resetRun(tid, 'agent removed'); }
         connectors.get(a.id)?.close?.(); connectors.delete(a.id); status.delete(a.id);
         await dropManagedRunner(a, true); // its runner and its workspace volume
@@ -1125,6 +1168,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (req.method === 'GET' && chk) {
         const agent = cfg.agents.find((a) => a.id === chk[1]);
         if (!agent) return json(res, 404, { error: 'unknown agent' });
+        if (!canUse(agent.id)) return notAllowed();
         const result = await checkAgent(agent);
         const was = reachSeen.get(agent.id), now = !!(result as { ok?: boolean }).ok; reachSeen.set(agent.id, now);
         if (was !== undefined && was !== now) { try { store.stats.recordActivity(now ? 'agent_recovered' : 'agent_unreachable', agent.id, null, now ? '' : String((result as { error?: string }).error ?? '').replace(/https?:\/\/\S+/g, 'url').slice(0, 80)); } catch { /* bookkeeping only */ } }
@@ -1133,6 +1177,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
       if (req.method === 'POST' && path === '/api/runs') {
         const { agentId, threadId: given, message, projectId, chatOptions } = await readBody(req);
+        if (typeof agentId === 'string' && cfg.agents.some((a) => a.id === agentId) && !canUse(agentId)) return notAllowed();
         if (typeof agentId === 'string' && !cfg.agents.some((a) => a.id === agentId) && typeof given === 'string' && store.getThread(given, me)?.agentId === agentId) {
           return json(res, 409, { error: 'the agent of this chat was removed', code: 'AGENT_UNAVAILABLE' });
         }
@@ -1195,6 +1240,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         if (m[2] === 'nudge' && req.method === 'POST') {
           if (!active.has(threadId)) return json(res, 409, { error: 'nothing is running on this thread' });
           const agentId = store.getThread(threadId)!.agentId;
+          if (!canUse(agentId)) return notAllowed();
           const c = connectors.get(agentId);
           if (!c) return json(res, 409, { error: 'the agent of this chat is switched off', code: 'AGENT_UNAVAILABLE' });
           if (c.nudge) {

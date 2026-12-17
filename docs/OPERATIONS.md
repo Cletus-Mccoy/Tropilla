@@ -69,7 +69,16 @@ Settings → Security shows the audit log: who did what and when. It records sig
 - **Failures fold:** repeated failed sign-ins from one client inside a minute are one row with a count.
 - **Retention:** 365 days by default, `TROPILLA_AUDIT_DAYS` (30 to 3650) to change it; pruned every six hours with the usage numbers. **Clear usage does not clear it**, and no endpoint deletes it. To empty it, stop the hub and delete the rows from `audit_log` in `hub.db` yourself.
 - **API:** `GET /api/audit?group=access|tokens|secrets|changes&before=<id>&limit=<1-200>`, newest first; an API token cannot call it.
-- **Not recorded yet:** agents are declared in `config.json`, so there is no add or remove event until multi-user mode brings agent management into the UI; per-user attribution arrives with accounts (the `actor` column then holds the user).
+- **The user:** each row also names the account that acted (`user`, a user id; card 52). Until a second account can sign in that is always the owner. User accounts created or changed (role, disabled, granted agents) are rows too, by id, never by name.
+
+## Users and roles
+
+Every chat, project, proposal, organize job, browser session and API token belongs to a user (card 52). A hub that ran before accounts has exactly one user, the **owner**: the first admin, created on the first start, who owns everything that existed; the access token, its sessions, older API tokens and a hub without a token all act as the owner, so a single-user install behaves as before.
+
+- **Roles:** `admin` (settings and credentials, agents, runners, the audit log, usage across users, users) and `member`. Nobody, admins included, can read another user's chats, projects, search hits or tokens: those answer 404.
+- **Agents:** a member uses only the agents an admin granted them (none by default); an admin uses every agent. Taking a grant away keeps the member's chats readable but refuses new messages to that agent (`403 AGENT_NOT_ALLOWED`).
+- **API:** `GET /api/users`, `POST /api/users {name, role, agents}`, `PATCH /api/users/:id {name, role, disabled, agents}` (admins only). The owner cannot be demoted or disabled, and nobody can demote or disable themselves. A disabled user's sessions and API tokens stop working at once; their data stays.
+- **Not yet:** a way for a second user to sign in (the next stage of docs/AUTH.md), a page for this in Settings, per-user gateway keys.
 
 ## Rate limits and size limits
 

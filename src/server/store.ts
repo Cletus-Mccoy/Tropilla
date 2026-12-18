@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Stats } from './stats.ts';
 import { Audit } from './audit.ts';
 import type { AgentConfig, ChatTurn } from '../core/connector.ts';
-import type { AnyStoredEvent } from '../core/events.ts';
+import type { AnyStoredEvent, QueuedMessage, QueuePause } from '../core/events.ts';
 import { sectionsToText, unwrapHeading } from '../core/unwrap.ts';
 
 /** Who put a chat in its project: the user (also for "no project" they chose), or the auto-organizer. Null = nobody yet. */
@@ -158,6 +158,11 @@ export class Store {
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS threads_owner ON threads (owner_id); CREATE INDEX IF NOT EXISTS projects_owner ON projects (owner_id)');
     // Which agents a member may use (card 52): granted by an admin, none by default. Admins use every agent.
+    // Messages sent while a reply was running, in order (docs/ARCHITECTURE.md, the message queue): kept here so the queue survives a restart.
+    this.db.exec('CREATE TABLE IF NOT EXISTS queued_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS queued_messages_thread ON queued_messages (thread_id, seq)');
+    // A chat whose queue is paused (the user pressed Stop, or a run failed): nothing more is sent until the user resumes it.
+    this.db.exec('CREATE TABLE IF NOT EXISTS queue_paused (thread_id TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL)');
     this.db.exec('CREATE TABLE IF NOT EXISTS agent_grants (user_id TEXT NOT NULL, agent_id TEXT NOT NULL, PRIMARY KEY (user_id, agent_id))');
     this.ownerId = this.ensureOwner();
     // The migration: what predates accounts (no owner yet) is the owner's. Idempotent, so it runs on every start and costs nothing after the first.
@@ -447,7 +452,7 @@ export class Store {
     if (!this.getThread(id)) return false;
     this.db.exec('BEGIN');
     try {
-      for (const t of ['events', 'title_changes', 'auto_moves', 'sync_batches', 'sync_ignored', 'activity']) this.db.prepare(`DELETE FROM ${t} WHERE thread_id=?`).run(id);
+      for (const t of ['events', 'title_changes', 'auto_moves', 'sync_batches', 'sync_ignored', 'activity', 'queued_messages', 'queue_paused']) this.db.prepare(`DELETE FROM ${t} WHERE thread_id=?`).run(id);
       if (this.searchEnabled) { this.db.prepare('DELETE FROM search_docs WHERE thread_id=?').run(id); this.db.prepare('DELETE FROM search_state WHERE thread_id=?').run(id); }
       this.db.prepare('DELETE FROM threads WHERE id=?').run(id);
       this.db.exec('COMMIT');
@@ -814,6 +819,52 @@ export class Store {
       .prepare(`SELECT ${THREAD_COLS} FROM threads WHERE 1=1${o.sql} ORDER BY MAX(lastAt, createdAt) DESC, createdAt DESC LIMIT 500`)
       .all(...o.args)
       .map(toThread);
+  }
+
+  /** Put a message at the end of a chat's queue. */
+  enqueue(threadId: string, id: string, text: string, now: number): QueuedMessage {
+    const r = this.db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM queued_messages WHERE thread_id=?').get(threadId) as { n: number };
+    this.db.prepare('INSERT INTO queued_messages (id, thread_id, seq, text, created_at) VALUES (?,?,?,?,?)').run(id, threadId, r.n, text, now);
+    return { id, text, createdAt: now };
+  }
+
+  /** A chat's queued messages, first to go out first. */
+  queue(threadId: string): QueuedMessage[] {
+    return (this.db.prepare('SELECT id, text, created_at AS createdAt FROM queued_messages WHERE thread_id=? ORDER BY seq').all(threadId) as QueuedMessage[]).map((r) => ({ id: r.id, text: r.text, createdAt: r.createdAt }));
+  }
+
+  /** Change the text of a queued message; false when it is no longer queued. */
+  editQueued(threadId: string, id: string, text: string): boolean {
+    return Number(this.db.prepare('UPDATE queued_messages SET text=? WHERE thread_id=? AND id=?').run(text, threadId, id).changes) > 0;
+  }
+
+  /** Take a message out of the queue (cancelled, or about to be sent); false when it was not there. An empty queue is no longer paused. */
+  unqueue(threadId: string, id: string): boolean {
+    const gone = Number(this.db.prepare('DELETE FROM queued_messages WHERE thread_id=? AND id=?').run(threadId, id).changes) > 0;
+    if (gone && !this.queue(threadId).length) this.resumeQueue(threadId);
+    return gone;
+  }
+
+  /** Pause a chat's queue (only when something waits in it); true when it is paused now. */
+  pauseQueue(threadId: string, reason: QueuePause, now: number): boolean {
+    if (!this.queue(threadId).length) return false;
+    this.db.prepare('INSERT INTO queue_paused (thread_id, reason, at) VALUES (?,?,?) ON CONFLICT(thread_id) DO UPDATE SET reason=excluded.reason, at=excluded.at').run(threadId, reason, now);
+    return true;
+  }
+
+  /** Let a paused queue go again; false when it was not paused. */
+  resumeQueue(threadId: string): boolean {
+    return Number(this.db.prepare('DELETE FROM queue_paused WHERE thread_id=?').run(threadId).changes) > 0;
+  }
+
+  /** Why the chat's queue is paused, or undefined when it is not. */
+  queuePaused(threadId: string): QueuePause | undefined {
+    return (this.db.prepare('SELECT reason FROM queue_paused WHERE thread_id=?').get(threadId) as { reason: QueuePause } | undefined)?.reason;
+  }
+
+  /** Chats that have messages waiting, for the start of the hub. */
+  queuedThreads(): string[] {
+    return (this.db.prepare('SELECT DISTINCT thread_id AS t FROM queued_messages').all() as { t: string }[]).map((r) => r.t);
   }
 
   /** The newest run-level event of a chat: a RUN_STARTED with nothing after it is a run that never closed. */

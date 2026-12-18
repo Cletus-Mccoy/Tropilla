@@ -210,6 +210,10 @@
   .conf { font-size:11.5px; border:1px solid var(--line); border-radius:999px; padding:0 8px; color:var(--mut); }
   #olist { display:flex; flex-direction:column; gap:8px; }
   .err { color:var(--bad); margin:0 0 14px; } .raw { color:var(--mut); font-size:12px; margin:0 0 8px; }
+  #queue { display:flex; flex-direction:column; align-items:flex-end; gap:8px; padding:0 0 12px; } #queue[hidden] { display:none; }
+  .qitem { max-width:80%; border:1px dashed var(--mut); border-radius:16px 16px 4px 16px; padding:8px 12px; display:flex; flex-direction:column; gap:6px; }
+  .qhead { display:flex; align-items:center; gap:8px; color:var(--mut); font-size:13px; } .qhead[hidden] { display:none; }
+  .qitem .qtx { white-space:pre-wrap; word-break:break-word; } .qitem .qtag { color:var(--mut); font-size:12px; } .qitem .qbar { display:flex; gap:6px; justify-content:flex-end; } .qitem textarea { min-width:240px; font:inherit; }
   #live { display:none; align-items:center; gap:8px; color:var(--mut); font-size:13px; padding:2px 0 10px; }
   #live.wait i { background:var(--mut); } #live.on { display:flex; } #live i { width:7px; height:7px; border-radius:50%; background:var(--acc); animation:pulse 1.1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity:.25; transform:scale(.7); } }
@@ -546,7 +550,7 @@
   <div id="elsebar" role="status" hidden><span>Agent is working elsewhere.</span><button id="elsestop" class="ghost mini">Stop it</button></div>
   <div id="delbar" hidden role="alert"><span id="deltx"></span><button id="delok" class="ghost mini">Delete chat</button><button id="delno" class="ghost mini">Keep it</button></div>
   <div id="sugbar" hidden><span id="sugtx"></span><button id="sugok" class="primary mini" hidden>Rename</button><button id="sugno" class="ghost mini">Dismiss</button></div>
-  <main id="log"><div class="col" id="msgs"></div><div class="col"><div id="live"><i></i><span id="livetx"></span></div></div></main>
+  <main id="log"><div class="col" id="msgs"></div><div class="col"><div id="live"><i></i><span id="livetx"></span></div><div id="queue" role="list" aria-label="Queued messages" hidden></div></div></main>
   <footer id="foot"><div class="col"><button id="tobottom" aria-hidden="true" tabindex="-1" aria-label="Go to the latest message" title="Go to the latest message"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><i class="newdot" hidden></i></button>
     <div id="tgtwrap" class="tgtwrap" hidden><button id="target" class="tgt" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Project for the new chat"><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2c0-.9.7-1.6 1.6-1.6h3.3l1.7 2h6.8c.9 0 1.6.7 1.6 1.6v6c0 .9-.7 1.6-1.6 1.6H4.1c-.9 0-1.6-.7-1.6-1.6z"/></svg><span id="tgttx"></span><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="tgtpop" class="tgtpop" hidden><div class="tgtsearch" hidden><input id="tgtq" placeholder="Filter projects" aria-label="Filter projects" autocomplete="off" spellcheck="false"></div><div id="tgtlist" class="tgtlist" role="listbox" tabindex="-1" aria-label="Projects"></div><div id="tgthint" class="tgthint" hidden></div></div></div>
     <textarea id="input" rows="1" placeholder="Message the agent" title="Enter sends, Shift+Enter starts a new line"></textarea>
@@ -587,7 +591,7 @@ async function migrateToken() {
   try { await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: legacy }) }); } catch { /* the login form follows */ }
   store.set('hubToken', '');
 }
-let threadId = null, agents = [], follower = null, els = {}, threadList = [], runOpen = false;
+let threadId = null, agents = [], follower = null, els = {}, threadList = [], runOpen = false, queued = [], queuePause = null; // queuePause: why the chat's queue is paused ('stopped' | 'error'), null when it is not
 let projects = [], dragging = false, threadAgent = null, projRestored = false;
 let seen = (() => { try { return JSON.parse(store.get('seen') || '{}'); } catch { return {}; } })(); // chat id -> last event number you have seen
 let seenTimer = null;
@@ -891,7 +895,7 @@ function startWait(ts, children) {
   waitPoll = setInterval(() => { if (!document.hidden) syncChat(false); }, 8000);
 }
 function stopWait() { if (!waitT) return; clearInterval(waitT); clearInterval(waitPoll); waitT = waitPoll = 0; $('live').classList.remove('wait'); live(''); }
-function endRun() { stopWait(); drawNow(); runOpen = false; clearTimeout(resetTimer); $('reset').hidden = true; live(''); $('stop').hidden = true; $('nudge').hidden = true; $('send').hidden = false;
+function endRun() { stopWait(); drawNow(); runOpen = false; clearTimeout(resetTimer); $('reset').hidden = true; live(''); $('stop').hidden = true; $('nudge').hidden = true; $('send').hidden = false; sendLabel();
   for (const d of document.querySelectorAll('details.think[open]')) d.open = false;
   for (const s of document.querySelectorAll('.tool .st.run')) { s.className = 'st done'; s.textContent = 'done'; } }
 
@@ -908,9 +912,15 @@ function render(e) {
   if (runOpen) armReset();
   switch (e.type) {
     case 'USER_MESSAGE': { stopWait(); const { t, body } = turn('user'); t.dataset.seq = e.seq; body.append(el('div', 'bubble', e.text)); if (e.fromAgent) body.append(el('div', 'fromtag', 'from agent')); els = { agent: els.agent }; scroll(); break; }
-    case 'RUN_STARTED': stopWait(); runOpen = true; els = { agent: els.agent, runId: e.runId }; $('stop').hidden = false; $('nudge').hidden = false; $('send').hidden = true; live('Working…'); break;
+    case 'RUN_STARTED': stopWait(); runOpen = true; els = { agent: els.agent, runId: e.runId }; $('stop').hidden = false; $('nudge').hidden = false; sendLabel(); live('Working…'); break;
+    case 'MESSAGE_QUEUED': if (e.message && !queued.some((q) => q.id === e.message.id)) queued.push(e.message); drawQueue(); break;
+    case 'QUEUE_CHANGED': queued = Array.isArray(e.queue) ? e.queue : []; queuePause = e.paused || null; drawQueue(); break;
     case 'RUN_FINISHED': { const w = els.waiting; endRun(); if (e.context) drawCtx(e.context); if (w) startWait(e.ts, w); refreshThreads(); scheduleStats(); break; }
-    case 'CUSTOM': if (e.name === 'waiting' && e.value && e.value.for === 'subagent') els.waiting = Array.isArray(e.value.children) ? e.value.children : []; break;
+    case 'CUSTOM': if (e.name === 'waiting' && e.value && e.value.for === 'subagent') els.waiting = Array.isArray(e.value.children) ? e.value.children : [];
+      // A connector that reports the context fill during the run (Hermes tool events, OpenClaw snapshots) moves the meter live; the window
+      // shown so far wins over the connector's (it already honours the agent's contextWindow setting), and RUN_FINISHED has the last word.
+      else if (e.name === 'usage' && runOpen && e.value && e.value.context_tokens > 0) drawCtx({ used: e.value.context_tokens, max: ctxMaxShown || e.value.context_window });
+      break;
     case 'RUN_ERROR': endRun(); agentBody().append(e.message === 'cancelled' ? el('div', 'raw', 'Stopped.') : e.message === 'reset' ? el('div', 'raw', 'Run closed on the hub.') : e.message === 'interrupted' ? el('div', 'raw', 'This run was interrupted (the hub restarted or lost it). The agent may have carried on; anything it finished is pulled in by sync.') : el('div', 'err', 'Error: ' + e.message)); refreshThreads(); scheduleStats(); break;
     case 'STEP_STARTED': live(e.name); break;
     case 'ACTIVITY': live(e.activity); break;
@@ -1051,7 +1061,7 @@ function setView() { // the chat bar and the move-to-project picker follow wheth
   if (!threadId) fab(false); // the card belongs to the button
   drawTarget();
 }
-function clearLog(agent) { $('ctx').hidden = true; $('msgs').replaceChildren(); dirty.clear(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
+function clearLog(agent) { $('ctx').hidden = true; ctxMaxShown = 0; $('msgs').replaceChildren(); queued = []; queuePause = null; drawQueue(); dirty.clear(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
 
 function logoPic() { // the wordmark; the light-line variant on dark themes (the page follows prefers-color-scheme)
   const pic = document.createElement('picture'), src = document.createElement('source'), img = new Image();
@@ -1596,9 +1606,11 @@ async function loadStats() { // footers under each finished reply, and the total
 }
 // Context meter: how full the agent's context window is, from the latest run that reported it (RUN_FINISHED.context). Used tokens of the
 // window and a bar when the window is known (agent setting contextWindow, or the connector), used tokens alone when it is not.
+let ctxMaxShown = 0;
 function drawCtx(c) {
   if (!c || !(c.used > 0)) return;
   const m = $('ctx'), max = c.max > 0 ? c.max : 0, pct = max ? Math.round((100 * c.used) / max) : null;
+  ctxMaxShown = max;
   m.querySelector('.ctxbar').hidden = !max; m.querySelector('.ctxbar i').style.width = max ? Math.min(100, pct) + '%' : '0';
   m.querySelector('.ctxt').textContent = max ? `${fmtNum(c.used)} / ${fmtNum(max)} · ${pct}%` : `${fmtNum(c.used)} tok context`;
   m.classList.toggle('warn', pct !== null && pct >= 75 && pct < 90); m.classList.toggle('full', pct !== null && pct >= 90);
@@ -2169,8 +2181,42 @@ function addAgentBox(types) {
   return box;
 }
 
+/** Send reads Queue while a reply runs or messages wait: the message then goes to the end of the queue. */
+function sendLabel() {
+  const q = runOpen || queued.length > 0;
+  $('send').textContent = q ? 'Queue' : 'Send';
+  $('send').title = !q ? '' : queuePause ? 'The queue is paused: this message waits at its end until you resume it' : 'A reply is running: this message waits and is sent when it ends';
+}
+
+/** Messages waiting for the running reply to end, under the log: each can be changed, taken out or sent at once until it is sent. */
+function drawQueue() {
+  const box = $('queue'); box.replaceChildren(); box.hidden = !queued.length; sendLabel();
+  if (queued.length && queuePause) { // Stop, or a failed run, paused it: nothing more goes out until Resume
+    const head = el('div', 'qhead', queuePause === 'error' ? 'Queue paused: the last reply failed.' : 'Queue paused: you stopped the reply.');
+    const go = el('button', 'primary mini', 'Resume'); go.type = 'button'; head.setAttribute('role', 'status');
+    go.onclick = async () => { const r = await api(`/api/threads/${threadId}/queue/resume`, { method: 'POST' }); if (!r.ok) head.firstChild.textContent = (await r.json().catch(() => ({}))).error || 'Could not resume'; };
+    head.append(go); box.append(head);
+  }
+  for (const q of queued) {
+    const item = el('div', 'qitem'); item.setAttribute('role', 'listitem');
+    const tx = el('div', 'qtx', q.text), tag = el('span', 'qtag', queuePause ? 'Queued: waits until you resume' : 'Queued: sent when the reply ends'), bar = el('div', 'qbar');
+    const now = el('button', 'ghost mini', 'Send now'), edit = el('button', 'ghost mini', 'Edit'), del = el('button', 'ghost mini', 'Remove'); now.type = edit.type = del.type = 'button';
+    now.title = runOpen ? 'Stop the running reply and send this message now' : 'Send this message now';
+    now.onclick = async () => { now.disabled = true; const r = await api(`/api/threads/${threadId}/queue/send-now`, { method: 'POST', body: JSON.stringify({ id: q.id }) }); if (!r.ok) { now.disabled = false; tag.textContent = (await r.json().catch(() => ({}))).error || 'Could not send'; } };
+    del.onclick = async () => { const r = await api(`/api/threads/${threadId}/queue/${q.id}`, { method: 'DELETE' }); if (!r.ok) tag.textContent = (await r.json().catch(() => ({}))).error || 'Could not remove'; };
+    edit.onclick = () => {
+      const ta = el('textarea'); ta.value = q.text; ta.rows = Math.min(8, q.text.split('\n').length + 1); ta.setAttribute('aria-label', 'Edit the queued message');
+      const save = el('button', 'primary mini', 'Save'), no = el('button', 'ghost mini', 'Cancel'); save.type = no.type = 'button';
+      no.onclick = drawQueue;
+      save.onclick = async () => { const text = ta.value.trim(); if (!text) return; const r = await api(`/api/threads/${threadId}/queue/${q.id}`, { method: 'PATCH', body: JSON.stringify({ text }) }); if (!r.ok) tag.textContent = (await r.json().catch(() => ({}))).error || 'Could not save'; };
+      tx.replaceWith(ta); bar.replaceChildren(save, no); ta.focus();
+    };
+    bar.append(now, edit, del); item.append(tx, tag, bar); box.append(item);
+  }
+}
+
 async function send() {
-  const message = $('input').value.trim(); if (!message || runOpen) return;
+  const message = $('input').value.trim(); if (!message) return; // while a reply runs the hub queues it (docs/ARCHITECTURE.md)
   $('input').value = ''; autosize();
   const fresh = !threadId; if (fresh) remember();
   const r = await api('/api/runs', { method: 'POST', body: JSON.stringify({ agentId: fresh ? $('agent').value : threadAgent, threadId, message, projectId: fresh ? ($('proj').value || null) : undefined, ...(fresh && Object.keys(chatOpts).length ? { chatOptions: chatOpts } : {}) }) });

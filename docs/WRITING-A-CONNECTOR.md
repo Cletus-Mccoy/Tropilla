@@ -112,6 +112,7 @@ The hub draws the fields under the message box, checks and stores the values wit
 ## 4. Rules
 
 - Do not emit `RUN_STARTED` / `RUN_FINISHED`; throw to fail (the hub emits `RUN_ERROR`).
+- **The agent is too busy to start the run** (for example HTTP 429 because it runs as many conversations as it allows): throw `AgentBusyError` from `src/core/connector.ts` (optionally with the wait in milliseconds, from `Retry-After`) **before** yielding any event. The hub keeps the run waiting and tries again; it does not fail. Without this error type a 429 stays a normal run error. The `cli` connector does this for the runner's 429.
 - Honour `signal` (cancel); implement `stop()` if the agent keeps working after a disconnect.
 - Pair `TEXT_MESSAGE_START` / `TEXT_MESSAGE_END` and `TOOL_CALL_START` / `TOOL_CALL_END`.
 - Anything you cannot map goes out as `RAW`, so nothing is silently lost.

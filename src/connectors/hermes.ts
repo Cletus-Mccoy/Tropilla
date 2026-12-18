@@ -8,7 +8,7 @@ import { rowsToEvents, rowsToTurns, toMs, type TimedTurn } from './transcript-ut
 
 /**
  * Hermes Agent API server (:8642). Same OpenAI-compatible stream, plus a named SSE event
- * `hermes.tool.progress` ({tool, label?, toolCallId, status: running|completed}) seen in a
+ * `hermes.tool.progress` ({tool, label?, toolCallId, status: running|completed}, optionally context_used/context_max on running) seen in a
  * real capture (fixtures/hermes-tool-progress.jsonl). Reasoning arrives as reasoning_content.
  *
  * options: baseUrl (http://host:8642/v1), model ("hermes-agent"), apiKey | apiKeyEnv, session? (see below)
@@ -29,7 +29,7 @@ import { rowsToEvents, rowsToTurns, toMs, type TimedTurn } from './transcript-ut
  */
 export const hermesProgress: NamedEventHandler = (msg) => {
   if (msg.event !== 'hermes.tool.progress') return undefined;
-  let p: { tool?: string; label?: string; toolCallId?: string; status?: string };
+  let p: { tool?: string; label?: string; toolCallId?: string; status?: string; context_used?: unknown; context_max?: unknown };
   try {
     p = JSON.parse(msg.data);
   } catch {
@@ -40,6 +40,10 @@ export const hermesProgress: NamedEventHandler = (msg) => {
   if (p.status === 'running') {
     out.push({ type: 'TOOL_CALL_START', toolCallId: p.toolCallId, name: p.tool ?? 'tool' });
     if (p.label) out.push({ type: 'TOOL_CALL_ARGS', toolCallId: p.toolCallId, delta: p.label });
+    // A Hermes that reports its context fill on tool events (the fields of the usage block, taken after the model call that chose this
+    // tool) moves the meter while the run is still going; the usage block at the end still has the last word.
+    const ctx = hermesContext(p);
+    if (ctx) out.push({ type: 'CUSTOM', name: 'usage', value: ctx });
   } else if (p.status === 'completed') {
     out.push({ type: 'TOOL_CALL_END', toolCallId: p.toolCallId });
   } else {

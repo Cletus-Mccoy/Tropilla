@@ -94,8 +94,9 @@ test('A0 still working elsewhere is reported, and Reset clears the hub side only
     const run1 = await h.call('POST', '/api/runs', { agentId: 'a0', message: 'long job' }); const id = run1.json.threadId;
     await until(() => a0.s.logs.length > 0);
     const st = await h.call('GET', `/api/threads/${id}/state`); assert.deepEqual([st.json.hubRun, st.json.agent], [true, 'working']);
-    const blocked = await h.call('POST', '/api/runs', { agentId: 'a0', threadId: id, message: 'too soon' });
-    assert.equal(blocked.status, 409); assert.equal(blocked.json.code, 'RUN_ACTIVE');
+    const queued = await h.call('POST', '/api/runs', { agentId: 'a0', threadId: id, message: 'too soon' }); // a message during a run waits in the queue
+    assert.equal(queued.status, 202); assert.equal(queued.json.queued.text, 'too soon');
+    assert.equal((await h.call('DELETE', `/api/threads/${id}/queue/${queued.json.queued.id}`)).status, 200); // taken out again: this test is about Reset
     a0.s.calls.length = 0;
     const reset = await h.call('POST', `/api/threads/${id}/reset`); assert.equal(reset.json.closed, true);
     assert.ok(!a0.s.calls.includes('pause'), 'Reset does not tell the agent to stop');

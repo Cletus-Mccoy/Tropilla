@@ -36,6 +36,8 @@ export type RunInput = {
  * A connector adapts one agent's native API to hub events.
  * Contract: yield events until the run ends; throw to signal failure (the hub
  * turns it into RUN_ERROR). Do not yield RUN_STARTED/RUN_FINISHED; the hub does.
+ * An agent that is too busy to start the run (for example a runner at its limit) throws AgentBusyError before
+ * yielding anything: the hub then waits and tries again instead of failing the run.
  * Anything you cannot map goes out as RAW so nothing is silently lost.
  */
 /** What the agent itself says about the conversation right now. `working` is undefined when the agent cannot tell. */
@@ -104,3 +106,17 @@ export type AgentConfig = {
 };
 
 export type ConnectorFactory = (agent: AgentConfig) => Connector;
+
+/**
+ * Thrown by a connector, before it yields any event, when the agent cannot take the run right now (for example HTTP 429 from a runner
+ * at its concurrency limit). The hub keeps the run waiting and retries with backoff (or after `retryAfterMs`) until it starts or the
+ * user stops it; the message is never dropped or marked failed. Any other error stays a normal run error.
+ */
+export class AgentBusyError extends Error {
+  readonly retryAfterMs: number | undefined;
+  constructor(message = 'the agent is busy', retryAfterMs?: number) {
+    super(message);
+    this.name = 'AgentBusyError';
+    this.retryAfterMs = retryAfterMs !== undefined && Number.isFinite(retryAfterMs) && retryAfterMs >= 0 ? retryAfterMs : undefined;
+  }
+}

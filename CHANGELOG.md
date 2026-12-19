@@ -4,6 +4,7 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 
 ## Unreleased
 
+- Tests: a reviewed llama.cpp capture (`fixtures/openai-compat-llamacpp.jsonl`, recorded from `llama-server` b13171 serving Qwen3-0.6B Q4_K_M) is replayed through the `openai-compat` connector, which maps its `reasoning_content` deltas to reasoning and its text to a message. The capture shows llama.cpp sending no `usage` unless `streamUsage` asks for it, with `timings` on the final chunk instead; the connector emits no usage event for it and nothing is left unmapped.
 - Docs: the README now matches the code: the OpenClaw WebSocket connector and the Claude Code runner preset are described as built, the quick-start check is `scripts/quickstart-check.ts`, the clone URL is real and image tags carry the `v` prefix (`v0.17.1`). New top section with a connector table of what each agent shows, a comparison with chat front ends, and the private-address guard (`allowedHosts`, `TROPILLA_ALLOW_PRIVATE_URLS`) next to the local Ollama example. docs/ARCHITECTURE.md no longer calls `allowedHosts` unenforced, and docs/WRITING-A-CONNECTOR.md describes the 0.16.0 behaviour for an agent whose connector did not load. The package and image descriptions use the same one-line description.
 
 ## 0.17.1

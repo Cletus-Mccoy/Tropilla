@@ -109,7 +109,7 @@
   .tgtnew { display:flex; gap:6px; padding:4px; } .tgtnew input { flex:1; min-width:0; height:32px; padding:0 10px; border:1px solid var(--acc); border-radius:8px; background:var(--card); color:var(--fg); font:inherit; font-size:14px; }
   .tgthint { padding:8px 12px; border-top:1px solid var(--line); font-size:12.5px; color:var(--mut); }
   @media (max-width:760px) { .tgt { max-width:112px; } .tgt svg:last-child { display:none; }
-    .tgtpop { position:fixed; left:0; right:0; bottom:0; top:auto; width:auto; max-width:none; border-radius:16px 16px 0 0; padding-bottom:env(safe-area-inset-bottom); } .tgtpop.down { top:auto; } .tgtlist { max-height:50vh; } }  #syncbar { display:flex; align-items:center; gap:10px; padding:7px 20px; border-bottom:1px solid var(--line); font-size:13px; color:var(--mut); background:color-mix(in srgb, var(--acc) 5%, var(--bg)); } #syncbar[hidden], #syncbar [hidden] { display:none; } #syncbar > span { flex:1; min-width:0; }
+    .tgtpop { position:fixed; left:0; right:0; bottom:0; top:auto; width:auto; max-width:none; border-radius:16px 16px 0 0; padding-bottom:env(safe-area-inset-bottom); } .tgtpop.down { top:auto; } .tgtlist { max-height:50vh; } }  #syncbar, #reconn { display:flex; align-items:center; gap:10px; padding:7px 20px; border-bottom:1px solid var(--line); font-size:13px; color:var(--mut); background:color-mix(in srgb, var(--acc) 5%, var(--bg)); } #syncbar[hidden], #syncbar [hidden], #reconn[hidden] { display:none; } #syncbar > span { flex:1; min-width:0; } #reconn > span { flex:1; min-width:0; text-align:center; }
   #syncbtn { width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; color:var(--mut); } #syncbtn[hidden] { display:none; } #syncbtn.spin svg { animation:spin .8s linear infinite; } @keyframes spin { to { transform:rotate(360deg); } }
   .fromtag { font-size:11px; color:var(--mut); margin-top:3px; } .turn.user .fromtag { text-align:right; }
   .gstat { margin-top:6px; font-size:12px; color:var(--mut); } .gstat > summary { cursor:pointer; list-style:none; display:inline-block; border-radius:6px; padding:1px 2px; } .gstat > summary::-webkit-details-marker { display:none; } .gstat > summary:hover { color:var(--fg); }
@@ -546,6 +546,7 @@
 </div>
 <div id="chat">
   <header id="bar"><button id="menu" class="ghost">☰</button><strong id="title"></strong><button id="sugbtn" class="ghost mini iconbtn" hidden aria-label="Suggest a title" title="Suggest a title (asks the Wrangler)"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6-5.6-1.9 5.6-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg></button><button id="autottl" class="autotag" hidden title="The Wrangler named this chat. Click to restore the previous title.">auto title · undo</button><div class="grp"><button id="syncbtn" class="ghost mini iconbtn" hidden aria-label="Refresh from agent" title="Refresh from agent: read back what was typed in the agent itself"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg></button><span id="ctx" class="ctxm" hidden><span class="ctxbar"><i></i></span><span class="ctxt"></span></span><button id="tot" class="ghost mini tot" hidden title="Totals for this chat"></button><div id="totpop" class="totpop" role="dialog" aria-label="Chat totals" hidden></div><span class="chip agentchip" id="sub" title="The agent of this chat. It cannot change once the chat has started."></span><button id="autohdr" class="autotag" hidden title="The Wrangler sorted this chat into this project. Click to see the list and undo it.">auto</button><label class="pj" id="movew" hidden>Project <select id="move" title="Move this chat to a project"></select></label><button id="delbtn" class="ghost mini iconbtn" hidden aria-label="Delete chat" title="Delete this chat"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg></button></div></header>
+  <div id="reconn" role="status" hidden><span id="reconntx">Connection lost. Reconnecting…</span></div>
   <div id="syncbar" role="status" hidden><span id="synctx"></span><button id="syncundo" class="ghost mini" hidden>Undo</button><button id="syncfresh" class="primary mini" hidden>Start fresh</button><button id="syncx" class="ghost mini" aria-label="Dismiss">✕</button></div>
   <div id="elsebar" role="status" hidden><span>Agent is working elsewhere.</span><button id="elsestop" class="ghost mini">Stop it</button></div>
   <div id="delbar" hidden role="alert"><span id="deltx"></span><button id="delok" class="ghost mini">Delete chat</button><button id="delno" class="ghost mini">Keep it</button></div>
@@ -1033,25 +1034,42 @@ $('subrefresh').onclick = () => loadSub();
 $('subm').onmousedown = (e) => { if (e.target === $('subm')) closeSub(); };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && subOpen()) { e.preventDefault(); e.stopImmediatePropagation(); closeSub(); } }, true);
 
+// The event stream drops on a network blip, a proxy timeout or laptop sleep while the run keeps going on the server. So the stream is
+// never assumed to last: any end, clean or not, is a drop, and the page shows a small banner and reconnects with backoff, resuming
+// after the last event number it saw (the server replays from ?after=). Ending the chat or opening another aborts the loop.
 async function follow(id, agentId) {
   follower?.abort();
   const ac = (follower = new AbortController());
+  ac.signal.addEventListener('abort', () => { if (follower === ac) $('reconn').hidden = true; });
   els = { agent: agentId };
-  try {
-    const res = await api(`/api/threads/${id}/events`, { signal: ac.signal });
-    if (res.status === 401) return showLogin('Session ended, sign in again');
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buf = '';
-    for (;;) {
-      const { value, done } = await reader.read(); if (done) break;
-      buf += value;
-      let i; while ((i = buf.indexOf('\n\n')) >= 0) {
-        const block = buf.slice(0, i); buf = buf.slice(i + 2);
-        const line = block.split('\n').find((l) => l.startsWith('data: '));
-        if (line && !ac.signal.aborted) { const ev = JSON.parse(line.slice(6)); render(ev); if (typeof ev.seq === 'number') { noteSeen(id, ev.lastSeq ?? ev.seq); /* a joined replay delta holds up to lastSeq */ if (jump && ev.seq >= jump.seq) doJump(); } }
+  let after = 0, tries = 0;
+  for (;;) {
+    try {
+      const res = await api(`/api/threads/${id}/events` + (after ? `?after=${after}` : ''), { signal: ac.signal });
+      if (res.status === 401) return showLogin('Session ended, sign in again');
+      if (!res.ok || !res.body) throw new Error('the hub answered ' + res.status);
+      tries = 0; $('reconn').hidden = true;
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read(); if (done) break;
+        buf += value;
+        let i; while ((i = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, i); buf = buf.slice(i + 2);
+          const line = block.split('\n').find((l) => l.startsWith('data: '));
+          if (line && !ac.signal.aborted) { const ev = JSON.parse(line.slice(6)); render(ev); if (typeof ev.seq === 'number') { after = Math.max(after, ev.lastSeq ?? ev.seq); /* a joined replay delta holds up to lastSeq */ noteSeen(id, ev.lastSeq ?? ev.seq); if (jump && ev.seq >= jump.seq) doJump(); } }
+        }
       }
+      if (ac.signal.aborted) return;
+      throw new Error('the stream ended'); // a clean close is a drop too: the hub streams until the chat closes, so an end means the connection was lost
+    } catch (err) {
+      if (err.name === 'AbortError' || ac.signal.aborted || follower !== ac) return;
+      tries++;
+      $('reconntx').textContent = `Connection lost. Reconnecting${tries > 1 ? ` (try ${tries})` : ''}…`;
+      $('reconn').hidden = false;
+      try { await new Promise((ok, no) => { const t = setTimeout(ok, Math.min(1000 * 2 ** (tries - 1), 15000)); ac.signal.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('', 'AbortError')); }, { once: true }); }); } catch { return; }
     }
-  } catch (err) { if (err.name !== 'AbortError') $('msgs').append(el('div', 'err', 'Connection lost: ' + err.message)); }
+  }
 }
 
 // ---- views ----

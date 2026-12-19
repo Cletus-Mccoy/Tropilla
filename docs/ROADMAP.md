@@ -55,7 +55,7 @@ Today Organize needs existing projects, so a fresh install hits "create a projec
 - [ ] Mobile layout pass, keyboard shortcuts, retry/edit-last-message.
 - [ ] Attach files and images where the agent supports it (`openai-compat` image parts first).
 - [ ] Per-run cost/usage and duration shown from the `CUSTOM usage` events.
-- [ ] Reconnect banner and automatic resume after a dropped connection (server side already supports `Last-Event-ID`).
+- [x] Reconnect banner and automatic resume after a dropped connection (server side already supports `Last-Event-ID`).
 
 ## 2. Real accounts (0.3) — before anyone else uses it
 

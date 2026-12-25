@@ -1429,11 +1429,19 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           bus.on(threadId, onEvent); // subscribe first, then replay: no gap, de-duped by seq
           for (const e of mergeDeltas(store.events(threadId, after))) send(e); // replay joins per-token deltas; live events stay as they come
           const beat = setInterval(() => res.write(': hb\n\n'), 15_000);
-          req.on('close', () => {
+          // The dropped connection may end as req 'close' (a proxy cut the request) or only as
+          // res 'close' (the browser / fetch aborted the response). Without the res cleanup the
+          // slot and the bus listener leak, and the reconnect loop then fills maxStreams with
+          // dead streams and gets 503 forever. Clean up exactly once on whichever fires first.
+          let cleaned = false;
+          const cleanup = () => {
+            if (cleaned) return; cleaned = true;
             streams--;
             clearInterval(beat);
             bus.off(threadId, onEvent);
-          });
+          };
+          req.on('close', cleanup);
+          res.on('close', cleanup);
           return;
         }
       }

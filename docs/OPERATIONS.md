@@ -69,7 +69,7 @@ Settings → Security shows the audit log: who did what and when. It records sig
 - **Failures fold:** repeated failed sign-ins from one client inside a minute are one row with a count.
 - **Retention:** 365 days by default, `TROPILLA_AUDIT_DAYS` (30 to 3650) to change it; pruned every six hours with the usage numbers. **Clear usage does not clear it**, and no endpoint deletes it. To empty it, stop the hub and delete the rows from `audit_log` in `hub.db` yourself.
 - **API:** `GET /api/audit?group=access|tokens|secrets|changes&before=<id>&limit=<1-200>`, newest first; an API token cannot call it.
-- **The user:** each row also names the account that acted (`user`, a user id; card 52). Until a second account can sign in that is always the owner. User accounts created or changed (role, disabled, granted agents) are rows too, by id, never by name.
+- **The user:** each row also names the account that acted (`user`, a user id; card 52). Without a provider sign-in that is always the owner (or the user an API token belongs to). User accounts created or changed (role, disabled, granted agents), sign-in invites and linked or unlinked provider logins are rows too, by id, never by name or address.
 
 ## Users and roles
 
@@ -78,7 +78,85 @@ Every chat, project, proposal, organize job, browser session and API token belon
 - **Roles:** `admin` (settings and credentials, agents, runners, the audit log, usage across users, users) and `member`. Nobody, admins included, can read another user's chats, projects, search hits or tokens: those answer 404.
 - **Agents:** a member uses only the agents an admin granted them (none by default); an admin uses every agent. Taking a grant away keeps the member's chats readable but refuses new messages to that agent (`403 AGENT_NOT_ALLOWED`).
 - **API:** `GET /api/users`, `POST /api/users {name, role, agents}`, `PATCH /api/users/:id {name, role, disabled, agents}` (admins only). The owner cannot be demoted or disabled, and nobody can demote or disable themselves. A disabled user's sessions and API tokens stop working at once; their data stays.
-- **Not yet:** a way for a second user to sign in (the next stage of docs/AUTH.md), a page for this in Settings, per-user gateway keys.
+- **Signing in as a user:** with an OpenID Connect provider (next section); an admin can also issue an API token for scripts. Without a provider, the access token and its sessions are the owner's.
+- **Not yet:** a page for users and invites in Settings (the API below is the way for now), local passwords, per-user gateway keys.
+
+## Sign-in with OpenID Connect
+
+Optional (docs/AUTH.md stage 3). People sign in at your identity provider (Authelia, Authentik, Keycloak, Zitadel, a hosted one: anything that speaks OpenID Connect discovery and the authorization code flow) and come back to the hub signed in as their own user. The access token stays: it is the owner's way in, to send the first invites and when the provider is down. Without an `oidc` block nothing changes.
+
+**1. Register the hub at the provider** as a confidential client: the redirect URL is `<publicUrl>/api/auth/oidc/callback`, the grant is `authorization_code`, PKCE with `S256`, the scopes `openid profile email`, and the token endpoint authentication `client_secret_basic` (or `client_secret_post`, see `tokenAuthMethod`). An Authelia client block, with placeholders:
+
+```yaml
+identity_providers:
+  oidc:
+    clients:
+      - client_id: 'tropilla'
+        client_name: 'Tropilla'
+        client_secret: '<the digest of the client secret: authelia crypto hash generate pbkdf2>'
+        public: false
+        authorization_policy: 'two_factor'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        redirect_uris:
+          - 'https://hub.example.com/api/auth/oidc/callback'
+        scopes: ['openid', 'profile', 'email']
+        response_types: ['code']
+        grant_types: ['authorization_code']
+        token_endpoint_auth_method: 'client_secret_basic'
+```
+
+**2. Configure the hub.** In `config.json`:
+
+```json
+{
+  "oidc": {
+    "issuer": "https://auth.example.com",
+    "clientId": "tropilla",
+    "clientSecretFile": "/run/secrets/tropilla_oidc_client_secret",
+    "publicUrl": "https://hub.example.com",
+    "label": "Authelia"
+  }
+}
+```
+
+| Key | Environment variable | Meaning |
+|---|---|---|
+| `issuer` | `TROPILLA_OIDC_ISSUER` | The provider's issuer URL; `/.well-known/openid-configuration` under it is read, and the issuer it reports must be this one. `https://` only, unless `allowHttp` is true. |
+| `clientId` | `TROPILLA_OIDC_CLIENT_ID` | The client id registered at the provider. |
+| `clientSecretFile` | `TROPILLA_OIDC_CLIENT_SECRET_FILE` | A file holding the client secret (a Docker or Kubernetes secret). |
+| `clientSecretEnv` | | The variable holding the client secret when there is no file; default `TROPILLA_OIDC_CLIENT_SECRET`. A secret in the config file itself is refused. |
+| `publicUrl` | `TROPILLA_OIDC_PUBLIC_URL` or `TROPILLA_PUBLIC_URL` | The address people open the hub at, an origin without a path. The redirect URL is built from it, never from the request's `Host`. |
+| `label` | `TROPILLA_OIDC_LABEL` | The button text, *Sign in with &lt;label&gt;*. |
+| `signup` | `TROPILLA_OIDC_SIGNUP` | `invite` (default) or `approval`: the starting value of the sign-up policy below. An admin's choice in the API wins. |
+| `scopes` | | Default `["profile", "email"]`; `openid` is always sent. |
+| `tokenAuthMethod` | | `client_secret_basic` (default), `client_secret_post`, or `none` for a public client (PKCE only, no secret). |
+| `allowHttp` | | Allow an `http://` issuer (a provider on the same machine). Off by default. |
+| `maxPendingSignups` | | In `approval` mode, how many new accounts may wait for an admin at once (default 20, 1 to 1000). |
+
+An environment variable that is set wins over the file's field, so a Docker deployment can configure everything with variables. The hub refuses to start with `oidc` but no access token, or with no client secret. The provider is an outbound URL like any other: one on a private or tailnet address needs an `allowedHosts` entry (or `allowPrivateUrls`), see [Outbound URLs](#outbound-urls). The hub reads the provider's metadata once at start in the background (a failure is logged and retried at the first sign-in). **The image** includes the OpenID Connect client (`openid-client` and its two dependencies, all MIT, about 1.1 MB); it is loaded only when `oidc` is set. Running from a checkout without Docker, run `npm ci --omit=dev` once; without the package the hub refuses to start with `oidc` set and says so.
+
+**3. Who may sign in.** A provider login is matched on its issuer and subject (`sub`), never on its e-mail address; the address and name only fill in the profile. The **sign-up policy** decides what happens to a login the hub does not know yet:
+
+- **`invite` (default):** only accounts an admin made. The admin creates the user (`POST /api/users {name, role, agents}`), then an invite for them, and sends the link. The invite works **once**, for **72 hours**; a new invite for the same user replaces the old one. Opening the link shows a page that names the account ("Continue as <name>") before anything is linked, so someone who got a forwarded link can stop there; whoever presses Continue and signs in has their provider login linked to that account, so send it privately. To be stricter, limit it to an address: `{"email": "person@example.com"}` makes it complete only for a login whose provider reports that address as verified. **Who may invite whom:** the owner's account only by the owner (or the access token, which acts as the owner), another admin's account only by the owner, members by any admin. An account that already has a linked login gets no invite (`409`): unlink it first, which is audited and ends that user's browser sessions. Unlinking the owner's or another admin's login, and changing an admin's role, are for the owner only; an admin unlinks their own login or a member's. A role change or disabling an account voids its open invites, and an invite for an account that is (by then) the owner's or an admin's only completes when the owner made it. The invite code is in the link's query string, so it can appear in a proxy's access log; it works once and expires, but treat the link like a password until it is used.
+- **`approval`:** a first sign-in creates a **member that stays disabled** until an admin enables it (`PATCH /api/users/:id {disabled: false}`); the page tells the person to wait. Use it only with a provider where every account is someone you know. At most `maxPendingSignups` (default 20) new accounts wait at once; further first sign-ins are refused until an admin enables or handles some.
+
+Either way a member gets no agents until an admin grants them, and an identity already linked to one account is never moved to another (unlink it first).
+
+```sh
+curl -s -H "Authorization: Bearer $TROPILLA_TOKEN" https://hub.example.com/api/users                                                  # users, with their linked logins
+curl -s -H "Authorization: Bearer $TROPILLA_TOKEN" -H 'content-type: application/json' -d '{}' https://hub.example.com/api/users/<id>/invite   # {url, expiresAt}: shown once
+curl -s -X DELETE -H "Authorization: Bearer $TROPILLA_TOKEN" https://hub.example.com/api/users/<id>/identities                          # unlink their provider logins (ends their browser sessions)
+curl -s -X PUT -H "Authorization: Bearer $TROPILLA_TOKEN" -H 'content-type: application/json' -d '{"mode":"approval"}' https://hub.example.com/api/auth/signup
+```
+
+**The owner links their own login** the same way: `GET /api/users`, then an invite for the owner's id (it is marked `owner: true`), open the link, sign in at the provider. From then on *Sign in with &lt;label&gt;* signs in as the owner, and the access token keeps working too.
+
+**Sessions and sign-out:** a provider sign-in opens the same session as the token login (an `HttpOnly`, `SameSite=Strict` cookie, `Secure` over HTTPS, 30 days sliding); disabling a user ends it at once. *Sign out* ends the hub's session; the provider's own session stays, so the next *Sign in* may go through without a password prompt (sign out at the provider to end that one too). Behind a proxy, set `X-Forwarded-Proto https` so the cookies are `Secure`.
+
+**What the hub checks:** `state` (also bound to the browser by a short-lived `tropilla_oidc` cookie, so a planted callback does nothing), `nonce` and PKCE (`S256`) on every sign-in; the ID token's signature against the provider's published keys, its issuer, audience, expiry and nonce; each sign-in can be completed once. After a sign-in the browser always goes to `/` (there is no return address to abuse). Failed provider sign-ins have a back-off of their own, per client address, like wrong tokens: they never lock the access token out, and a successful provider sign-in never clears failed token attempts. Only an e-mail address the provider marks as verified is stored. The audit log records sign-ins (`oidc`), refusals with a short reason, invites created, logins linked and unlinked, by user id; never a token, a code or an address.
+
+**Troubleshooting:** *The identity provider could not be reached*: the hub cannot read the issuer's metadata (wrong `issuer`, the SSRF guard refused a private address, TLS); the log says which. *Sign-in did not work*: the audit log has the reason (`state mismatch`: the sign-in took longer than 10 minutes or ran in another browser; `token check failed`: usually a wrong client secret, a clock that is off, or a client id that does not match). *No account for you here yet*: the login is valid but not linked; send an invite.
 
 ## Rate limits and size limits
 

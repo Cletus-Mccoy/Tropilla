@@ -9,7 +9,7 @@ A deployment-agnostic web UI for chatting with several AI agents, with per-agent
 ## Hard rules
 
 - **No deployment assumptions in code.** Nothing here may know about a particular VPN, proxy, secret store, forge or any one person's infrastructure: no hostnames, addresses or personal defaults in code, docs or tests. Deployment specifics live in the deployer's own repository. If a change needs such a name, it belongs there.
-- **Zero runtime dependencies** unless justified in the PR. Node runs the TypeScript directly (type stripping, Node >= 22.18). `typescript` and `@types/node` are dev-only. Use erasable TS only: no enums, no parameter properties, `import type` for types, `.ts` in import paths.
+- **Zero runtime dependencies** unless justified in the PR (the one exception so far: `openid-client` for OpenID Connect sign-in, imported only when `oidc` is configured; docs/AUTH.md). Node runs the TypeScript directly (type stripping, Node >= 22.18). `typescript` and `@types/node` are dev-only. Use erasable TS only: no enums, no parameter properties, `import type` for types, `.ts` in import paths.
 - **Connectors never drop data.** Anything unmapped goes out as `RAW`. Connectors do not emit `RUN_STARTED`/`RUN_FINISHED`; the hub does.
 - **Events are the source of truth.** The SQLite event log feeds replay, resume (`Last-Event-ID`) and conversation history. Do not keep state that cannot be rebuilt from it.
 - **Secrets**: never log them, never store them in events or fixtures, never commit them. Connector options take `<name>Env` (env var name) for secrets.

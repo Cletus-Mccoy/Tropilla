@@ -1,3 +1,13 @@
+# The one production dependency: openid-client (OpenID Connect sign-in, docs/AUTH.md stage 3) and its two dependencies, all MIT,
+# versions from package-lock.json (about 1.1 MB). It is imported only when `oidc` is configured. The package manager stays in this
+# stage; the final image has none. AUTH_MODULE is accepted for compatibility with older build commands and does nothing.
+FROM node:22-alpine AS deps
+WORKDIR /app
+ARG AUTH_MODULE=
+ARG NPM_CONFIG_REGISTRY=
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund ${NPM_CONFIG_REGISTRY:+--registry "$NPM_CONFIG_REGISTRY"}
+
 FROM node:22-alpine AS base
 LABEL org.opencontainers.image.title="tropilla" \
       org.opencontainers.image.description="One chat for all your AI agents, with live progress" \
@@ -5,8 +15,9 @@ LABEL org.opencontainers.image.title="tropilla" \
 WORKDIR /app
 ENV NODE_ENV=production
 
-# Zero runtime dependencies: Node runs the TypeScript sources directly.
+# Node runs the TypeScript sources directly; node_modules holds only the OpenID Connect client (above).
 COPY package.json ./
+COPY --from=deps /app/node_modules ./node_modules
 COPY src ./src
 COPY web ./web
 

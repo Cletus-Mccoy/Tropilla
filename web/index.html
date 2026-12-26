@@ -257,7 +257,7 @@
   .badge { font-size:12px; padding:2px 10px; border-radius:999px; border:1px solid var(--line); color:var(--mut); } .badge.ok { color:var(--ok); border-color:var(--ok); } .badge.bad { color:var(--bad); border-color:var(--bad); }
 
   #login { position:fixed; inset:0; background:var(--bg); display:none; align-items:center; justify-content:center; z-index:20; }
-  #login form { display:flex; flex-direction:column; gap:12px; width:min(360px, 90vw); text-align:center; } 
+  #login form { display:flex; flex-direction:column; gap:12px; width:min(360px, 90vw); text-align:center; } #login [hidden] { display:none; } 
   #menu { display:none; } #scrim { display:none; } #side:focus { outline:none; }
   @media (max-width:760px) { #rz { display:none; } }
   @media (max-width:760px) {
@@ -571,7 +571,9 @@
 </div>
 <div id="login"><form id="loginform">
   <picture><source media="(prefers-color-scheme: dark)" srcset="/assets/logo-on-dark.png"><img class="loginmark" src="/assets/logo-on-light.png" alt="Tropilla: lightweight agent management"></picture><strong style="font-size:18px">Sign in</strong>
-  <span style="color:var(--mut)">Enter the access token for this hub.</span>
+  <button type="button" id="oidcbtn" class="primary" hidden>Sign in</button>
+  <span id="oidcor" style="color:var(--mut)" hidden>or, for the hub's owner, the access token:</span>
+  <span id="tokenhint" style="color:var(--mut)">Enter the access token for this hub.</span>
   <input id="tokenin" type="password" placeholder="Access token" autocomplete="current-password" required>
   <button class="primary">Sign in</button><span id="loginerr" class="err"></span>
   <span id="loginver" class="verfoot"></span>
@@ -650,7 +652,23 @@ $('tobottom').onclick = () => { paused = false; unseen = 0; pin(true); $('input'
 function drawAutoScroll() { $('useScroll').checked = autoScroll; }
 $('useScroll').onchange = () => { autoScroll = $('useScroll').checked; store.set('autoScroll', autoScroll ? '1' : '0'); if (autoScroll && distBottom() <= 80) paused = false; };
 drawAutoScroll();
-const showLogin = (msg = '') => { $('login').style.display = 'flex'; $('loginerr').textContent = msg; $('tokenin').focus(); };
+const showLogin = (msg = '') => {
+  $('login').style.display = 'flex'; $('loginerr').textContent = msg; $('tokenin').focus();
+  // Sign-in with an identity provider (OpenID Connect), when the hub has one: a button that starts it; the token stays for the owner.
+  fetch('/api/session').then((r) => r.json()).then((s) => {
+    const on = !!s.oidc; $('oidcbtn').hidden = !on; $('oidcor').hidden = !on; $('tokenhint').hidden = on;
+    if (on) { $('oidcbtn').textContent = `Sign in with ${s.oidc.label}`; $('oidcbtn').focus(); }
+  }).catch(() => { /* the token form is enough */ });
+};
+// What the provider sign-in came back with (/?signin=<outcome>): read once, then dropped from the address bar.
+const SIGNIN_MSG = {
+  failed: 'Sign-in with the provider did not work. Try again.', unavailable: 'The identity provider could not be reached. Try again later.',
+  'invite-invalid': 'This invite link was already used, has expired or does not match your account. Ask an admin for a new one.',
+  'not-invited': 'You signed in at the provider, but there is no account for you here yet. Ask an admin for an invite.',
+  'already-linked': 'That provider login is already linked to another account here.',
+  pending: 'Your account was created. An admin has to enable it before you can sign in.', 'pending-full': 'Too many new accounts are waiting for an admin right now. Try again later, or ask an admin.', disabled: 'Your account is disabled, or still waiting for an admin to enable it.',
+};
+const signinNote = (() => { const k = new URLSearchParams(location.search).get('signin'); if (k === null) return ''; history.replaceState(null, '', location.pathname + location.hash); return SIGNIN_MSG[k] || ''; })();
 
 // ---- unwrap begin (mirror of src/core/unwrap.ts; test/unwrap.test.ts keeps them identical)
 
@@ -1661,7 +1679,7 @@ async function drawSecurity() {
   $('tkList').replaceChildren(...(tokens.length ? tokens.map(tokenRow) : [el('div', 'sub', 'No API tokens yet.')]));
 }
 // ---- Audit log: who did what, when (short facts, never values); newest first, filtered by group, 50 at a time ----
-const AUDIT_LABEL = { login_ok: 'Signed in', login_failed: 'Sign-in failed', login_locked: 'Locked out after failed attempts', auth_failed: 'Credential refused', rate_limited: 'Too many requests (rate limit)', logout: 'Signed out', token_created: 'API token created', token_revoked: 'API token revoked', secret_set: 'Secret saved', secret_cleared: 'Secret removed', settings_changed: 'Settings changed', agent_settings_changed: 'Agent settings changed', agent_prefs_changed: 'Agent name or color changed', stats_cleared: 'Usage numbers cleared', stats_retention_changed: 'Retention changed', update_check_changed: 'Update check changed', run_reset: 'Stuck run reset', thread_deleted: 'Chat deleted' };
+const AUDIT_LABEL = { login_ok: 'Signed in', login_failed: 'Sign-in failed', login_locked: 'Locked out after failed attempts', auth_failed: 'Credential refused', rate_limited: 'Too many requests (rate limit)', logout: 'Signed out', token_created: 'API token created', token_revoked: 'API token revoked', secret_set: 'Secret saved', secret_cleared: 'Secret removed', settings_changed: 'Settings changed', agent_settings_changed: 'Agent settings changed', agent_prefs_changed: 'Agent name or color changed', stats_cleared: 'Usage numbers cleared', stats_retention_changed: 'Retention changed', update_check_changed: 'Update check changed', run_reset: 'Stuck run reset', thread_deleted: 'Chat deleted', user_created: 'User created', user_changed: 'User changed', invite_created: 'Sign-in invite created', identity_linked: 'Provider login linked', identity_unlinked: 'Provider login unlinked' };
 const AUDIT_BAD = new Set(['login_failed', 'login_locked', 'auth_failed', 'rate_limited']);
 let auditLast = 0;
 async function drawAudit(fresh) {
@@ -2251,7 +2269,7 @@ function autosize() { const t = $('input'); t.style.height = 'auto'; t.style.hei
 
 async function boot() {
   const r = await api('/api/agents');
-  if (r.status === 401) return showLogin(signedIn ? 'Session ended, sign in again' : '');
+  if (r.status === 401) return showLogin(signedIn ? 'Session ended, sign in again' : signinNote);
   agents = await r.json();
   $('agent').replaceChildren(...usable().map((a) => new Option(a.name, a.id)));
   { const la = store.get('lastAgent'); if (la && usable().some((a) => a.id === la)) $('agent').value = la; }
@@ -2268,6 +2286,7 @@ window.addEventListener('hashchange', async () => { // a chat link pasted into a
   if (!threadList.some((x) => x.id === id)) await refreshThreads(); // a chat made in another tab
   const t = threadList.find((x) => x.id === id); if (t) openThread(t);
 });
+$('oidcbtn').onclick = () => { location.href = '/api/auth/oidc/start'; };
 $('loginform').onsubmit = async (e) => {
   e.preventDefault(); const given = $('tokenin').value.trim(); $('tokenin').value = '';
   const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: given }) }).catch(() => undefined);

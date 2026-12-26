@@ -75,7 +75,7 @@ export TROPILLA_TOKEN=$(openssl rand -hex 24); echo "$TROPILLA_TOKEN"
 docker run -d --name tropilla -p 127.0.0.1:8787:8787 -e TROPILLA_TOKEN -v tropilla-data:/data cletusmccoy/tropilla:v0.17.1
 ```
 
-Without Docker: Node 22.18 or newer, then `TROPILLA_TOKEN=... node src/server/index.ts` (no `npm install` needed: there are no runtime dependencies).
+Without Docker: Node 22.18 or newer, then `TROPILLA_TOKEN=... node src/server/index.ts` (no `npm install` needed unless you use OpenID Connect sign-in: then run `npm ci --omit=dev` once for its one dependency).
 
 ### Published images
 
@@ -140,7 +140,7 @@ Writing your own, including out-of-tree without rebuilding the image: [docs/WRIT
 
 - Runs anywhere: one container, one JSON config, secrets from env. No proxy or VPN assumed.
 - Robust to reverse proxies that buffer: heartbeats, event IDs, resume with `Last-Event-ID`.
-- Zero runtime dependencies.
+- One runtime dependency, the OpenID Connect client for sign-in, imported only when sign-in is configured.
 - Runs survive browser disconnects; reload and the thread replays from the event log.
 
 ## Security

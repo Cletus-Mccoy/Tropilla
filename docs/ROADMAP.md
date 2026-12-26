@@ -6,7 +6,7 @@ Goal: a lightweight chat UI for AI agents that shows what the agent is doing (to
 reasoning), that anyone can run themselves with one container, and that also exists as one hosted web
 app where people connect **their own** agents from anywhere.
 
-Principles that stay fixed: zero runtime dependencies in the core, one container, connectors are small
+Principles that stay fixed: zero runtime dependencies in the core (one audited OpenID Connect client for sign-in, loaded only when configured), one container, connectors are small
 files, the event log is the source of truth, and nothing in the code knows how it is deployed.
 
 ## 0. Initial foundation (0.1.x, shipped)

@@ -164,6 +164,12 @@ export class Store {
     // A chat whose queue is paused (the user pressed Stop, or a run failed): nothing more is sent until the user resumes it.
     this.db.exec('CREATE TABLE IF NOT EXISTS queue_paused (thread_id TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL)');
     this.db.exec('CREATE TABLE IF NOT EXISTS agent_grants (user_id TEXT NOT NULL, agent_id TEXT NOT NULL, PRIMARY KEY (user_id, agent_id))');
+    // Sign-in with OpenID Connect (card 52, docs/AUTH.md stage 3): an identity is the provider's issuer plus its subject, never an e-mail
+    // address; it belongs to one user. Invites bind an identity to an account an admin made: only a hash is stored, each works once.
+    this.db.exec('CREATE TABLE IF NOT EXISTS user_identities (issuer TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL, email TEXT, created_at INTEGER NOT NULL, last_login_at INTEGER, PRIMARY KEY (issuer, subject))');
+    this.db.exec('CREATE INDEX IF NOT EXISTS user_identities_user ON user_identities (user_id)');
+    if (!(this.db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).some((x) => x.name === 'signup_pending')) this.db.exec('ALTER TABLE users ADD COLUMN signup_pending INTEGER NOT NULL DEFAULT 0');
+    this.db.exec('CREATE TABLE IF NOT EXISTS user_invites (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, created_by TEXT, email TEXT)');
     this.ownerId = this.ensureOwner();
     // The migration: what predates accounts (no owner yet) is the owner's. Idempotent, so it runs on every start and costs nothing after the first.
     this.db.exec('BEGIN');
@@ -201,7 +207,8 @@ export class Store {
 
   /** A disabled user's sessions and API tokens stop working at once; their data stays. */
   setUserDisabled(id: string, disabled: boolean, now = Date.now()): boolean {
-    return Number(this.db.prepare('UPDATE users SET disabled_at=? WHERE id=?').run(disabled ? now : null, id).changes) === 1;
+    // Enabling a sign-up that waited for approval is the approval: it no longer counts as waiting.
+    return Number(this.db.prepare(`UPDATE users SET disabled_at=?${disabled ? '' : ', signup_pending=0'} WHERE id=?`).run(disabled ? now : null, id).changes) === 1;
   }
 
   updateUser(id: string, o: { name?: string; role?: UserRole }): boolean {
@@ -228,6 +235,59 @@ export class Store {
 
   listUsers(): UserRow[] {
     return (this.db.prepare('SELECT id, name, role, created_at AS createdAt, disabled_at AS disabledAt FROM users ORDER BY created_at, id').all() as UserRow[]).map((r) => ({ ...r }));
+  }
+
+  // ---- sign-in identities and invites (OpenID Connect) ----
+
+  /** The user an identity belongs to, matched on issuer and subject only. */
+  identityUser(issuer: string, subject: string): string | undefined {
+    return (this.db.prepare('SELECT user_id FROM user_identities WHERE issuer=? AND subject=?').get(issuer, subject) as { user_id: string } | undefined)?.user_id;
+  }
+  /** Bind an identity to a user. False when the identity already belongs to someone (it is never moved silently). */
+  bindIdentity(issuer: string, subject: string, userId: string, email: string | undefined, now = Date.now()): boolean {
+    return Number(this.db.prepare('INSERT OR IGNORE INTO user_identities (issuer, subject, user_id, email, created_at) VALUES (?,?,?,?,?)').run(issuer, subject, userId, email ?? null, now).changes) === 1;
+  }
+  /**
+   * A first sign-in in approval mode, in one transaction: a disabled member, marked as waiting, with the identity bound. 'full' when `cap`
+   * accounts already wait (an open provider cannot fill the users table), 'taken' when the identity was bound meanwhile.
+   */
+  createPendingMember(name: string, issuer: string, subject: string, email: string | undefined, cap: number, now = Date.now()): { userId: string } | 'full' | 'taken' {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const waiting = Number((this.db.prepare('SELECT COUNT(*) AS n FROM users WHERE signup_pending=1 AND disabled_at IS NOT NULL').get() as { n: number }).n);
+      if (waiting >= cap) { this.db.exec('ROLLBACK'); return 'full'; }
+      const u = this.createUser({ name, role: 'member' }, now);
+      this.db.prepare('UPDATE users SET disabled_at=?, signup_pending=1 WHERE id=?').run(now, u.id);
+      if (!this.bindIdentity(issuer, subject, u.id, email, now)) { this.db.exec('ROLLBACK'); return 'taken'; }
+      this.db.exec('COMMIT');
+      return { userId: u.id };
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+  /** A sign-in: when, and the address the provider reported this time (shown to admins, never used to match; pass only a verified one). */
+  touchIdentity(issuer: string, subject: string, email: string | undefined, now = Date.now()): void {
+    this.db.prepare('UPDATE user_identities SET last_login_at=?, email=COALESCE(?, email) WHERE issuer=? AND subject=?').run(now, email ?? null, issuer, subject);
+  }
+  userIdentities(userId: string): { issuer: string; subject: string; email: string | null; createdAt: number; lastLoginAt: number | null }[] {
+    return (this.db.prepare('SELECT issuer, subject, email, created_at AS createdAt, last_login_at AS lastLoginAt FROM user_identities WHERE user_id=? ORDER BY created_at').all(userId) as any[]).map((r) => ({ ...r }));
+  }
+  unbindIdentities(userId: string): number { return Number(this.db.prepare('DELETE FROM user_identities WHERE user_id=?').run(userId).changes); }
+
+  /** A new invite for a user (a hash of the code is stored); an older open invite of the same user stops working. */
+  createInvite(userId: string, hash: string, now: number, ttlMs: number, createdBy: string, email?: string): void {
+    this.db.prepare('DELETE FROM user_invites WHERE user_id=? OR expires_at < ?').run(userId, now);
+    this.db.prepare('INSERT INTO user_invites (hash, user_id, created_at, expires_at, created_by, email) VALUES (?,?,?,?,?,?)').run(hash, userId, now, now + ttlMs, createdBy, email ?? null);
+  }
+  /** An open invite (unused, not expired), without using it up: its user, and the e-mail address it was limited to, if any. */
+  openInvite(hash: string, now: number): { userId: string; email: string | null; createdBy: string | null } | undefined {
+    const r = this.db.prepare('SELECT user_id, email, created_by FROM user_invites WHERE hash=? AND used_at IS NULL AND expires_at >= ?').get(hash, now) as { user_id: string; email: string | null; created_by: string | null } | undefined;
+    return r ? { userId: r.user_id, email: r.email, createdBy: r.created_by } : undefined;
+  }
+  /** Drop a user's open invites (their role changed, or they were disabled): an invite is only good for the account as it was. */
+  deleteUserInvites(userId: string): number { return Number(this.db.prepare('DELETE FROM user_invites WHERE user_id=? AND used_at IS NULL').run(userId).changes); }
+  /** Use an invite up. Undefined when it was used, expired or never existed. Two sign-ins racing on one invite: one wins. */
+  consumeInvite(hash: string, now: number): { userId: string; email: string | null; createdBy: string | null } | undefined {
+    const inv = this.openInvite(hash, now); if (!inv) return undefined;
+    return Number(this.db.prepare('UPDATE user_invites SET used_at=? WHERE hash=? AND used_at IS NULL').run(now, hash).changes) === 1 ? inv : undefined;
   }
 
   // ---- full-text search over the event log (SQLite FTS5, same file, nothing leaves the server) ----
@@ -645,6 +705,8 @@ export class Store {
   /** Whose session this is, without touching it (for the audit line of a sign-out). */
   authSessionUser(idHash: string): string | undefined { return (this.db.prepare('SELECT user_id FROM auth_sessions WHERE id_hash=?').get(idHash) as { user_id: string } | undefined)?.user_id; }
   deleteAuthSession(idHash: string): void { this.db.prepare('DELETE FROM auth_sessions WHERE id_hash=?').run(idHash); }
+  /** Every browser session of one user (their provider login was unlinked). */
+  deleteUserSessions(userId: string): number { return Number(this.db.prepare('DELETE FROM auth_sessions WHERE user_id=?').run(userId).changes); }
   authSessionCount(): number { return Number((this.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get() as { n: number }).n); }
 
   createApiToken(name: string, hash: string, now: number, o: { expiresAt?: number | null; readOnly?: boolean; hint?: string; userId?: string } = {}): number {

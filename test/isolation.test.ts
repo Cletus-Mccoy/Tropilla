@@ -3,7 +3,7 @@
 // of user A, whichever way B authenticates (an API token or a browser session), and a member cannot reach the hub-wide admin routes.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ import type { AnyStoredEvent } from '../src/core/events.ts';
 import { adminOnly, createHub } from '../src/server/index.ts';
 import { Jobs } from '../src/server/jobs.ts';
 import { Store } from '../src/server/store.ts';
+import { fakeOidc, signIn } from './fake-oidc.ts';
 
 const TOKEN = 'isolation-test-token-0123456789';
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -64,10 +65,17 @@ async function setup(o: { bRole?: 'admin' | 'member' } = {}) {
   store.createApiToken('b-script', sha('tpk_b_token_0123456789'), Date.now(), { userId: B });
   store.createAuthSession(sha('b-session-id-0123456789abcdef'), Date.now(), 86_400_000, 'test', B);
 
-  const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [{ id: 'd', type: 'demo', options: {} }] };
+  // Sign-in with OpenID Connect (docs/AUTH.md stage 3): a local provider, so B can also hold a session that the provider's sign-in opened.
+  const idp = await fakeOidc(), secretFile = join(mkdtempSync(join(tmpdir(), 'hub-iso-')), 'secret'); writeFileSync(secretFile, idp.clientSecret);
+  const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents: [{ id: 'd', type: 'demo', options: {} }],
+    oidc: { issuer: idp.issuer, clientId: idp.clientId, clientSecretFile: secretFile, publicUrl: 'http://hub.test', allowHttp: true } };
   const { server } = await createHub(cfg, { store, token: TOKEN, auto: { tickMs: 60_000 } });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const inv = await fetch(`${base}/api/users/${B}/invite`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: '{}' });
+  idp.next = { sub: 'brother-at-the-provider', email: 'b@example.test', email_verified: true };
+  const bOidcSession = await signIn(base, { invite: new URL((await inv.json()).url).searchParams.get('invite')! });
+  assert.equal(bOidcSession.location, '/', 'fixture: B signed in with the provider');
   const as = (headers: Record<string, string>) => async (method: string, path: string, body?: unknown) => {
     const r = await fetch(base + path, { method, headers: { ...headers, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(method !== 'GET' ? { origin: base } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
     if ((r.headers.get('content-type') ?? '').startsWith('text/event-stream')) { await r.body?.cancel(); return { status: r.status, json: undefined, text: '' }; } // a stream that opened is a leak: report it, do not wait on it
@@ -79,7 +87,8 @@ async function setup(o: { bRole?: 'admin' | 'member' } = {}) {
     asA: as({ authorization: `Bearer ${TOKEN}` }),
     bToken: as({ authorization: 'Bearer tpk_b_token_0123456789' }),
     bCookie: as({ cookie: 'tropilla_session=b-session-id-0123456789abcdef' }),
-    close: () => { llm.close(); server.closeAllConnections(); server.close(); },
+    bOidc: as({ cookie: bOidcSession.cookie }),
+    close: () => { llm.close(); idp.close(); server.closeAllConnections(); server.close(); },
   };
 }
 
@@ -114,13 +123,13 @@ test('migration: everything that predates accounts belongs to the owner, the fir
   assert.equal(again.listUsers().length, 2);
 });
 
-test('the matrix: user B never sees or touches user A, through an API token or a browser session', async () => {
+test('the matrix: user B never sees or touches user A, through an API token, a browser session or a session from the provider sign-in', async () => {
   const h = await setup();
   try {
     // A sees their own things (the fixture is sound).
     assert.ok((await h.asA('GET', '/api/threads')).json.some((t: any) => t.id === 'a1'));
     assert.ok((await h.asA('GET', `/api/search?q=${SECRET}`)).json.hits.length > 0);
-    for (const [how, b] of [['api token', h.bToken], ['session', h.bCookie]] as const) {
+    for (const [how, b] of [['api token', h.bToken], ['session', h.bCookie], ['oidc session', h.bOidc]] as const) {
       const lists = JSON.stringify([
         (await b('GET', '/api/threads')).json, (await b('GET', '/api/projects')).json, (await b('GET', '/api/overview')).json,
         (await b('GET', '/api/activity')).json, (await b('GET', '/api/auto/moves')).json, (await b('GET', '/api/auto/titles')).json,
@@ -153,6 +162,7 @@ test('the matrix: user B never sees or touches user A, through an API token or a
     assert.equal(h.store.listProposals(3, h.A).length, 1, 'A’s proposal is still open');
     assert.equal(h.store.getAutoMove(h.move.id)!.undoneAt, null); assert.equal(h.store.getTitleChange(h.rename.id)!.undoneAt, null);
     assert.equal(h.store.listThreads().filter((t) => t.ownerId === h.B).length, 1, 'B made no chat in A’s project');
+    assert.equal((await h.bOidc('GET', '/api/users')).status, 403, 'the provider sign-in gives B no admin rights');
     assert.ok(!h.llm.seen.some((s) => s.includes(SECRET)), 'no text of A was sent to the LLM');
   } finally { h.close(); }
 });
@@ -212,7 +222,8 @@ test('a member cannot use the hub-wide admin routes; another admin can, but stil
       ['GET', '/api/agents/d/settings'], ['PUT', '/api/agents/d/settings', { options: { a: 1 } }], ['GET', '/api/agents/d/secrets'], ['PUT', '/api/agents/d/secrets/apiKey', { value: 'x' }],
       ['PUT', '/api/agents/d/enabled', { enabled: false }], ['PUT', '/api/agents/d/prefs', { name: 'x' }],
     ];
-    for (const [m, p, body] of admin) assert.equal((await h.bCookie(m, p, body)).status, 403, `${m} ${p}`);
+    for (const [m, p, body] of admin) for (const b of [h.bCookie, h.bOidc]) assert.equal((await b(m, p, body)).status, 403, `${m} ${p}`);
+    for (const [m, p, body] of [['POST', `/api/users/${h.A}/invite`, {}], ['DELETE', `/api/users/${h.A}/identities`], ['PUT', '/api/auth/signup', { mode: 'approval' }]] as const) assert.equal((await h.bOidc(m, p, body)).status, 403, `${m} ${p}: a member cannot hand out or take sign-ins`);
     for (const p of ['/api/agents', '/api/connector-types', '/api/agent-mode', '/api/update', '/api/agents/d/chat-options']) assert.equal((await h.bCookie('GET', p)).status, 200, `GET ${p} is for everyone`);
   } finally { h.close(); }
   const g = await setup({ bRole: 'admin' });
@@ -224,7 +235,7 @@ test('a member cannot use the hub-wide admin routes; another admin can, but stil
 });
 
 test('the admin-only list covers what it should and nothing a member needs', () => {
-  for (const [m, p] of [['GET', '/api/audit'], ['PUT', '/api/update'], ['POST', '/api/agents'], ['DELETE', '/api/agents/x'], ['GET', '/api/agents/x/secrets'], ['DELETE', '/api/agents/x/secrets/apiKey'], ['GET', '/api/agents/x/settings']]) assert.ok(adminOnly(p!, m!), `${m} ${p}`);
+  for (const [m, p] of [['POST', '/api/users/x/invite'], ['DELETE', '/api/users/x/identities'], ['PUT', '/api/auth/signup'], ['GET', '/api/audit'], ['PUT', '/api/update'], ['POST', '/api/agents'], ['DELETE', '/api/agents/x'], ['GET', '/api/agents/x/secrets'], ['DELETE', '/api/agents/x/secrets/apiKey'], ['GET', '/api/agents/x/settings']]) assert.ok(adminOnly(p!, m!), `${m} ${p}`);
   for (const [m, p] of [['GET', '/api/agents'], ['GET', '/api/update'], ['GET', '/api/agents/x/chat-options'], ['POST', '/api/runs'], ['GET', '/api/threads'], ['GET', '/api/connectors/x/check'], ['POST', '/api/tokens']]) assert.ok(!adminOnly(p!, m!), `${m} ${p}`);
 });
 
@@ -235,8 +246,10 @@ test('a disabled user is signed out everywhere: sessions and API tokens stop wor
     h.store.setUserDisabled(h.B, true);
     assert.equal((await h.bToken('GET', '/api/threads')).status, 401);
     assert.equal((await h.bCookie('GET', '/api/threads')).status, 401);
+    assert.equal((await h.bOidc('GET', '/api/threads')).status, 401);
     h.store.setUserDisabled(h.B, false);
     assert.equal((await h.bCookie('GET', '/api/threads')).status, 200);
+    assert.equal((await h.bOidc('GET', '/api/threads')).status, 200);
   } finally { h.close(); }
 });
 

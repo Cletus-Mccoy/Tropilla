@@ -5,7 +5,7 @@
  *   node tools/audit.ts         fail when a dependency that ships in the image (production) has an advisory of severity high or critical,
  *                               and report (never fail on) advisories in development tools
  *
- * The hub has no runtime dependencies, so today the production side is empty and this gate holds the line for the day one is added (the
+ * The production side is the OpenID Connect client (openid-client, jose, oauth4webapi); this gate holds the line for it and anything added later (the
  * auth module). It is built not to flake: when the registry cannot be reached (DNS, timeout, 5xx) it says so loudly and passes, because a CI
  * that goes red on someone else's outage trains people to ignore it. An advisory it did read always counts.
  */

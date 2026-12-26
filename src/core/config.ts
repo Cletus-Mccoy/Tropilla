@@ -38,7 +38,73 @@ export type HubConfig = {
   /** The runner manager that starts one runner per command-line agent (docs/RUNNER.md, "Managed runners"): its address and the env var
    * holding its token (default RUNNER_MANAGER_TOKEN). Absent = every command-line agent uses a runner you start yourself. */
   runnerManager?: { url: string; tokenEnv?: string };
+  /** Sign-in with an OpenID Connect provider (docs/AUTH.md stage 3, docs/OPERATIONS.md "Sign-in with OpenID Connect"). Absent = off. Needs an access token too. */
+  oidc?: OidcConfig;
 };
+
+/** A generic OpenID Connect provider: discovery from the issuer, the authorization code flow with PKCE, state and nonce. */
+export type OidcConfig = {
+  /** The issuer URL; its /.well-known/openid-configuration is read. */
+  issuer: string;
+  clientId: string;
+  /** The client secret: the env var that holds it (default TROPILLA_OIDC_CLIENT_SECRET), or a file that holds it. Never in the config itself. */
+  clientSecretEnv?: string;
+  clientSecretFile?: string;
+  /** The address people open the hub at (https://hub.example.com); the redirect URL is <publicUrl>/api/auth/oidc/callback. */
+  publicUrl: string;
+  /** The button text: "Sign in with <label>" (default: the provider). */
+  label?: string;
+  /** Default ["openid", "profile", "email"]; "openid" is always sent. */
+  scopes?: string[];
+  /** How the client authenticates at the token endpoint (default client_secret_basic; none for a public client, PKCE only). */
+  tokenAuthMethod?: 'client_secret_basic' | 'client_secret_post' | 'none';
+  /** Who may sign in the first time, until an admin changes it: "invite" (only accounts an admin invited, the default) or "approval" (a new member, disabled until an admin enables them). */
+  signup?: 'invite' | 'approval';
+  /** Allow an http:// issuer (a provider on the same machine, tests). Off by default: tokens would cross the network in clear. */
+  allowHttp?: boolean;
+  /** In approval mode, at most this many new accounts wait for an admin at once (default 20); further first sign-ins are refused. */
+  maxPendingSignups?: number;
+};
+
+export const OIDC_SIGNUP_MODES = ['invite', 'approval'] as const;
+
+/** Check the oidc block and normalise it; throws with a message that names the field. */
+export function checkOidcConfig(raw: unknown): OidcConfig {
+  if (!raw || typeof raw !== 'object') throw new Error('oidc must be an object');
+  const o = raw as Record<string, unknown>;
+  const str = (k: string) => (typeof o[k] === 'string' && (o[k] as string).trim() ? (o[k] as string).trim() : undefined);
+  const issuer = str('issuer'), clientId = str('clientId'), publicUrl = str('publicUrl');
+  if (!issuer) throw new Error('oidc.issuer is required (the provider\'s issuer URL)');
+  if (!clientId) throw new Error('oidc.clientId is required');
+  if (!publicUrl) throw new Error('oidc.publicUrl is required (the address people open the hub at)');
+  let iss: URL, pub: URL;
+  try { iss = new URL(issuer); } catch { throw new Error('oidc.issuer is not a URL'); }
+  try { pub = new URL(publicUrl); } catch { throw new Error('oidc.publicUrl is not a URL'); }
+  if (o.allowHttp !== undefined && typeof o.allowHttp !== 'boolean') throw new Error('oidc.allowHttp must be true or false');
+  if (iss.protocol !== 'https:' && !(iss.protocol === 'http:' && o.allowHttp === true)) throw new Error('oidc.issuer must be https:// (set oidc.allowHttp for a provider on plain http)');
+  if (iss.username || iss.password || iss.search || iss.hash) throw new Error('oidc.issuer must not carry a user, a query or a fragment');
+  if (!/^https?:$/.test(pub.protocol) || pub.username || pub.password || pub.search || pub.hash || (pub.pathname !== '/' && pub.pathname !== '')) throw new Error('oidc.publicUrl must be an origin such as https://hub.example.com (no path, query or user)');
+  if (o.scopes !== undefined && !(Array.isArray(o.scopes) && o.scopes.every((x) => typeof x === 'string' && /^[\x21\x23-\x5b\x5d-\x7e]+$/.test(x)))) throw new Error('oidc.scopes must be a list of scope names');
+  if (o.tokenAuthMethod !== undefined && !['client_secret_basic', 'client_secret_post', 'none'].includes(o.tokenAuthMethod as string)) throw new Error('oidc.tokenAuthMethod must be client_secret_basic, client_secret_post or none');
+  if (o.signup !== undefined && !OIDC_SIGNUP_MODES.includes(o.signup as 'invite')) throw new Error('oidc.signup must be invite or approval');
+  if (o.clientSecretEnv !== undefined && (typeof o.clientSecretEnv !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(o.clientSecretEnv))) throw new Error('oidc.clientSecretEnv must be an environment variable name');
+  if (o.clientSecretFile !== undefined && typeof o.clientSecretFile !== 'string') throw new Error('oidc.clientSecretFile must be a path');
+  if (o.clientSecret !== undefined) throw new Error('oidc.clientSecret is not read from the config: put the secret in an environment variable (clientSecretEnv) or a file (clientSecretFile)');
+  if (o.label !== undefined && (typeof o.label !== 'string' || o.label.length > 40)) throw new Error('oidc.label must be at most 40 characters');
+  if (o.maxPendingSignups !== undefined && !(Number.isInteger(o.maxPendingSignups) && (o.maxPendingSignups as number) >= 1 && (o.maxPendingSignups as number) <= 1000)) throw new Error('oidc.maxPendingSignups must be a whole number from 1 to 1000');
+  return {
+    issuer, // compared with the provider's own value after URL normalisation, so a trailing slash does not matter
+    clientId, publicUrl: pub.origin,
+    ...(o.clientSecretEnv ? { clientSecretEnv: o.clientSecretEnv as string } : {}),
+    ...(o.clientSecretFile ? { clientSecretFile: o.clientSecretFile as string } : {}),
+    ...(o.label ? { label: (o.label as string).trim() } : {}),
+    ...(o.scopes ? { scopes: o.scopes as string[] } : {}),
+    ...(o.tokenAuthMethod ? { tokenAuthMethod: o.tokenAuthMethod as OidcConfig['tokenAuthMethod'] } : {}),
+    ...(o.signup ? { signup: o.signup as OidcConfig['signup'] } : {}),
+    ...(o.allowHttp ? { allowHttp: true } : {}),
+    ...(o.maxPendingSignups !== undefined ? { maxPendingSignups: o.maxPendingSignups as number } : {}),
+  };
+}
 
 export type ManagerConfig = {
   enabled?: boolean;
@@ -96,6 +162,13 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
   const proxies = (envVar(env, 'TRUSTED_PROXIES') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   if (proxies.length) cfg.trustedProxies = [...(cfg.trustedProxies ?? []), ...proxies];
   const cdir = envVar(env, 'CONNECTORS_DIR'); if (cdir) cfg.connectorsDir = cdir;
+  // OpenID Connect sign-in from the environment (TROPILLA_OIDC_*): each variable that is set wins over the config file's field.
+  const oidcEnv: Record<string, string | undefined> = {
+    issuer: envVar(env, 'OIDC_ISSUER'), clientId: envVar(env, 'OIDC_CLIENT_ID'), clientSecretFile: envVar(env, 'OIDC_CLIENT_SECRET_FILE'),
+    publicUrl: envVar(env, 'OIDC_PUBLIC_URL') ?? envVar(env, 'PUBLIC_URL'), label: envVar(env, 'OIDC_LABEL'), signup: envVar(env, 'OIDC_SIGNUP'),
+  };
+  const oidcSet = Object.fromEntries(Object.entries(oidcEnv).filter(([, v]) => v !== undefined && v !== ''));
+  if (raw.oidc !== undefined || oidcSet.issuer) cfg.oidc = checkOidcConfig({ ...(raw.oidc ?? {}), ...oidcSet });
   if (cfg.manager && cfg.manager.enabled !== false && (!cfg.manager.baseUrl || !cfg.manager.model)) throw new Error('manager needs baseUrl and model');
   if (cfg.runnerManager !== undefined) {
     const rm = cfg.runnerManager as unknown;

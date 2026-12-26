@@ -15,5 +15,5 @@ test('the project\'s own lockfile passes the gate and docs/THIRD-PARTY.md matche
   assert.ok(deps.length > 0);
   assert.deepEqual(deps.filter((d) => !licenseOk(d.license)), []);
   assert.equal(readFileSync(new URL('../docs/THIRD-PARTY.md', import.meta.url), 'utf8'), report(deps), 'regenerate with `npm run licenses`');
-  assert.deepEqual(deps.filter((d) => !d.dev), [], 'there are no runtime dependencies');
+  assert.deepEqual(deps.filter((d) => !d.dev).map((d) => d.name), ['jose', 'oauth4webapi', 'openid-client'], 'the only production dependency is the OpenID Connect client (and its two dependencies)');
 });

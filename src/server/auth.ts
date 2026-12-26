@@ -162,9 +162,20 @@ export class Auth {
     if (wait) { this.onEvent('login_locked', key, 'login'); return { ok: false, status: 429, retryAfter: wait }; }
     if (!this.isToken(given)) { this.recordFail(key); this.onEvent('login_failed', key); return { ok: false, status: 401 }; }
     this.recordOk(key); this.onEvent('login_ok', key, undefined, this.store.ownerId); // the shared token signs in as the owner
+    return { ok: true, cookie: this.openSession(req, this.store.ownerId) };
+  }
+  /**
+   * A new browser session for a user: the one session mechanism, whichever way they proved who they are (the shared token, or OpenID
+   * Connect). Returns the Set-Cookie value. Only a hash of the session id is stored.
+   */
+  openSession(req: IncomingMessage, userId: string): string {
     const id = randomBytes(32).toString('base64url');
-    this.store.createAuthSession(sha(id), this.now(), SESSION_TTL_MS, String(req.headers['user-agent'] ?? '').slice(0, 120));
-    return { ok: true, cookie: this.cookie(req, id, SESSION_TTL_MS / 1000) };
+    this.store.createAuthSession(sha(id), this.now(), SESSION_TTL_MS, String(req.headers['user-agent'] ?? '').slice(0, 120), userId);
+    return this.cookie(req, id, SESSION_TTL_MS / 1000);
+  }
+  /** Did the browser reach us over HTTPS (directly, or through a proxy that says so)? Cookies are then marked Secure. */
+  isHttps(req: IncomingMessage): boolean {
+    return !!(req.socket as { encrypted?: boolean }).encrypted || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]!.trim() === 'https';
   }
   logout(req: IncomingMessage): string {
     const sid = this.cookieSession(req);
@@ -172,8 +183,7 @@ export class Auth {
     return this.cookie(req, '', 0);
   }
   private cookie(req: IncomingMessage, value: string, maxAge: number): string {
-    const https = (req.socket as { encrypted?: boolean }).encrypted || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]!.trim() === 'https';
-    return `${COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(maxAge)}${https ? '; Secure' : ''}`;
+    return `${COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(maxAge)}${this.isHttps(req) ? '; Secure' : ''}`;
   }
 
   /** A new API token: shown once, stored hashed. */

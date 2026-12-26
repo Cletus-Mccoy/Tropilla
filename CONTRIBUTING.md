@@ -4,7 +4,7 @@ Thanks for helping. This is a small project with a few fixed principles, so a qu
 
 ## Principles
 
-- **Zero runtime dependencies.** Node runs the TypeScript sources directly (no build step, no bundler). A pull request that adds a runtime dependency needs a very good reason.
+- **No runtime dependencies beyond the one we have.** Node runs the TypeScript sources directly (no build step, no bundler). The only production dependency is the audited OpenID Connect client (`openid-client`, for sign-in, imported only when it is configured); a pull request that adds another needs a very good reason.
 - **One container, one static page.** The web UI is a single `web/index.html` with no framework.
 - **Connectors are small files.** Adding an agent means one file in `src/connectors/` (see [docs/WRITING-A-CONNECTOR.md](docs/WRITING-A-CONNECTOR.md)).
 - **Nothing in the code knows how it is deployed.** No hostnames, VPNs, proxies or personal infrastructure in code, docs, defaults or tests.

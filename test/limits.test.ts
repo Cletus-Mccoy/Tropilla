@@ -74,13 +74,13 @@ test('the environment overrides the config for the limits', async () => {
   } finally { delete process.env.TROPILLA_RATE_LIMIT; h.close(); }
 });
 
-test('docs/AUTH.md checklist: every route except the page, health, version and the session endpoints answers 401 without credentials, for every method', async () => {
+test('docs/AUTH.md checklist: every route except the page, health, version and the session endpoints answers 401 without credentials, for every method (the provider sign-in routes too, when no provider is configured)', async () => {
   const h = await hub({ rateLimits: { api: 0 } });
   try {
     const routes = ['/api/activity', '/api/agents', '/api/audit', '/api/auto/moves', '/api/auto/titles', '/api/connectors', '/api/manage/proposals', '/api/manage/suggest-project', '/api/manage/suggest-title', '/api/manage/test',
       '/api/overview', '/api/projects', '/api/runs', '/api/search', '/api/settings', '/api/stats', '/api/stats/settings', '/api/threads', '/api/tokens', '/api/update', '/api/agents/d/prefs', '/api/agents/d/secrets', '/api/agents/d/secrets/apiKey',
       '/api/auto/moves/1/undo', '/api/auto/titles/1/undo', '/api/connectors/d/check', '/api/manage/jobs', '/api/manage/jobs/x', '/api/manage/jobs/x/cancel', '/api/manage/proposals/x/accept', '/api/projects/x', '/api/threads/x', '/api/threads/x/events',
-      '/api/threads/x/cancel', '/api/threads/x/nudge', '/api/threads/x/reset', '/api/threads/x/state', '/api/threads/x/stats', '/api/threads/x/sync', '/api/tokens/1', '/api/users', '/api/users/x', '/api/anything-new'];
+      '/api/threads/x/cancel', '/api/threads/x/nudge', '/api/threads/x/reset', '/api/threads/x/state', '/api/threads/x/stats', '/api/threads/x/sync', '/api/tokens/1', '/api/users', '/api/users/x', '/api/users/x/invite', '/api/users/x/identities', '/api/auth/signup', '/api/auth/oidc/start', '/api/auth/oidc/callback', '/api/anything-new'];
     for (const p of routes) for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
       const r = await h.req(m, p, { auth: false, ...(m === 'GET' ? {} : { body: {} }) }); assert.equal(r.status, 401, `${m} ${p} answered ${r.status} without credentials`);
     }

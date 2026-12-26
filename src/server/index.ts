@@ -29,6 +29,8 @@ import { mergeDeltas, resumeSeq } from './replay.ts';
 import { Store, USER_ROLES, type UserRole, type UserRow } from './store.ts';
 import { runnerManagerClient, type RunnerManagerClient } from './runner-manager-client.ts';
 import { hintOf, redact, SecretStore } from './secrets.ts';
+import { createOidc } from '../auth/oidc.ts';
+import { INVITE_TTL_MS, inviteHash, newInviteCode, oidcRoutes, type SignupMode } from './oidc-routes.ts';
 
 /** Connector options that hold a credential: they can be set from the UI and are then stored encrypted. */
 const AGENT_SECRET_FIELDS = ['apiKey', 'token', 'password', 'username'];
@@ -43,7 +45,7 @@ const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../web');
  */
 export function adminOnly(path: string, method: string): boolean {
   const write = !['GET', 'HEAD', 'OPTIONS'].includes(method);
-  if (['/api/audit', '/api/settings', '/api/manage/test', '/api/stats', '/api/stats/settings', '/api/runners', '/api/connectors', '/api/users'].includes(path) || /^\/api\/users\/[\w-]+$/.test(path)) return true;
+  if (['/api/audit', '/api/settings', '/api/manage/test', '/api/stats', '/api/stats/settings', '/api/runners', '/api/connectors', '/api/users', '/api/auth/signup'].includes(path) || /^\/api\/users\/[\w-]+(?:\/(?:invite|identities))?$/.test(path)) return true;
   if (path === '/api/update' || path === '/api/agents') return write;
   const a = /^\/api\/agents\/[\w-]+(?:\/(secrets(?:\/\w+)?|settings|enabled|prefs))?$/.exec(path);
   return !!a && (write || /^(secrets|settings)/.test(a[1] ?? ''));
@@ -54,6 +56,10 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   if (!token && !isLoopback(cfg.host)) {
     throw new Error(`refusing to bind ${cfg.host} without auth: set tokenEnv in the config (or bind to 127.0.0.1)`);
   }
+  // OpenID Connect sign-in is added on top of the access token, which stays the owner's way in (to invite themselves, and when the provider is down).
+  if (cfg.oidc && !token) throw new Error('oidc needs an access token as well (tokenEnv / TROPILLA_TOKEN): the owner uses it to invite themselves and as the way in when the provider is down');
+  const oidc = cfg.oidc ? await createOidc(cfg.oidc) : undefined;
+  if (oidc) oidc.check().catch((e) => console.warn(`[tropilla] oidc: the provider's metadata could not be read yet (sign-in retries it): ${(e as Error).message}`));
 
   setNetPolicy({ allowPrivate: cfg.allowPrivateUrls ?? envAllowsPrivate(), allowedHosts: cfg.allowedHosts ?? [] });
   // Connector types: a loader per type. Built-in modules are imported only when an agent that is switched on needs them; plugins and
@@ -382,6 +388,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   const auth = new Auth({ token, store, allowedOrigins: cfg.allowedOrigins, trustedProxies: cfg.trustedProxies, onEvent: (kind, ip, detail, user) => store.audit.record(kind, { ip, detail, user }) });
   const maxBody = cfg.maxBodyBytes ?? 1_000_000, maxStreams = cfg.maxStreams ?? 100;
   let streams = 0;
+  /** Who may sign in with the provider the first time: an admin's choice in the page, over the config's default (invite only). */
+  const signupMode = (): SignupMode => { const v = store.getSetting('oidcSignup'); return v === 'invite' || v === 'approval' ? v : cfg.oidc?.signup ?? 'invite'; };
   const baseHeaders = securityHeaders();
   // Per-agent options a user can change (the first slice of "Per-agent options in the UI"): display name and colour now; the record is a plain
   // object per agent id so a default project or a system prompt can join later. Saved in the settings table, over the config's defaults.
@@ -626,6 +634,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     res.setHeader('retry-after', String(r.retryAfter)); json(res, 429, { error: 'too many requests', retryAfter: r.retryAfter }); return true;
   };
 
+  const oidcHandler = oidc ? oidcRoutes({ oidc, auth, store, signup: signupMode, overLimit, originOk: (req) => auth.originOk(req), maxBody: Math.min(maxBody, 8192) }) : undefined;
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url!, 'http://x');
@@ -670,8 +679,9 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
       if (path === '/api/session' && req.method === 'GET') {
         const c = auth.check(req);
-        return json(res, 200, { required: auth.required, authenticated: c.ok });
+        return json(res, 200, { required: auth.required, authenticated: c.ok, ...(oidc ? { oidc: { label: oidc.label } } : {}) }); // unchanged without a provider
       }
+      if (oidcHandler && await oidcHandler(req, res, url)) return;
       // Icons and logos: always revalidated (ETag + no-cache), so a release shows its new icon at once instead of a day later.
       // A 304 costs one small request. Logo and icon images come from web/assets, flat names only (lowercase letters, digits
       // and dashes, .png, .svg or .ico), so no directory traversal is possible; the page needs them before it has a token.
@@ -742,9 +752,47 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
       // Users (card 52), admins only: who has an account, their role, whether they are disabled, and which agents a member may use.
       // An account here has no way to sign in yet; that comes with the sign-in stage of docs/AUTH.md.
-      const userView = (u: UserRow) => ({ ...u, owner: u.id === store.ownerId, agents: u.role === 'admin' ? null : store.agentGrants(u.id) });
+      const userView = (u: UserRow) => ({ ...u, owner: u.id === store.ownerId, agents: u.role === 'admin' ? null : store.agentGrants(u.id), identities: store.userIdentities(u.id) });
       const checkAgents = (v: unknown): string[] | string => (Array.isArray(v) && v.every((x) => typeof x === 'string' && cfg.agents.some((a) => a.id === x)) ? (v as string[]) : 'agents must be a list of agent ids');
-      if (path === '/api/users' && req.method === 'GET') return json(res, 200, { users: store.listUsers().map(userView) });
+      if (path === '/api/users' && req.method === 'GET') return json(res, 200, { users: store.listUsers().map(userView), signup: oidc ? signupMode() : null });
+      // Sign-in with the provider (docs/AUTH.md stage 3): the sign-up policy, invites that bind a provider login to an account, and unlinking.
+      if (path === '/api/auth/signup' && req.method === 'GET') return json(res, 200, { oidc: !!oidc, mode: signupMode() });
+      if (path === '/api/auth/signup' && req.method === 'PUT') {
+        const { mode } = await readBody(req);
+        if (mode !== 'invite' && mode !== 'approval') return json(res, 400, { error: 'mode must be invite or approval' });
+        store.setSetting('oidcSignup', mode);
+        audit('settings_changed', req, who, `sign-up policy (${mode})`);
+        return json(res, 200, { oidc: !!oidc, mode });
+      }
+      const ui = path.match(/^\/api\/users\/([\w-]+)\/(invite|identities)$/);
+      if (ui) {
+        const u = store.getUser(ui[1]!); if (!u) return json(res, 404, { error: 'unknown user' });
+        if (who.via === 'api-token') return json(res, 403, { error: 'an API token cannot manage sign-in' });
+        if (ui[2] === 'invite' && req.method === 'POST') {
+          if (!oidc) return json(res, 400, { error: 'sign-in with an identity provider is not configured (oidc)' });
+          // An invite is the key to an account, so: the owner's account only by the owner (or the access token, which acts as the owner),
+          // another admin's only by the owner, and never for an account that already has a linked login (unlink first: an explicit,
+          // audited step). Otherwise an admin could invite the owner, complete it with a second provider login and read the owner's chats.
+          if ((u.id === store.ownerId || u.role === 'admin') && me !== store.ownerId) return json(res, 403, { error: u.id === store.ownerId ? 'only the owner can invite the owner account' : 'only the owner can invite an admin account', code: 'OWNER_ONLY' });
+          if (store.userIdentities(u.id).length) return json(res, 409, { error: 'this account already has a linked provider login: unlink it first (DELETE /api/users/:id/identities)', code: 'ALREADY_LINKED' });
+          const { email } = await readBody(req);
+          if (email !== undefined && email !== null && !(typeof email === 'string' && /^[^\s@]{1,64}@[^\s@]{1,190}$/.test(email.trim()))) return json(res, 400, { error: 'email must be an e-mail address, or left out' });
+          const code = newInviteCode(), now = Date.now();
+          store.createInvite(u.id, inviteHash(code), now, INVITE_TTL_MS, me, typeof email === 'string' ? email.trim() : undefined);
+          audit('invite_created', req, who, u.id);
+          return json(res, 201, { url: `${oidc.cfg.publicUrl}/api/auth/oidc/start?invite=${code}`, expiresAt: now + INVITE_TTL_MS, emailRequired: typeof email === 'string', note: 'shown once: send it to the person privately; it works once, names the account before it links anything, and links the provider login that completes it to this account' });
+        }
+        if (ui[2] === 'identities' && req.method === 'GET') return json(res, 200, { identities: store.userIdentities(u.id) });
+        if (ui[2] === 'identities' && req.method === 'DELETE') {
+          // An admin unlinks their own login or a member's; the owner's and other admins' only the owner (it also signs them out).
+          if ((u.id === store.ownerId || u.role === 'admin') && u.id !== me && me !== store.ownerId) return json(res, 403, { error: 'only the owner can unlink the login of the owner or another admin', code: 'OWNER_ONLY' });
+          const n = store.unbindIdentities(u.id);
+          // The user's browser sessions end with it (a session opened by the unlinked login must not live on for 30 days); API tokens stay.
+          const ended = n ? store.deleteUserSessions(u.id) : 0;
+          if (n) audit('identity_unlinked', req, who, `${u.id} (${n} login(s), ${ended} session(s) ended)`);
+          return json(res, 200, { removed: n });
+        }
+      }
       if (path === '/api/users' && req.method === 'POST') {
         const b = await readBody(req);
         if (typeof b.name !== 'string' || !b.name.trim() || b.name.trim().length > 60) return json(res, 400, { error: 'name must be 1 to 60 characters' });
@@ -767,9 +815,13 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const agents = b.agents === undefined ? undefined : checkAgents(b.agents);
         if (typeof agents === 'string') return json(res, 400, { error: agents });
         // The owner always stays a working admin, and nobody locks themselves out: there is always someone who can undo a mistake.
+        // Only the owner changes another admin's role: a demoted admin could otherwise be invited by any admin and taken over.
+        if (u.role === 'admin' && b.role !== undefined && b.role !== u.role && u.id !== me && me !== store.ownerId) return json(res, 403, { error: 'only the owner can change an admin\'s role', code: 'OWNER_ONLY' });
         if ((u.id === store.ownerId || u.id === me) && ((b.role !== undefined && b.role !== 'admin') || b.disabled === true)) return json(res, 409, { error: u.id === store.ownerId ? 'the owner stays an admin and cannot be disabled' : 'you cannot demote or disable yourself' });
         if (b.name !== undefined || b.role !== undefined) store.updateUser(u.id, { name: b.name, role: b.role });
         if (b.disabled !== undefined) store.setUserDisabled(u.id, b.disabled);
+        // An open invite was made for the account as it was: a new role or a disabled account voids it.
+        if ((b.role !== undefined && b.role !== u.role) || b.disabled === true) store.deleteUserInvites(u.id);
         if (agents) store.setAgentGrants(u.id, agents);
         audit('user_changed', req, who, `${u.id}: ${['name', 'role', 'disabled', 'agents'].filter((k) => b[k] !== undefined).join(', ')}${b.role ? ` (${b.role})` : ''}${b.disabled !== undefined ? ` (${b.disabled ? 'disabled' : 'enabled'})` : ''}`);
         return json(res, 200, userView(store.getUser(u.id)!));

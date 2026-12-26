@@ -16,7 +16,7 @@ import { readSse } from '../core/sse.ts';
  * is reported as prompt tokens (input plus cache read plus cache creation) and completion tokens, which is what the hub's stats store.
  * The hub resends the conversation every turn (`history-hub`): the Messages API keeps no session.
  *
- * No SDK: the hub has no runtime dependencies, and the streaming protocol is plain server-sent events. Tools that need to run something
+ * No SDK: the hub keeps runtime dependencies to the sign-in client, and the streaming protocol is plain server-sent events. Tools that need to run something
  * (a shell, files) are not part of this connector: the API can only call them on the client, and the hub runs none. What it can show are
  * the tools Anthropic runs for you (web search, with `webSearch: true`). Running Claude Code as an agent with its own tools is the CLI
  * connector of the connector roadmap (docs/CONNECTORS-DESIGN.md), which needs the runner.

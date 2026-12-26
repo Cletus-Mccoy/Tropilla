@@ -2,7 +2,7 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
-## Unreleased
+## 0.19.0
 
 - **A dropped event stream reconnects by itself** (Tropilla#4). A network blip, a proxy timeout or laptop sleep used to end in a "Connection lost" line and nothing new until the chat was reopened, while the run went on. Now a small banner shows *Reconnecting*, the page retries with backoff, and each retry resumes after the last event number it rendered (`?after=`), so nothing is missed or repeated. A stream that ends cleanly counts as a drop too.
 - **Long chats open at once**: replaying a chat joins the per-token deltas of one message, reasoning block or tool call into one event (`src/server/replay.ts`). A Hermes chat with about 10k reasoning tokens went from 12,181 replayed events (3.2 MB) to 806 (0.4 MB); before, the page drew them one by one and the log looked empty for a while. A joined event keeps its first `seq` (search hits and anchors are unchanged) and carries `lastSeq`, which the stream uses as its resume point, so a reconnect never repeats text. The store and the live stream are unchanged: a running reply still streams token by token.

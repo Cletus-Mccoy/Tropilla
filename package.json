@@ -1,6 +1,6 @@
 {
   "name": "tropilla",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "One chat for all your AI agents, with live progress.",
   "private": true,
   "type": "module",

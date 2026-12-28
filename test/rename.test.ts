@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { loadConfig } from '../src/core/config.ts';
+import { fileURLToPath } from 'node:url';
+import { ALIASED_ENV_NAMES, deprecatedEnvWarnings, loadConfig } from '../src/core/config.ts';
 import { DEFAULT_KEY_ENV, DEPRECATED_KEY_ENV, makeManager, managerKey } from '../src/core/manager.ts';
 import { DEPRECATED_ENV_PREFIX, ENV_PREFIX, LEGACY_ENV_PREFIX, PRODUCT_NAME, TAGLINE } from '../src/core/product.ts';
 import { createHub } from '../src/server/index.ts';
@@ -25,6 +27,27 @@ test('TROPILLA_* is the current env prefix, REMUDA_* still works, and AGENT_HUB_
   assert.equal(loadConfig(undefined, { TROPILLA_PORT: '9001', REMUDA_PORT: '9002' }).port, 9001, 'the new name wins over the deprecated one');
   assert.equal(loadConfig(undefined, { AGENT_HUB_PORT: '9003', TROPILLA_PORT: '9001', REMUDA_PORT: '9002' }).port, 9003, 'the oldest name still wins, so running deployments do not change');
   assert.equal(loadConfig(undefined, { REMUDA_HOST: '0.0.0.0' }).host, '0.0.0.0');
+});
+
+test('every REMUDA_* variable the hub reads is named in a warning with its new name, never with its value', () => {
+  const src = readFileSync(new URL('../src/core/config.ts', import.meta.url), 'utf8');
+  const read = new Set([...src.matchAll(/envVar\(env, '([A-Z_]+)'/g)].map((m) => m[1]!));
+  assert.deepEqual([...ALIASED_ENV_NAMES].sort(), [...read, 'MANAGER_KEY'].sort(), 'the list matches what is read');
+  assert.deepEqual(deprecatedEnvWarnings({ TROPILLA_PORT: '9001', AGENT_HUB_HOST: 'x', REMUDA_OF_ANOTHER_PROJECT: 'x', REMUDA_HOST: '' }), []);
+  assert.deepEqual(deprecatedEnvWarnings({ REMUDA_PORT: '9002' }), ['REMUDA_PORT is deprecated and stops working in a later release: rename it to TROPILLA_PORT']);
+  const key = deprecatedEnvWarnings({ REMUDA_MANAGER_KEY: 'the-value' });
+  assert.match(key[0]!, /^REMUDA_MANAGER_KEY .* rename it to TROPILLA_MANAGER_KEY \(also in config\.json/);
+  assert.ok(!key[0]!.includes('the-value'));
+});
+
+test('the hub prints the warning when it starts', async () => {
+  const { REMUDA_TOKEN: _, ...env } = process.env;
+  const p = spawn(process.execPath, [fileURLToPath(new URL('../src/server/index.ts', import.meta.url))], { env: { ...env, REMUDA_PORT: '0', TROPILLA_HOST: '127.0.0.1', TROPILLA_DATA_DIR: ':memory:', TROPILLA_UPDATE_CHECK: 'off' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let err = ''; p.stderr.on('data', (d) => { err += d; });
+  try {
+    await new Promise<void>((ok, no) => { p.stdout.on('data', (d) => { if (/listening on/.test(String(d))) ok(); }); p.on('exit', () => no(new Error(`the hub stopped: ${err}`))); });
+    assert.match(err, /\[tropilla\] REMUDA_PORT is deprecated .* TROPILLA_PORT/);
+  } finally { p.kill(); }
 });
 
 test('the management key: TROPILLA_MANAGER_KEY is the default, REMUDA_MANAGER_KEY keeps working', () => {

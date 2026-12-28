@@ -132,6 +132,17 @@ const DEFAULTS = { host: '127.0.0.1', port: 8787, dataDir: './data', allowedHost
 const envVar = (env: NodeJS.ProcessEnv, name: string): string | undefined =>
   env[`${LEGACY_ENV_PREFIX}_${name}`] ?? env[`${ENV_PREFIX}_${name}`] ?? env[`${DEPRECATED_ENV_PREFIX}_${name}`];
 
+/** The names `envVar` reads, plus the Wrangler's key (src/core/manager.ts). A test keeps this list in step with the calls below. */
+export const ALIASED_ENV_NAMES = ['ALLOWED_ORIGINS', 'CONFIG', 'CONNECTORS_DIR', 'DATA_DIR', 'HOST', 'MANAGER_KEY', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET_FILE', 'OIDC_ISSUER', 'OIDC_LABEL', 'OIDC_PUBLIC_URL', 'OIDC_SIGNUP', 'PORT', 'PUBLIC_URL', 'TOKEN', 'TRUSTED_PROXIES'];
+
+/**
+ * One line per REMUDA_* variable that is set and that the hub reads, printed at start: these names are removed in a later release.
+ * Other REMUDA_* variables are left alone, because other projects use that name too. Names only, never a value.
+ */
+export const deprecatedEnvWarnings = (env: NodeJS.ProcessEnv = process.env): string[] =>
+  ALIASED_ENV_NAMES.filter((n) => env[`${DEPRECATED_ENV_PREFIX}_${n}`]).map((n) =>
+    `${DEPRECATED_ENV_PREFIX}_${n} is deprecated and stops working in a later release: rename it to ${ENV_PREFIX}_${n}${n === 'TOKEN' || n === 'MANAGER_KEY' ? ' (also in config.json, if it is named there)' : ''}`);
+
 /**
  * The access token, resolved the one way login, Bearer and the Security tab all use: the variable named by `tokenEnv` when it is set, otherwise
  * the first set of AGENT_HUB_TOKEN (legacy, wins), TROPILLA_TOKEN and REMUDA_TOKEN (deprecated). A config that names a variable the

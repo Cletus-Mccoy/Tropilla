@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtinLoaders } from '../connectors/loaders.ts';
-import { isLoopback, loadConfig, resolveToken, type HubConfig, type ManagerConfig } from '../core/config.ts';
+import { deprecatedEnvWarnings, isLoopback, loadConfig, resolveToken, type HubConfig, type ManagerConfig } from '../core/config.ts';
 import { CONNECTOR_API_VERSION, loadConnectorDir, type ConfigField, type ConfigSchema, type ConnectorManifest, type LoadFailure } from '../core/connector-api.ts';
 import { checkValue, describeFields, missingRequired, otherOptions, secretNames, type SecretState } from '../core/agent-settings.ts';
 import { BUILTIN_CHAT_SCHEMAS, BUILTIN_SCHEMAS } from '../connectors/schemas.ts';
@@ -1503,6 +1503,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
 
 // CLI entry: node src/server/index.ts [config.json]
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  for (const w of deprecatedEnvWarnings()) console.warn(`[tropilla] ${w}`);
   const cfg = loadConfig(process.argv[2]);
   const { server } = await createHub(cfg);
   server.listen(cfg.port, cfg.host, () => console.log(`${PRODUCT_NAME.toLowerCase()} listening on ${cfg.host}:${cfg.port} (${cfg.agents.length} agents)`));

@@ -21,6 +21,7 @@ A deployment-agnostic web UI for chatting with several AI agents, with per-agent
 - `src/core/` event model, connector interface, config, SSE reader (no I/O policy)
 - `src/connectors/` built-in connectors + registry
 - `src/server/` HTTP server, SQLite store
+- `src/runner/` the optional runner sidecar that starts command-line agents (docs/RUNNER.md)
 - `web/` reference UI (single static page; replaceable, the API is the contract)
 - `tools/capture.ts` records a real agent's stream to JSONL for fixtures
 - `test/` `node --test`, with a mock streaming agent
@@ -28,8 +29,34 @@ A deployment-agnostic web UI for chatting with several AI agents, with per-agent
 
 ## Commands
 
-`npm install`, `npm run typecheck`, `npm test`, `npm start config.json`, `docker build -t tropilla .`
+`npm ci`, `npm run typecheck`, `npm test`, `npm start config.json`, `docker build -t tropilla .`
+
+`npm test` sets its variable in POSIX shell syntax. On Windows without a POSIX shell, set `TROPILLA_ALLOW_PRIVATE_URLS=1` and run `node --test "test/*.test.ts"` yourself. One file: `TROPILLA_ALLOW_PRIVATE_URLS=1 node --test test/hub.test.ts`.
+
+### Browser test
+
+`test/browser.test.ts` starts a hub with the demo agent, loads the page in headless Chrome and runs the steps in `test/e2e/driver.js`. A change to what the page does gets a step there.
+
+- It uses `CHROME_BIN`, or a Chrome or Chromium on the `PATH`. Without one it is **skipped**, so check the output before you call the page tested. `REQUIRE_BROWSER_TEST=1` makes a missing browser a failure.
+- From WSL, Windows Chrome works: `CHROME_BIN="/mnt/c/Program Files/Google/Chrome/Application/chrome.exe" npm test`.
 
 ## Workflow
 
-Small PRs, one concern each. Run typecheck and tests before committing. Stage explicit paths; no `git add -A`. Never commit on a shared branch without the owner asking.
+Work is tracked on a Ticky board; a card has a number. Outside contributors need no card: CONTRIBUTING.md has their flow.
+
+1. **Card.** Take one card and read it in full. Note the branch, the pull request and what is left on it as you go. Someone other than the author checks the result before the card is done.
+2. **Branch** from an up-to-date `main`: `<type>/<card>-<slug>`, such as `fix/50-new-chat-totals`. Never commit on `main`.
+3. **Change.** One concern per pull request, with tests. Add a line under `## Unreleased` at the top of `CHANGELOG.md` (create the heading when it is missing), and update the README or `docs/` for a user-visible change.
+4. **Check.** Run the typecheck and the full tests, browser test included. Stage explicit paths; no `git add -A`. No `--no-verify`.
+5. **Pull request** to `main` on the forge; GitHub is a read-only mirror. Commit messages and the title are `<type>: <what> (card N)`, with a type such as `feat`, `fix`, `docs`, `test`, `ci` or `chore`. No `Signed-off-by` is needed.
+6. **CI** (`.forgejo/workflows/ci.yml`) must be green. Job `ci`: typecheck, licence gate, advisory gate, tests, quick start check, container scan. Job `image`: builds both images and pushes nothing. The browser test and the scan skip themselves when the runner lacks a browser or Docker. CI runs pull request code, so no credentials belong in that file. The mirror runs its own CI (`.github/workflows/ci.yml`), where a missing browser, Docker or scan is a failure.
+7. **Merge** is the owner's call. Our own work is squash-merged; an outside contributor's commits are merged unchanged.
+
+## Releasing
+
+Only when the owner asks.
+
+1. A pull request `chore: release X.Y.Z (card N)`: the version in `package.json` and `package-lock.json` (`npm version X.Y.Z --no-git-tag-version`), and `## Unreleased` in `CHANGELOG.md` renamed to `## X.Y.Z`. Update the image tags in the README.
+2. After the merge, an annotated tag `vX.Y.Z` on that commit of `main`.
+3. The tag starts `.github/workflows/release.yml` on the GitHub mirror. It checks that the tag matches `package.json`, runs the tests, publishes the runner image and then the hub image for amd64 and arm64 (SBOM, provenance, cosign signature), and creates the GitHub release that the in-app update check reads.
+4. Check that both images and the GitHub release exist.

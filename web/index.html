@@ -1097,7 +1097,7 @@ function setView() { // the chat bar and the move-to-project picker follow wheth
   if (!threadId) fab(false); // the card belongs to the button
   drawTarget();
 }
-function clearLog(agent) { $('ctx').hidden = true; ctxMaxShown = 0; $('msgs').replaceChildren(); queued = []; queuePause = null; drawQueue(); dirty.clear(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
+function clearLog(agent) { $('ctx').hidden = true; ctxMaxShown = 0; $('tot').hidden = true; $('totpop').hidden = true; statsFor = null; $('msgs').replaceChildren(); queued = []; queuePause = null; drawQueue(); dirty.clear(); els = { agent: agent ?? $('agent').value }; paused = false; unseen = 0; updateJump(); endRun(); }
 
 function logoPic() { // the wordmark; the light-line variant on dark themes (the page follows prefers-color-scheme)
   const pic = document.createElement('picture'), src = document.createElement('source'), img = new Image();

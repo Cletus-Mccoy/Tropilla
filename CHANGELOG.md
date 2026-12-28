@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- **Fixed: a new chat showed the previous chat's totals** (card 50). After the first message in a new chat, the reply count and tokens in the header were still those of the chat before it, until the first reply was finished. The totals and their popover are now cleared with the page.
+
 ## 0.19.0
 
 - **A dropped event stream reconnects by itself** (Tropilla#4). A network blip, a proxy timeout or laptop sleep used to end in a "Connection lost" line and nothing new until the chat was reopened, while the run went on. Now a small banner shows *Reconnecting*, the page retries with backoff, and each retry resumes after the last event number it rendered (`?after=`), so nothing is missed or repeated. A stream that ends cleanly counts as a drop too.

@@ -328,6 +328,16 @@
       $('useShow').click(); await waitFor('the stats line to return', () => visible(document.querySelector('.turn.agent .gstat')));
       key(document, 'Escape'); await waitFor('Settings to close', () => !visible($('gm')));
     });
+    await step('the header totals belong to the open chat: a new chat starts without the previous chat\'s (card 50)', async () => {
+      await waitFor('the totals of the finished chat', () => !$('tot').hidden && /repl/.test(text($('tot'))));
+      const realFetch = window.fetch; // hold the stats of the new chat back, so only totals left over from the previous one could show
+      window.fetch = (u, o) => (/\/api\/threads\/[^/]+\/stats/.test(String(u)) ? new Promise(() => {}) : realFetch(u, o));
+      try {
+        await newChat('hello');
+        await waitFor('the reply in the new chat', () => document.querySelector('.turn.agent .body') && !visible($('stop')));
+        if (!$('tot').hidden) throw new Error('the new chat shows the totals of the previous one: ' + text($('tot')));
+      } finally { window.fetch = realFetch; }
+    });
     await step('read-through sync is only offered for agents that keep their own session (not the demo agent)', async () => {
       if (!visible($('bar'))) throw new Error('no chat open');
       if (!$('syncbtn').hidden) throw new Error('the Refresh from agent icon shows for an agent that has nothing to read back');

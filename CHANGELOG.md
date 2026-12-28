@@ -7,6 +7,7 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 - **Fixed: the Wrangler lost its key when `REMUDA_MANAGER_KEY` was renamed** (card 44). A hub that had saved the old variable name read only that variable. It now reads `TROPILLA_MANAGER_KEY` as soon as the old one is gone, and Settings shows the new name. Nothing changes while the old variable is still set. A variable that is set but empty no longer counts as a key.
 - **Deprecated: the `REMUDA_*` environment variables** (card 18). They still work, but the hub now logs a warning at start for each one it reads, with the `TROPILLA_*` name to use instead. A later release removes them, so rename yours now.
 - **Fixed: a new chat showed the previous chat's totals** (card 50). After the first message in a new chat, the reply count and tokens in the header were still those of the chat before it, until the first reply was finished. The totals and their popover are now cleared with the page.
+- **Connector cards in Settings start as one line** (card 18): avatar, name, type and whether the agent is reachable, so many agents fit on one screen, and the Add an agent form takes one row. Click a line for the rest: the switch, Check, Settings, the details and the appearance. An open card stays open when the list is redrawn, and a new agent opens by itself. Two redraws at the same moment no longer list every agent twice.
 
 ## 0.19.0
 

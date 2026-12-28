@@ -96,6 +96,7 @@
         $('setbtn').click(); await waitFor('the Settings modal', () => visible($('gm')));
         $('tabConn').click(); await waitFor('the connector card', () => text($('connlist')).includes('Demo agent'));
         const card = [...document.querySelectorAll('#connlist .cn')].find((c) => c.textContent.includes('Demo agent'));
+        card.querySelector('.connline').click();
         [...card.querySelectorAll('.hd button')].find((b) => b.textContent === 'Settings').click();
         await waitFor('the settings form', () => card.querySelector('form.sform .srow'));
         const row = () => [...card.querySelectorAll('form.sform .srow')].find((r) => r.textContent.startsWith('Password'));
@@ -426,6 +427,7 @@
     await step('an agent\'s colour and name can be changed in Settings and show up everywhere; a hard-to-read colour is refused; Reset undoes it', async () => {
       $('setbtn').click(); await waitFor('Settings', () => visible($('gm'))); $('tabConn').click();
       await waitFor('the Appearance row', () => document.querySelector('#connlist .appear .swatch'));
+      if (!cardOpen.size) document.querySelector('#connlist .connline').click();
       const row = document.querySelector('#connlist .appear');
       const purple = row.querySelector('.swatch[aria-label=purple]'); purple.click();
       await waitFor('the colour to be saved', () => agents[0].color === '#7e22ce');
@@ -619,12 +621,28 @@
       key(document, 'Escape');
       await waitFor('the modal to close', () => !visible($('gm')));
     });
+    await step('connector cards start as one line, open on a click and stay open across a redraw', async () => {
+      cardOpen.clear(); connOpen.clear();
+      $('setbtn').click(); await waitFor('the Settings modal', () => visible($('gm'))); $('tabConn').click();
+      const line = () => document.querySelector('#connlist .connline'), body = () => document.querySelector('#connlist .connbody');
+      await waitFor('the reachability on the line', () => line() && /reachable/.test(line().textContent));
+      if (visible(body()) || line().getAttribute('aria-expanded') !== 'false') throw new Error('the card is not collapsed');
+      if (!/Demo agent/.test(line().textContent) || !/demo/.test(line().textContent) || !line().querySelector('.av')) throw new Error('the line lacks the name, type or avatar: ' + line().textContent);
+      if (line().getBoundingClientRect().height > 50) throw new Error('the collapsed card is ' + line().getBoundingClientRect().height + ' px high');
+      line().click(); if (!visible(body()) || line().getAttribute('aria-expanded') !== 'true') throw new Error('a click did not open the card');
+      const old = line(), cards = document.querySelectorAll('#connlist .conn').length; renderConnectors(); await renderConnectors(); await waitFor('the redraw', () => line() && line() !== old);
+      if (document.querySelectorAll('#connlist .conn').length !== cards) throw new Error('two redraws at once list the agents twice');
+      if (!visible(body())) throw new Error('the open card closed on a redraw');
+      line().click(); if (visible(body())) throw new Error('a second click did not close the card');
+      key(document, 'Escape'); await waitFor('the modal to close', () => !visible($('gm')));
+    });
     await step('edits a connector from its settings form: save, refusal, reset', async () => {
       $('setbtn').click();
       await waitFor('the Settings modal', () => visible($('gm')));
       $('tabConn').click();
       await waitFor('the demo connector card', () => text($('connlist')).includes('Demo agent'));
       const card = [...document.querySelectorAll('#connlist .cn')].find((c) => c.textContent.includes('Demo agent'));
+      if (card.querySelector('.connline').getAttribute('aria-expanded') !== 'true') card.querySelector('.connline').click();
       const toggle = [...card.querySelectorAll('.hd button')].find((b) => b.textContent === 'Settings');
       toggle.click();
       await waitFor('the settings form', () => card.querySelector('form.sform .srow input[type=number]'));

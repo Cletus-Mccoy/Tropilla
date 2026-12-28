@@ -36,5 +36,5 @@ test('managed mode: an Add an agent form (id, name, connector, each labelled) an
   assert.match(box, /l\.htmlFor = id/, 'every input has a label');
   assert.match(box, /api\('\/api\/agents', \{ method: 'POST'/);
   assert.match(box, /err\.setAttribute\('role', 'alert'\)/);
-  assert.match(box, /connOpen\.add\(j\.id\)/, 'the new agent opens its settings form, where its settings are filled in');
+  assert.match(box, /cardOpen\.add\(j\.id\); connOpen\.add\(j\.id\)/, 'the new agent opens its settings form, where its settings are filled in');
 });

@@ -250,6 +250,7 @@
   .cn.conn { padding:0; margin:0 0 6px; } .cn .connline { width:100%; display:grid; grid-template-columns:28px minmax(0,1.2fr) minmax(0,.8fr) minmax(0,1.4fr) 16px; gap:12px; align-items:center; padding:8px 14px; border:0; border-radius:inherit; background:none; color:inherit; font:inherit; text-align:center; cursor:pointer; }
   .cn .connline:hover { background:color-mix(in srgb, var(--acc) 7%, transparent); } .connline > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .connline .cname { font-size:15px; font-weight:600; } .connline .sub { font-weight:400; } .connline .badge { justify-self:center; max-width:100%; font-weight:400; }
   .connline .chev { color:var(--mut); transition:transform .15s; } .connline[aria-expanded=true] .chev { transform:rotate(180deg); } .connbody { padding:12px 16px 16px; border-top:1px solid var(--line); } .connbody[hidden] { display:none; }
+  .setupbody { display:block; text-align:center; } .setupbody ol, .setupbody ul { text-align:left; } .setupbody li { margin:.5em 0; } .setupbody h3 { margin:18px 0 6px; } .setupbody pre { text-align:left; } .howto { white-space:nowrap; } .conn .chips { align-items:center; } .cn > .howto { display:block; margin:8px auto 0; } .cn > .howto[hidden] { display:none; }
   .addform { display:grid; grid-template-rows:auto auto; grid-auto-flow:column; grid-template-columns:1fr 1fr 1.4fr auto; gap:4px 10px; margin-top:8px; text-align:center; } .addform > button { grid-row:2; } @media (max-width:760px) { .addform { display:block; } }
   .cn h3 { margin:0; font-size:16px; } .sub { color:var(--mut); font-size:13px; }
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 10px; } .chip { border:1px solid var(--line); border-radius:999px; padding:1px 10px; font-size:12px; color:var(--mut); background:var(--bg); }
@@ -480,6 +481,12 @@
       </div>
     </div>
     <div class="verline" id="verline"><span id="vertx"></span><span id="verupd" hidden></span><span class="sp"></span></div>
+  </div>
+</div>
+<div id="setupm" class="ov" hidden>
+  <div class="sbox mbox wide" role="dialog" aria-modal="true" aria-labelledby="setupttl">
+    <div class="mh"><strong id="setupttl"></strong><button id="setupclose" class="ghost mini" aria-label="Close setup help">✕</button></div>
+    <div class="mbody setupbody md" id="setupbody" tabindex="0" role="region" aria-labelledby="setupttl"></div>
   </div>
 </div>
 <div id="subm" class="ov" hidden>
@@ -2019,6 +2026,21 @@ function appearance(c, onSaved) {
   row.append(first, name, sw, hex, reset, msg); draw(); return row;
 }
 
+/** "How to set this up": the connector's own text (src/connectors/setup/, or a plugin's SETUP.md), over Settings. Closing it gives the focus back. */
+let setupFrom = null;
+async function openSetup(type, from) {
+  setupFrom = from; $('setupttl').textContent = 'How to set this up'; $('setupbody').replaceChildren(el('div', 'sub', 'Loading…')); $('setupm').hidden = false; $('setupclose').focus();
+  const r = await api(`/api/connector-types/${encodeURIComponent(type)}/setup`).catch(() => undefined), j = await r?.json().catch(() => ({}));
+  if (setupFrom !== from) return; // closed, or opened for another connector meanwhile
+  if (!r?.ok) return $('setupbody').replaceChildren(el('div', 'err', j?.error || 'Could not load the help'));
+  $('setupttl').textContent = `How to set this up: ${j.name}`; $('setupbody').innerHTML = markdown(j.markdown); $('setupbody').scrollTop = 0;
+}
+function closeSetup() { $('setupm').hidden = true; setupFrom?.focus(); setupFrom = null; }
+$('setupclose').onclick = closeSetup;
+$('setupm').onmousedown = (e) => { if (e.target === $('setupm')) closeSetup(); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('setupm').hidden) { e.preventDefault(); e.stopImmediatePropagation(); closeSetup(); } }, true);
+const howTo = (type) => { const b = el('button', 'ghost mini howto', 'How to set this up'); b.type = 'button'; b.setAttribute('aria-haspopup', 'dialog'); b.onclick = () => openSetup(typeof type === 'function' ? type() : type, b); return b; };
+
 /** Which connector cards are open (the rest show one line), and which have their settings form open, so a redraw keeps them that way. */
 const cardOpen = new Set(), connOpen = new Set();
 /**
@@ -2188,6 +2210,7 @@ async function renderConnectors() {
       kv.append(ap);
     };
     fillKv(c);
+    if (types.types?.some((t) => t.id === c.type && t.setup)) chips.append(howTo(c.type));
     const panel = el('div'); card.append(hd, chips, kv, panel); list.append(box);
     if (c.state === 'error') { const e = el('div', 'err', `Not available: ${c.error || 'unknown error'}`); e.setAttribute('role', 'alert'); card.insertBefore(e, chips); }
     if (mode === 'managed') { // two steps, inline, no browser dialog; the chats stay
@@ -2220,7 +2243,8 @@ function addAgentBox(types) {
   const nameIn = field('Name', el('input')); nameIn.autocomplete = 'off';
   const typeIn = field('Connector', el('select')); typeIn.append(...types.map((t) => new Option(t.name || t.id, t.id)));
   const go = el('button', '', 'Add'); go.type = 'submit'; form.append(go);
-  const err = el('div', 'err'); err.setAttribute('role', 'alert'); box.append(err);
+  const help = howTo(() => typeIn.value), show = () => { help.hidden = !types.find((t) => t.id === typeIn.value)?.setup; }; typeIn.onchange = show; show(); // read it before adding the agent
+  const err = el('div', 'err'); err.setAttribute('role', 'alert'); box.append(help, err);
   form.onsubmit = async (e) => {
     e.preventDefault(); err.textContent = ''; go.disabled = true;
     const r = await api('/api/agents', { method: 'POST', body: JSON.stringify({ id: idIn.value.trim(), name: nameIn.value.trim() || undefined, type: typeIn.value }) });

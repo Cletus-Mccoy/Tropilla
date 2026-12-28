@@ -126,7 +126,7 @@ test('the server reaches connector code only through the lazy loaders, which lis
   const dir = join(process.cwd(), 'src/server');
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts'))) {
     const src = readFileSync(join(dir, f), 'utf8');
-    for (const m of src.matchAll(/from '\.\.\/connectors\/([\w.-]+)'/g)) assert.ok(['loaders.ts', 'schemas.ts'].includes(m[1]!), `${f} imports ../connectors/${m[1]}`);
+    for (const m of src.matchAll(/from '\.\.\/connectors\/([\w.-]+)'/g)) assert.ok(['loaders.ts', 'schemas.ts', 'setup.ts' /* texts, no connector code */].includes(m[1]!), `${f} imports ../connectors/${m[1]}`);
   }
 });
 

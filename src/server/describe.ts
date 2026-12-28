@@ -106,10 +106,10 @@ export function describeAgent(a: AgentConfig, loaded: Record<string, ConnectorMa
 
 /** Reachability only: any HTTP answer (even 401 or 404) means the host and port are up. */
 export async function checkAgent(a: AgentConfig): Promise<{ ok: boolean; status?: number; ms: number; error?: string }> {
-  // A WebSocket connector (OpenClaw with options.url) has no baseUrl: check its gateway address over plain HTTP, where any answer
+  // A connector with a `url` instead of a baseUrl (OpenClaw's WebSocket gateway, an out-of-tree one): check that address over plain HTTP, where any answer
   // (even 426 Upgrade Required or 404) means the gateway is up. This is independent of the gateway's own model credentials.
   const target = safeUrl(a.options?.baseUrl ?? (a.type === 'claude' ? 'https://api.anthropic.com' : undefined))
-    ?? (a.type === 'openclaw' ? safeUrl(a.options?.url)?.replace(/^ws(s?):/, 'http$1:') : undefined)
+    ?? safeUrl(a.options?.url)?.replace(/^ws(s?):/, 'http$1:')
     ?? (a.type === 'cli' && safeUrl(a.options?.runnerUrl) ? `${safeUrl(a.options?.runnerUrl)}/healthz` : undefined); // the runner's own health address
   const started = Date.now();
   if (a.type === 'demo') return { ok: true, ms: 0 }; // runs inside the hub

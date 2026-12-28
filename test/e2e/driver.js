@@ -633,6 +633,10 @@
       const old = line(), cards = document.querySelectorAll('#connlist .conn').length; renderConnectors(); await renderConnectors(); await waitFor('the redraw', () => line() && line() !== old);
       if (document.querySelectorAll('#connlist .conn').length !== cards) throw new Error('two redraws at once list the agents twice');
       if (!visible(body())) throw new Error('the open card closed on a redraw');
+      const how = [...body().querySelectorAll('button')].find((b) => b.textContent === 'How to set this up');
+      how.click(); await waitFor('the setup help', () => visible($('setupm')) && /nothing to set up/.test($('setupbody').textContent) && $('setupbody').querySelector('code'));
+      key(document, 'Escape'); if (visible($('setupm')) || !visible($('gm'))) throw new Error('Escape must close the help and leave Settings open');
+      if (document.activeElement !== how) throw new Error('the focus did not go back to the button');
       line().click(); if (visible(body())) throw new Error('a second click did not close the card');
       key(document, 'Escape'); await waitFor('the modal to close', () => !visible($('gm')));
     });

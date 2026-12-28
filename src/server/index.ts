@@ -15,6 +15,7 @@ import { AgentBusyError, type AgentConfig, type Connector, type ConnectorFactory
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
 import { makeManager, allowedKeyEnvs, currentKeyEnv, sameOrigin, managerKey, type Manager } from '../core/manager.ts';
 import { DEFAULT_RETENTION_DAYS } from './stats.ts';
+import { builtinSetup, pluginSetup, withHubNotes } from '../connectors/setup.ts';
 import { BUILTIN_CAPABILITIES, CONNECTOR_INFO, checkAgent, describeAgent } from './describe.ts';
 import { PRODUCT_NAME } from '../core/product.ts';
 import { AutoOrganizer, type AutoOptions } from './auto-organize.ts';
@@ -78,11 +79,12 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   }
   // Connectors from a directory (connector.json + module): a broken one is reported in Settings → Connectors and skipped, never fatal.
   const loadedManifests: Record<string, ConnectorManifest> = {};
+  const pluginDirs: Record<string, string> = {}; // where a loaded connector lives, for its SETUP.md
   let connectorFailures: LoadFailure[] = [];
   if (cfg.connectorsDir) {
     const r = await loadConnectorDir(cfg.connectorsDir, { dataDir: cfg.dataDir, reserved: Object.keys(loaders) });
     for (const [k, f] of Object.entries(r.factories)) loaders[k] = async () => f;
-    for (const l of r.loaded) loadedManifests[l.manifest.id] = l.manifest;
+    for (const l of r.loaded) { loadedManifests[l.manifest.id] = l.manifest; pluginDirs[l.manifest.id] = l.dir; }
     connectorFailures = r.failures;
     for (const l of r.loaded) console.log(`[tropilla] connector ${l.manifest.id} ${l.manifest.version} loaded from ${l.dir}`);
     for (const f of r.failures) console.warn(`[tropilla] connector at ${f.dir} not loaded: ${f.error}`);
@@ -146,7 +148,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
   // Managed runners (docs/RUNNER-MANAGER-DESIGN.md): the runner manager starts an agent's own runner when the agent is switched on and
   // removes it when it is switched off. The hub only asks; it never touches Docker.
   const runnerMgr: RunnerManagerClient | undefined = opts.runnerManager ?? (cfg.runnerManager?.url ? runnerManagerClient(cfg.runnerManager) : undefined);
-  const runnerHosts = new Set<string>();
+  const runnerHosts = new Set<string>(), managedUrls = new Map<string, string>(); // agent id -> its managed runner's address, for the check
   /** The agent uses a managed runner: `runner: "managed"`, or a command-line agent with no runner address of its own while the hub has a manager. */
   const usesManagedRunner = (a: AgentConfig): boolean => {
     const o = agentOptions(a).options;
@@ -161,6 +163,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const r = await runnerMgr.ensure(a.id, preset, !stored); // no stored token: ask for a new runner, so the hub knows its token
     if (r.token) secrets.set(key, r.token);
     const runnerToken = r.token ?? stored;
+    managedUrls.set(a.id, r.url);
     if (!runnerToken) throw new Error('the runner manager kept a runner the hub has no token for');
     try { const h = new URL(r.url).hostname; if (!runnerHosts.has(h)) { runnerHosts.add(h); setNetPolicy({ allowedHosts: [...(cfg.allowedHosts ?? []), ...runnerHosts] }); } } catch { /* ensure() checked the address */ }
     const { runnerTokenEnv: _env, ...rest } = a.options;
@@ -1296,11 +1299,17 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (req.method === 'GET' && path === '/api/connector-types') return json(res, 200, {
         apiVersion: CONNECTOR_API_VERSION,
         types: [
-          ...Object.keys(BUILTIN_CAPABILITIES).map((id) => ({ id, name: CONNECTOR_INFO[id]?.label ?? id, builtin: true, capabilities: BUILTIN_CAPABILITIES[id], ...(BUILTIN_SCHEMAS[id] ? { config: BUILTIN_SCHEMAS[id] } : {}), ...(BUILTIN_CHAT_SCHEMAS[id] ? { chatConfig: BUILTIN_CHAT_SCHEMAS[id] } : {}) })),
-          ...Object.values(loadedManifests).map((m) => ({ id: m.id, name: m.name, version: m.version, builtin: false, capabilities: m.capabilities, ...(m.config ? { config: m.config } : {}), ...(m.chatConfig ? { chatConfig: m.chatConfig } : {}) })),
+          ...Object.keys(BUILTIN_CAPABILITIES).map((id) => ({ id, name: CONNECTOR_INFO[id]?.label ?? id, builtin: true, setup: !!builtinSetup(id), capabilities: BUILTIN_CAPABILITIES[id], ...(BUILTIN_SCHEMAS[id] ? { config: BUILTIN_SCHEMAS[id] } : {}), ...(BUILTIN_CHAT_SCHEMAS[id] ? { chatConfig: BUILTIN_CHAT_SCHEMAS[id] } : {}) })),
+          ...Object.values(loadedManifests).map((m) => ({ id: m.id, name: m.name, version: m.version, builtin: false, ...(pluginSetup(pluginDirs[m.id]!) ? { setup: true } : {}), capabilities: m.capabilities, ...(m.config ? { config: m.config } : {}), ...(m.chatConfig ? { chatConfig: m.chatConfig } : {}) })),
         ],
         failures: connectorFailures.map((f) => ({ id: f.id, dir: f.dir.split(/[\\/]/).slice(-1)[0], error: f.error })), // the folder name, not the path
       });
+      const how = path.match(/^\/api\/connector-types\/([\w-]+)\/setup$/); // "How to set this up" (src/connectors/setup.ts)
+      if (req.method === 'GET' && how) {
+        const id = how[1]!, m = Object.hasOwn(loadedManifests, id) ? loadedManifests[id] : undefined, text = m ? pluginSetup(pluginDirs[id]!) : builtinSetup(id);
+        if (!text) return json(res, 404, { error: 'this connector has no setup help' });
+        return json(res, 200, { id, name: m?.name ?? CONNECTOR_INFO[id]?.label ?? id, markdown: withHubNotes(text, m ? m.config : BUILTIN_SCHEMAS[id]) });
+      }
       if (req.method === 'GET' && path === '/api/runners') { // the managed runners and their state, from the runner manager (Settings shows them on the agent cards)
         if (!runnerMgr) return json(res, 200, { managed: false, runners: [] });
         try { return json(res, 200, { managed: true, runners: (await runnerMgr.list()).map((r) => ({ agentId: r.agentId, preset: r.preset, image: r.image, state: r.state })) }); }
@@ -1312,7 +1321,8 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
         const agent = cfg.agents.find((a) => a.id === chk[1]);
         if (!agent) return json(res, 404, { error: 'unknown agent' });
         if (!canUse(agent.id)) return notAllowed();
-        const result = await checkAgent(agent);
+        const eff = agentOptions(agent), runner = usesManagedRunner(agent) ? managedUrls.get(agent.id) : undefined; // the options in force: an agent added on the page has none in the config file
+        const result = await checkAgent(runner ? { ...eff, options: { ...eff.options, runnerUrl: runner } } : eff);
         const was = reachSeen.get(agent.id), now = !!(result as { ok?: boolean }).ok; reachSeen.set(agent.id, now);
         if (was !== undefined && was !== now) { try { store.stats.recordActivity(now ? 'agent_recovered' : 'agent_unreachable', agent.id, null, now ? '' : String((result as { error?: string }).error ?? '').replace(/https?:\/\/\S+/g, 'url').slice(0, 80)); } catch { /* bookkeeping only */ } }
         return json(res, 200, result);

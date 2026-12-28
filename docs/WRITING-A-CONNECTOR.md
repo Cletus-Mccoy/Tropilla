@@ -11,6 +11,7 @@ connectors/            # TROPILLA_CONNECTORS_DIR=/connectors  (or "connectorsDir
   my-agent/
     connector.json
     index.mjs
+    SETUP.md           # optional: the help behind "How to set this up"
 ```
 
 In Docker, mount it read-only: `- ./connectors:/connectors:ro` and set `TROPILLA_CONNECTORS_DIR=/connectors`. Every subfolder with a `connector.json` is one connector; a folder without one is ignored (a shared helper folder, for example). A connector that cannot load is listed with the reason under **Settings → Connectors → Connectors that did not load**, and the others carry on: a broken connector is never fatal. An agent in the config that uses a type that did not load is put in an error state, shown with the reason in Settings, and the other agents keep working (since 0.16.0; before that it stopped the start).
@@ -91,6 +92,12 @@ export default {
 ### The Settings form comes from your schema
 
 Settings → Connectors → *Settings* draws one control per field of the `config` schema, so a connector with a schema needs no UI code: `x-label` and `x-help` become the label and the help text, `enum` becomes a choice, `default` the placeholder and the value shown when nothing is set, `required` the asterisk and a refusal to save an empty value. A field with `x-secret` is a **credential** and is write-only: the form shows whether it is set and where from, never the value; the value you type goes to the encrypted store and your connector reads it with `ctx.secret(name)`. A credential can have any name (`accessKey`, `token`), as long as the schema declares it `x-secret`. Edits to the other fields are saved as an overlay on `config.json` (which the hub never rewrites) and the connector is created again with the new `ctx.options`: **throw from `create` with a plain sentence when an option combination is not supported** and the form shows it and keeps the old settings. Options your schema does not list stay in `config.json`.
+
+### Setup help: `SETUP.md`
+
+Put a `SETUP.md` next to `connector.json` and the page shows it behind *How to set this up*, on the agent's card and next to *Add an agent*. Write the steps from zero to a working Check: what to switch on at the agent's end, then which settings to fill in, by their `x-label`. The built-in ones are in `src/connectors/setup/`. The page's markdown is small: one line per list item or paragraph, headings up to `###`, code blocks at the left margin, `https` links. At most 40 kB. With a setting whose name ends in `url`, the hub adds its own notes on private addresses and proxies. An older hub ignores the file.
+
+**Check** asks the address in `baseUrl` or `url` for any HTTP answer; it does not test the credentials.
 
 ### Options per chat
 

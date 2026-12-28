@@ -36,6 +36,39 @@ test('the management key: TROPILLA_MANAGER_KEY is the default, REMUDA_MANAGER_KE
   assert.equal(managerKey(undefined, { REMUDA_MANAGER_KEY: 'old' }), 'old', 'nothing named: the defaults are tried');
   assert.equal(managerKey('MY_OWN_KEY', { REMUDA_MANAGER_KEY: 'old' }), undefined, 'a differently named variable never borrows another key');
   assert.equal(managerKey('TROPILLA_MANAGER_KEY', {}), undefined);
+  assert.equal(managerKey('REMUDA_MANAGER_KEY', { TROPILLA_MANAGER_KEY: 'new' }), 'new', 'a saved old name reads the renamed variable');
+  assert.equal(managerKey('REMUDA_MANAGER_KEY', { REMUDA_MANAGER_KEY: 'old', TROPILLA_MANAGER_KEY: 'new' }), 'old', 'while the old variable is set, a hub that names it does not change');
+  assert.equal(managerKey('TROPILLA_MANAGER_KEY', { TROPILLA_MANAGER_KEY: '', REMUDA_MANAGER_KEY: 'old' }), 'old', 'an empty variable is not a key');
+  assert.equal(managerKey('REMUDA_MANAGER_KEY', { REMUDA_MANAGER_KEY: '', TROPILLA_MANAGER_KEY: 'new' }), 'new');
+});
+
+test('a hub whose database names REMUDA_MANAGER_KEY keeps its Wrangler before and after the variable is renamed', async () => {
+  const seen: (string | undefined)[] = [];
+  const llm = createServer((req, res) => { seen.push(req.headers.authorization); req.resume(); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ model: 'm', choices: [{ message: { content: 'ok' } }] })); });
+  await new Promise<void>((r) => llm.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${(llm.address() as { port: number }).port}/v1`;
+  const names = ['REMUDA_MANAGER_KEY', 'TROPILLA_MANAGER_KEY'] as const, saved = names.map((n) => process.env[n]);
+  try {
+    for (const set of names) {
+      for (const n of names) delete process.env[n];
+      process.env[set] = `value-of-${set}`;
+      const store = new Store(':memory:');
+      store.setSetting('manager', JSON.stringify({ enabled: true, baseUrl, model: 'm', apiKeyEnv: 'REMUDA_MANAGER_KEY' }));
+      const { server } = await createHub({ host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], updateCheck: false, agents: [] }, { store });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      try {
+        const { manager } = (await (await fetch(`${base}/api/settings`)).json()) as { manager: { keySet: boolean; apiKeyEnv: string } };
+        assert.deepEqual([manager.keySet, manager.apiKeyEnv], [true, set], 'the page names the variable that is really read');
+        const t = await fetch(`${base}/api/manage/test`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+        assert.equal(t.status, 200);
+        assert.equal(seen.at(-1), `Bearer value-of-${set}`);
+      } finally { server.closeAllConnections(); server.close(); }
+    }
+  } finally {
+    names.forEach((n, i) => { if (saved[i] === undefined) delete process.env[n]; else process.env[n] = saved[i]; });
+    llm.closeAllConnections(); llm.close();
+  }
 });
 
 test('a request to the management LLM carries the key from the deprecated variable, and the settings view reports it as set', async () => {

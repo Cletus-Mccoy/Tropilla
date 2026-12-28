@@ -111,12 +111,20 @@ export const DEFAULT_KEY_ENV = 'TROPILLA_MANAGER_KEY';
 export const DEPRECATED_KEY_ENV = 'REMUDA_MANAGER_KEY';
 
 /**
+ * The variable a configured name stands for. The previous default counts only while that variable is set: a hub that saved the old name
+ * and then renamed the variable reads the new one, and shows (and next saves) the new name.
+ */
+export const currentKeyEnv = (name: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined =>
+  (name === DEPRECATED_KEY_ENV && !env[DEPRECATED_KEY_ENV] ? DEFAULT_KEY_ENV : name);
+
+/**
  * The key for a configured variable name. TROPILLA_MANAGER_KEY is the default; when it is named (or nothing is named) and only the
- * deprecated REMUDA_MANAGER_KEY is set, that one is used, so a deployment that has not renamed its variable keeps working.
+ * deprecated REMUDA_MANAGER_KEY is set, that one is used, so a deployment that has not renamed its variable keeps working. The other way
+ * round works too (`currentKeyEnv`). An empty variable counts as not set: compose files pass one for a variable that is missing.
  */
 export function managerKey(name: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (!name) return env[DEFAULT_KEY_ENV] ?? env[DEPRECATED_KEY_ENV] ?? undefined;
-  return env[name] ?? (name === DEFAULT_KEY_ENV ? env[DEPRECATED_KEY_ENV] : undefined);
+  const n = currentKeyEnv(name, env) || DEFAULT_KEY_ENV;
+  return env[n] || (n === DEFAULT_KEY_ENV ? env[DEPRECATED_KEY_ENV] : undefined) || undefined;
 }
 
 /**

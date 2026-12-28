@@ -85,7 +85,8 @@ test('settings: PUT validates, saves, takes effect at once, and reports whether 
     const { auto: _stats, ...view } = ok.json.manager; // the worker's counters are checked in auto-organize.test.ts
     assert.deepEqual(view, { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TROPILLA_MANAGER_KEY', maxChars: 250, keySet: true, keyHint: null, keySource: 'env', ready: true, source: 'saved', autoOrganize: false, autoTitle: false, autoThreshold: 90, dailyTokenCap: 0, capReached: false, tokensToday: 0 });
     assert.ok(!JSON.stringify(ok.json).includes('sekret-777'), 'the key never leaves the hub');
-    const unset = await h.call('PUT', '/api/settings', { manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'REMUDA_MANAGER_KEY' } });
+    delete process.env.TROPILLA_MANAGER_KEY;
+    const unset = await h.call('PUT', '/api/settings', { manager: { enabled: true, baseUrl: llm.baseUrl, model: 'small', apiKeyEnv: 'TROPILLA_MANAGER_KEY' } });
     assert.equal(unset.json.manager.keySet, false);
     const reset = await h.call('PUT', '/api/settings', { manager: null });
     assert.equal(reset.json.manager.source, 'none');

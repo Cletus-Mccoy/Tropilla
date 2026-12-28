@@ -4,6 +4,7 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 
 ## Unreleased
 
+- **Fixed: the Wrangler lost its key when `REMUDA_MANAGER_KEY` was renamed** (card 44). A hub that had saved the old variable name read only that variable. It now reads `TROPILLA_MANAGER_KEY` as soon as the old one is gone, and Settings shows the new name. Nothing changes while the old variable is still set. A variable that is set but empty no longer counts as a key.
 - **Fixed: a new chat showed the previous chat's totals** (card 50). After the first message in a new chat, the reply count and tokens in the header were still those of the chat before it, until the first reply was finished. The totals and their popover are now cleared with the page.
 
 ## 0.19.0

@@ -13,7 +13,7 @@ import { checkValue, describeFields, missingRequired, otherOptions, secretNames,
 import { BUILTIN_CHAT_SCHEMAS, BUILTIN_SCHEMAS } from '../connectors/schemas.ts';
 import { AgentBusyError, type AgentConfig, type Connector, type ConnectorFactory } from '../core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../core/events.ts';
-import { makeManager, allowedKeyEnvs, sameOrigin, managerKey, type Manager } from '../core/manager.ts';
+import { makeManager, allowedKeyEnvs, currentKeyEnv, sameOrigin, managerKey, type Manager } from '../core/manager.ts';
 import { DEFAULT_RETENTION_DAYS } from './stats.ts';
 import { BUILTIN_CAPABILITIES, CONNECTOR_INFO, checkAgent, describeAgent } from './describe.ts';
 import { PRODUCT_NAME } from '../core/product.ts';
@@ -296,6 +296,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
     const e = { baseUrl: '', model: '', ...cfg.manager, ...saved, ...(stored ? { apiKey: stored } : {}) };
     // A name saved before the restriction (or edited into the database) is not read: the default applies.
     if (e.apiKeyEnv && !allowedKeyEnvs(cfg.manager?.apiKeyEnv).includes(e.apiKeyEnv)) e.apiKeyEnv = cfg.manager?.apiKeyEnv ?? '';
+    if (e.apiKeyEnv) e.apiKeyEnv = currentKeyEnv(e.apiKeyEnv)!; // a saved old name whose variable is gone means the current one
     return e;
   };
   let manager: Manager | undefined;

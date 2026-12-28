@@ -141,15 +141,17 @@ test('the manifest side: the connector declares what it does, has a schema with 
   assert.deepEqual((s.properties.preset as any).enum, ['codex', 'qwen-code', 'opencode', 'claude-code']);
 });
 
-test('the connector conforms against the real runner: three agents\' captured streams, agent errors that print the key, a dead gateway, a refused token, a stuck agent cancelled', async () => {
+test('the connector conforms against the real runner: four agents\' captured streams, agent errors that print the key, a dead gateway, a refused token, a stuck agent cancelled', async () => {
   const gatewayKey = canary('gateway'), token = 'runner-token-0123456789abcdef', wrongToken = canary('wrongtoken');
   const rn = await startRunner({ idleSeconds: 20 });
+  const alone = await startRunner({ idleSeconds: 20, presets: ['claude-code'], commands: { 'claude-code': rn.cfg.commands.codex! } }); // claude-code never shares a runner (EXCLUSIVE_PRESETS)
   const mk = (o: Record<string, unknown> = {}) => make({ runnerUrl: rn.url, runnerToken: token, apiKey: gatewayKey, ...o });
   const at = (preset: string, message: string, over: Record<string, unknown> = {}) => ({ input: { message }, setup: async () => ({ connector: mk({ preset, ...over }) }) });
   const scenarios: Scenario[] = [
     { name: 'codex captured stream', expect: 'finish', ...at('codex', 'FIXTURE:cli-codex-tool') },
     { name: 'qwen code captured stream', expect: 'finish', ...at('qwen-code', 'FIXTURE:cli-qwen-tool') },
     { name: 'opencode captured stream', expect: 'finish', ...at('opencode', 'FIXTURE:cli-opencode-tool') },
+    { name: 'claude code captured stream, on a runner of its own', expect: 'finish', ...at('claude-code', 'FIXTURE:cli-claude-tool', { runnerUrl: alone.url }) },
     { name: 'the agent prints the gateway key on stdout and stderr and exits 1', expect: 'fail', ...at('codex', 'LEAK') },
     { name: 'the agent exits non-zero', expect: 'fail', ...at('opencode', 'EXIT:2') },
     { name: 'codex against a dead gateway', expect: 'fail', ...at('codex', 'FIXTURE:cli-codex-down') },
@@ -163,5 +165,5 @@ test('the connector conforms against the real runner: three agents\' captured st
     logged.length = 0;
     const report = await runConformance({ type: 'cli', capabilities: BUILTIN_CAPABILITIES.cli!, canaries: [gatewayKey, token, wrongToken], scenarios, logs: () => logged, connectorForCapabilities: mk() });
     assert.ok(report.ok, formatReport(report));
-  } finally { rn.close(); }
+  } finally { rn.close(); alone.close(); }
 });

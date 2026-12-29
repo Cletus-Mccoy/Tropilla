@@ -82,23 +82,28 @@ export class Stats {
     return { replies: Number(r.runs), durationMs: Number(r.ms), promptTokens: Number(r.pt), completionTokens: Number(r.ct), toolCalls: Number(r.tools), estimated: !!Number(r.est), outChars: Number(r.chars) };
   }
 
-  /** The Usage view: management LLM tokens (today, the range), calls and error rate; per-agent average speed; Organize outcomes. */
+  /**
+   * `tokens` is input plus output. Do not compare it between agents: an agent that reports usage counts its whole context again for every model
+   * call of a turn, and one that reports nothing has only the estimate of its output. `outputTokens` means the same for all of them.
+   * The Usage view: management LLM tokens (today, the range), calls and error rate; per-agent average speed; Organize outcomes.
+   */
   summary(rangeDays: number, now = Date.now()) {
     const since = now - rangeDays * DAY;
     const d = new Date(now); d.setHours(0, 0, 0, 0);
     const mgr = (from: number) => this.db.prepare(
-      'SELECT COALESCE(SUM(total_tokens),0) AS tokens, COUNT(*) AS calls, COALESCE(SUM(CASE WHEN ok=0 THEN 1 ELSE 0 END),0) AS errors, COALESCE(MAX(estimated),0) AS est FROM manager_usage WHERE ts >= ?',
-    ).get(from) as { tokens: number; calls: number; errors: number; est: number };
+      'SELECT COALESCE(SUM(total_tokens),0) AS tokens, COALESCE(SUM(completion_tokens),0) AS out, COUNT(*) AS calls, COALESCE(SUM(CASE WHEN ok=0 THEN 1 ELSE 0 END),0) AS errors, COALESCE(MAX(estimated),0) AS est FROM manager_usage WHERE ts >= ?',
+    ).get(from) as { tokens: number; out: number; calls: number; errors: number; est: number };
     const today = mgr(d.getTime()), range = mgr(since);
     const agents = (this.db.prepare(
       `SELECT agent_id AS agentId, COUNT(*) AS runs,
               SUM(CASE WHEN completion_tokens IS NOT NULL AND duration_ms > COALESCE(ttft_ms,0) THEN completion_tokens ELSE 0 END) AS tok,
               SUM(CASE WHEN completion_tokens IS NOT NULL AND duration_ms > COALESCE(ttft_ms,0) THEN duration_ms - COALESCE(ttft_ms,0) ELSE 0 END) AS genMs,
               COALESCE(MAX(estimated),0) AS est,
-              COALESCE(SUM(COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0)),0) AS tk
+              COALESCE(SUM(COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0)),0) AS tk,
+              COALESCE(SUM(completion_tokens),0) AS out
        FROM message_stats WHERE ts >= ? AND status='ok' GROUP BY agent_id ORDER BY runs DESC`,
-    ).all(since) as { agentId: string; runs: number; tok: number; genMs: number; est: number; tk: number }[]).map((a) => ({
-      agentId: a.agentId, runs: Number(a.runs), tokens: Number(a.tk), tokPerSec: Number(a.genMs) > 0 ? Math.round((Number(a.tok) / Number(a.genMs)) * 10000) / 10 : null, estimated: !!Number(a.est),
+    ).all(since) as { agentId: string; runs: number; tok: number; genMs: number; est: number; tk: number; out: number }[]).map((a) => ({
+      agentId: a.agentId, runs: Number(a.runs), tokens: Number(a.tk), outputTokens: Number(a.out), tokPerSec: Number(a.genMs) > 0 ? Math.round((Number(a.tok) / Number(a.genMs)) * 10000) / 10 : null, estimated: !!Number(a.est),
     }));
     const moved = this.db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN undone_at IS NOT NULL THEN 1 ELSE 0 END),0) AS undone FROM auto_moves WHERE ts >= ?').get(since) as { n: number; undone: number };
     const oc = this.db.prepare('SELECT kind, COUNT(*) AS n FROM organize_outcomes WHERE ts >= ? GROUP BY kind').all(since) as { kind: string; n: number }[];
@@ -106,7 +111,7 @@ export class Stats {
     return {
       range: `${rangeDays}d`,
       manager: {
-        tokensToday: Number(today.tokens), tokensRange: Number(range.tokens), calls: Number(range.calls), errors: Number(range.errors),
+        tokensToday: Number(today.tokens), tokensRange: Number(range.tokens), outputTokensRange: Number(range.out), calls: Number(range.calls), errors: Number(range.errors),
         errorRate: range.calls ? Math.round((Number(range.errors) / Number(range.calls)) * 1000) / 10 : 0, estimated: !!Number(range.est),
       },
       agents,
@@ -115,23 +120,23 @@ export class Stats {
   }
 
   /** Per agent, for the home cards: replies and tokens since local midnight, and how its latest run ended. Numbers only. */
-  overview(now = Date.now(), owner?: string): { agentId: string; repliesToday: number; tokens: number; estimated: boolean; lastStatus: string | null }[] {
+  overview(now = Date.now(), owner?: string): { agentId: string; repliesToday: number; tokens: number; outputTokens: number; estimated: boolean; lastStatus: string | null }[] {
     const d = new Date(now); d.setHours(0, 0, 0, 0);
     // With an owner: only the runs of that user's chats (card 52), so one user's home cards say nothing about another's use.
     const mine = owner === undefined ? '' : ' AND thread_id IN (SELECT id FROM threads WHERE owner_id = ?)', args = owner === undefined ? [] : [owner];
     const rows = this.db.prepare(
       `SELECT agent_id AS agentId, COUNT(*) AS runs,
-              COALESCE(SUM(COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0)),0) AS tk,
+              COALESCE(SUM(COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0)),0) AS tk, COALESCE(SUM(completion_tokens),0) AS out,
               COALESCE(MAX(estimated),0) AS est
        FROM message_stats WHERE ts >= ? AND status='ok'${mine} GROUP BY agent_id`,
-    ).all(d.getTime(), ...args) as { agentId: string; runs: number; tk: number; est: number }[];
+    ).all(d.getTime(), ...args) as { agentId: string; runs: number; tk: number; out: number; est: number }[];
     const last = this.db.prepare(`SELECT agent_id AS agentId, status FROM message_stats m WHERE ts = (SELECT MAX(ts) FROM message_stats WHERE agent_id = m.agent_id${mine})${mine}`).all(...args, ...args) as { agentId: string; status: string }[];
     const ids = new Set([...rows.map((r) => r.agentId), ...last.map((l) => l.agentId)]);
     return [...ids].map((agentId) => {
       const r = rows.find((x) => x.agentId === agentId);
       return {
         agentId, repliesToday: Number(r?.runs ?? 0), estimated: !!Number(r?.est ?? 0),
-        tokens: Number(r?.tk ?? 0),
+        tokens: Number(r?.tk ?? 0), outputTokens: Number(r?.out ?? 0),
         lastStatus: last.find((l) => l.agentId === agentId)?.status ?? null,
       };
     });

@@ -96,6 +96,21 @@ test('the stats endpoints need the token and validate the range', async () => {
   } finally { h.close(); }
 });
 
+test('an agent that reports its input for every model call and one that reports nothing are compared on output (card 45)', async () => {
+  const { readFileSync } = await import('node:fs');
+  // The numbers of the recorded Hermes turn (fixtures/hermes-tool-progress.jsonl): the prompts of its tool loop added up, and 219 tokens written.
+  const last = readFileSync(new URL('../fixtures/hermes-tool-progress.jsonl', import.meta.url), 'utf8').split('\n').find((l) => l.includes('prompt_tokens'))!;
+  const usage = JSON.parse(JSON.parse(last).data).usage as { prompt_tokens: number; completion_tokens: number };
+  assert.ok(usage.prompt_tokens > 100 * usage.completion_tokens, 'nearly all of it is resent context');
+  const store = new Store(':memory:'), st = store.stats, base = { threadId: 't', model: null, durationMs: 10_000, ttftMs: 0, outChars: 876, toolCalls: 2, status: 'ok' as const };
+  st.recordRun({ ...base, runId: 'a', agentId: 'reports', ts: Date.now(), promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens, estimated: false });
+  st.recordRun({ ...base, runId: 'b', agentId: 'silent', ts: Date.now(), promptTokens: null, completionTokens: 219, estimated: true });
+  for (const rows of [st.summary(7).agents, st.overview()] as { agentId: string; outputTokens: number }[][]) assert.deepEqual(rows.map((r) => r.outputTokens), [219, 219], 'the same reply counts the same');
+  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  assert.match(html, /'Output tokens', 'Tok\/s'/); assert.match(html, /fmtNum\(a\.outputTokens\)/); assert.match(html, /fmtNum\(m\.outputTokensRange\)/); assert.match(html, /fmtNum\(o\.outputTokens\)/);
+  assert.match(html, /what the agent wrote, not what it read/);
+});
+
 test('aggregation: ranges, error rate, speed per agent (generation phase only), organize outcomes', () => {
   const store = new Store(':memory:'); const st = store.stats; const now = Date.now();
   const run = (runId: string, agentId: string, ageDays: number, o: Partial<Parameters<Stats['recordRun']>[0]> = {}) => st.recordRun({ runId, threadId: 't', agentId, ts: now - ageDays * DAY, model: 'm', durationMs: 11_000, ttftMs: 1000, outChars: 400, promptTokens: 50, completionTokens: 100, estimated: false, toolCalls: 0, status: 'ok', ...o });
@@ -103,12 +118,12 @@ test('aggregation: ranges, error rate, speed per agent (generation phase only), 
   const s = st.summary(7, now);
   const x = s.agents.find((a) => a.agentId === 'x')!, y = s.agents.find((a) => a.agentId === 'y')!;
   assert.equal(x.runs, 2, 'the run from 20 days ago is outside 7d'); assert.equal(x.tokPerSec, 20, '(100+300) tokens over 2 x 10 s of generation');
-  assert.equal(x.tokens, 500, '(50+100) + (50+300) tokens'); assert.equal(y.runs, 1, 'errors are not counted'); assert.equal(y.tokPerSec, 10); assert.equal(y.estimated, true);
+  assert.equal(x.tokens, 500, '(50+100) + (50+300) tokens'); assert.equal(x.outputTokens, 400, 'output only: what the table shows'); assert.equal(y.runs, 1, 'errors are not counted'); assert.equal(y.tokPerSec, 10); assert.equal(y.estimated, true);
   assert.equal(st.summary(30, now).agents.find((a) => a.agentId === 'x')!.runs, 3);
   const call = (ts: number, ok: boolean, total: number) => st.recordManagerCall({ purpose: 'suggest-title', model: 'm', promptTokens: total - 5, completionTokens: 5, totalTokens: total, latencyMs: 10, ok, estimated: false }, ts);
   call(now, true, 100); call(now - DAY * 2, true, 200); call(now - DAY * 3, false, 0); call(now - DAY * 40, true, 999);
   const m = st.summary(7, now).manager;
-  assert.deepEqual([m.tokensToday, m.tokensRange, m.calls, m.errors, m.errorRate], [100, 300, 3, 1, 33.3]);
+  assert.deepEqual([m.tokensToday, m.tokensRange, m.calls, m.errors, m.errorRate], [100, 300, 3, 1, 33.3]); assert.equal(m.outputTokensRange, 15);
   st.recordOutcome('approved', now); st.recordOutcome('approved', now); st.recordOutcome('rejected', now); st.recordOutcome('approved', now - 30 * DAY);
   store.createThread('t1', 'a', 'x'); store.createProject('p', 'P'); store.autoMove('t1', 'p', 0.9, 'r'); store.undoAutoMove(1);
   assert.deepEqual(st.summary(7, now).organize, { sorted: 1, approved: 2, rejected: 1, undone: 1 });

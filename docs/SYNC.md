@@ -46,7 +46,7 @@ Set `"session": true` in the Hermes agent's options. Then:
 - **Second capture (all surfaces):** `GET /api/sessions?limit=100` returned sessions from the sources `api_server`, `unknown`, `a2a`, `tui`, `cli`, `kanban` and `telegram`, and `GET .../messages` answered 200 with the same row shape for one session of each (long sessions page fine: 200 per page up to 20 pages). So **read-back works for a session of any surface**; a hub chat only ever points at a session id the hub chose, so this matters for attaching existing sessions later.
 - **The 409 is unverified, by design:** the docs say an API call that tries to act on a session owned by another surface answers 409 `permission_denied`. The capture never wrote to a real session, and the sessions of other surfaces that were read were `api_server` ones (the `tui` and `a2a` sessions were not read), so whether a plain GET on a foreign session answers 409 is still unknown. The connector handles it as documented: reported, nothing imported, polling stops.
 
-What is exact: the text, the order, the message times, and **the output token count**: after each turn the connector reads the reply's `token_count` from Hermes' own record and reports it as usage, so the generation stats are exact for Hermes (prompt tokens are not reported per message and are left out).
+What is exact: the text, the order, the message times, and **the output token count**: when the stream carried no usage report, the connector reads the reply's `token_count` from Hermes' own record after the turn and reports that, so the generation stats are exact for Hermes (that record has no prompt tokens).
 
 ## OpenClaw (0.8.3)
 

@@ -185,9 +185,15 @@ export const hermes: ConnectorFactory = (agent: AgentConfig): Connector => {
     ...base,
     chatChoices,
     // After a turn, Hermes' own record of the reply carries its exact token count (`token_count` on the assistant row): report it as usage,
-    // so the generation stats are exact for Hermes. A failure to read it never fails the run.
+    // so the generation stats are exact for Hermes. Only when the stream itself reported none: that report adds up every model call of the
+    // turn, while the row counts the last one alone. A failure to read it never fails the run.
     async *run(input) {
-      yield* failInterrupted((i) => base.run(i))(input); // before the token count below, which would read an older turn's row
+      let counted = false;
+      for await (const ev of failInterrupted((i) => base.run(i))(input)) { // ends before the token count below, which would read an older turn's row
+        if (ev.type === 'CUSTOM' && ev.name === 'usage' && Number((ev.value as { completion_tokens?: unknown } | null)?.completion_tokens) > 0) counted = true;
+        yield ev;
+      }
+      if (counted) return;
 
       try {
         const { rows } = await allRows(input.threadId, input.signal);

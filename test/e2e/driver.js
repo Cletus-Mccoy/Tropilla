@@ -325,6 +325,7 @@
       if (innerWidth > 760) { await waitFor('the header totals', () => visible($('tot'))); $('tot').click(); if ($('totpop').hidden || $('totpop').children.length > 5 || !$('totpop').children.length) throw new Error('the totals popover has no rows or more than 5'); $('tot').click(); }
       $('setbtn').click(); await waitFor('Settings', () => visible($('gm'))); $('tabUse').click();
       await waitFor('the Usage view', () => visible($('pUse')) && $('useTbl').querySelector('tbody td') && /^\d+$/.test($('useTbl').querySelector('tbody tr td:nth-child(2)').textContent));
+      if (!/Output tokens/.test($('useTbl').textContent) || !visible($('useNote')) || !/^~?[\d.,]+k?$/.test($('useTbl').querySelector('tbody tr td:nth-child(3)').textContent)) throw new Error('the Usage table does not show output tokens, or not what they are');
       if (/project|organi[sz]e|sort/i.test($('pUse').textContent)) throw new Error('the Usage view mentions projects or organizing');
       if ($('pUse').querySelector('input, button')) throw new Error('the Usage view holds controls: it should only show numbers and a period select');
       $('tabGen').click(); await waitFor('General', () => visible($('pGen')));

@@ -18,7 +18,7 @@ The landing view becomes a grid of one card per agent, replacing the empty "new 
 - **state**: Idle, Running (with the chat title and elapsed time), or Unreachable (from the existing
   reachability check, with the reason on hover);
 - **last activity**: relative time and the title of the last chat;
-- one line of today's numbers: replies and token volume today (prompt plus output tokens from `message_stats`, estimated values marked `~`); tok/s lives in the Usage tab only;
+- one line of today's numbers: replies and output tokens today (from `message_stats`, estimated values marked `~`); tok/s lives in the Usage tab only;
 - actions: a click anywhere on the card starts a **new chat** with this agent (the whole card is one button; this is the new-chat page, so there is no separate New chat button). The **last-activity line** is its own link that opens that agent's latest chat (the running one while it runs).
 
 Nothing else: no sparklines, no per-card token totals (those live in Settings, Usage). Cards are ordered by

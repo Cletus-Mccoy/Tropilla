@@ -448,7 +448,9 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       else if (ev.type === 'CUSTOM' && ev.name === 'model' && typeof ev.value === 'string' && ev.value) usedModel = ev.value.slice(0, 200); // the connector says which model this run uses
       else if (ev.type === 'CUSTOM' && ev.name === 'usage' && ev.value && typeof ev.value === 'object') {
         const u = ev.value as { prompt_tokens?: unknown; completion_tokens?: unknown };
-        if (typeof u.prompt_tokens === 'number' || typeof u.completion_tokens === 'number') usage = { prompt: Number(u.prompt_tokens), completion: Number(u.completion_tokens) };
+        if (typeof u.prompt_tokens === 'number' || typeof u.completion_tokens === 'number') { // per field: a later report that has only one of the two must not wipe the other
+          usage = { ...usage, ...(typeof u.prompt_tokens === 'number' ? { prompt: u.prompt_tokens } : {}), ...(typeof u.completion_tokens === 'number' ? { completion: u.completion_tokens } : {}) };
+        }
         const c = ev.value as { context_tokens?: unknown; context_window?: unknown };
         if (typeof c.context_tokens === 'number' && Number.isFinite(c.context_tokens) && c.context_tokens > 0) ctxUsed = Math.round(c.context_tokens);
         if (typeof c.context_window === 'number' && Number.isFinite(c.context_window) && c.context_window > 0) ctxMax = Math.round(c.context_window);
@@ -853,7 +855,7 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
             agentId: a.id, state: runningT ? 'running' : n?.lastStatus && n.lastStatus !== 'ok' && n.lastStatus !== 'cancelled' ? 'failed' : 'idle',
             ...(runningT ? { runningThread: { id: runningT.id, title: runningT.title }, runningSince: runStartedAt.get(runningT.id) ?? Date.now() } : {}),
             ...(lastT ? { lastThread: { id: lastT.id, title: lastT.title }, lastAt: Math.max(lastT.lastAt, lastT.createdAt) } : {}),
-            repliesToday: n?.repliesToday ?? 0, ...(n?.tokens ? { tokens: n.tokens, estimated: n.estimated } : {}),
+            repliesToday: n?.repliesToday ?? 0, ...(n?.tokens ? { tokens: n.tokens, outputTokens: n.outputTokens, estimated: n.estimated } : {}),
           };
         });
         const rank = (r: { state: string }) => (r.state === 'running' ? 0 : 1);

@@ -9,7 +9,7 @@ import { test, until } from './harness.ts';
 
 type Msg = { role: string; content: unknown; timestamp?: unknown; token_count?: number };
 /** A fake Hermes API server: chat completions with X-Hermes-Session-Id (explicit ids are kept as they are) and the sessions API. */
-async function fakeHermes(shape: 'array' | 'object' = 'object') {
+async function fakeHermes(shape: 'array' | 'object' = 'object', usage?: object) {
   const sessions = new Map<string, Msg[]>(); const foreign = new Set<string>(); const seen: { headers: Record<string, unknown>; body: any }[] = [];
   const server: Server = createServer(async (req, res) => {
     let s = ''; for await (const c of req) s += c;
@@ -31,7 +31,7 @@ async function fakeHermes(shape: 'array' | 'object' = 'object') {
       for (const msg of body.messages) log.push({ role: msg.role, content: msg.content });
       const answer = `echo: ${body.messages.at(-1).content}`; log.push({ role: 'assistant', content: [{ type: 'text', text: answer }], timestamp: 1_800_000_100, token_count: 7, finish_reason: 'stop', reasoning_content: 'thinking' } as Msg);
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\n`); res.write('data: [DONE]\n\n'); return res.end();
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\n`); if (usage) res.write(`data: ${JSON.stringify({ choices: [], usage })}\n\n`); res.write('data: [DONE]\n\n'); return res.end();
     }
     res.writeHead(404); res.end();
   });
@@ -140,5 +140,14 @@ test('read-back follows limit/offset paging (live shape: data + pagination), and
     const stats = (await x.call('GET', `/api/threads/${id}/stats`)).json.runs;
     assert.equal(stats.length, 3);
     assert.deepEqual([stats[0].completionTokens, stats[0].estimated], [7, false], 'token_count from Hermes: exact, not estimated');
+  } finally { x.close(); hm.close(); }
+});
+
+test('the usage report of the stream (the whole turn) is kept: the transcript row, the last model call only, does not replace it (card 45)', async () => {
+  const hm = await fakeHermes('object', { prompt_tokens: 89576, completion_tokens: 219, total_tokens: 89795 }); const x = await hub(hm);
+  try {
+    const id = await send(x, 'one');
+    const [run] = (await x.call('GET', `/api/threads/${id}/stats`)).json.runs;
+    assert.deepEqual([run.promptTokens, run.completionTokens, run.estimated], [89576, 219, false]);
   } finally { x.close(); hm.close(); }
 });

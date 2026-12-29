@@ -99,3 +99,16 @@ test('grants survive a restart and are dropped with the agent', () => {
   assert.deepEqual(s.agentGrants(m.id), ['e']);
   assert.throws(() => s.createUser({ name: 'x', role: 'root' as never }));
 });
+
+test('/api/me says who is asking; the endpoints of the users page refuse a member, and an API token cannot manage sign-in (card 53)', async () => {
+  const h = await setup();
+  try {
+    assert.deepEqual((await h.admin('GET', '/api/me')).json, { id: h.store.ownerId, name: 'Owner', role: 'admin', owner: true });
+    const m = h.store.createUser({ name: 'Robin', role: 'member' }), asM = h.tokenFor(m.id, 'robin');
+    assert.deepEqual((await asM('GET', '/api/me')).json, { id: m.id, name: 'Robin', role: 'member', owner: false });
+    for (const [method, path, body] of [['GET', '/api/users'], ['POST', '/api/users', { name: 'x' }], ['PATCH', `/api/users/${m.id}`, { role: 'admin' }], ['POST', `/api/users/${m.id}/invite`, {}], ['DELETE', `/api/users/${m.id}/invite`], ['DELETE', `/api/users/${m.id}/identities`], ['GET', '/api/auth/signup'], ['PUT', '/api/auth/signup', { mode: 'approval' }]] as const) {
+      const r = await asM(method, path, body); assert.deepEqual([r.status, r.json.code], [403, 'ADMIN_ONLY'], `${method} ${path}`);
+    }
+    assert.equal((await h.tokenFor(h.store.ownerId, 'script')('DELETE', `/api/users/${m.id}/invite`)).status, 403);
+  } finally { h.close(); }
+});

@@ -457,3 +457,32 @@ test('final review: a role change or disabling voids open invites; the callback 
     assert.equal((await signIn(h.base, { invite: await h.invite(mem3) })).location, '/');
   } finally { h.close(); }
 });
+
+test('revoking an invite: the link stops working, it is audited, and the owner-only rule holds (card 53)', async () => {
+  const h = await setup();
+  try {
+    const m = (await h.admin('POST', '/api/users', { name: 'Robin' })).json, row = async () => (await h.admin('GET', '/api/users')).json.users.find((u: any) => u.id === m.id);
+    assert.deepEqual([m.pending, m.invite], [false, null]);
+    const code = await h.invite(m.id, { email: 'a@example.test' }), listed = await row();
+    assert.equal(listed.invite.email, 'a@example.test'); assert.ok(listed.invite.expiresAt > Date.now());
+    assert.ok(!JSON.stringify(listed).includes(code), 'the list never carries the code');
+    assert.deepEqual((await h.admin('DELETE', `/api/users/${m.id}/invite`)).json, { removed: 1 });
+    assert.deepEqual((await h.admin('DELETE', `/api/users/${m.id}/invite`)).json, { removed: 0 }, 'nothing left to revoke');
+    assert.equal((await row()).invite, null);
+    assert.equal((await fetch(`${h.base}/api/auth/oidc/start?invite=${code}`, { redirect: 'manual' })).headers.get('location'), '/?signin=invite-invalid');
+    assert.deepEqual((await auditKinds(h)).filter((e) => e.kind === 'invite_revoked').map((e) => e.detail), [m.id], 'one row, by id');
+    assert.equal((await h.admin('DELETE', '/api/users/nobody/invite')).status, 404);
+    // Another admin (signed in with the provider) cannot take back the owner's invite; a member's they can.
+    const second = (await h.admin('POST', '/api/users', { name: 'Second', role: 'admin' })).json;
+    h.idp.next = { sub: 'user-second', name: 'Second' };
+    const as = h.asCookie((await signIn(h.base, { invite: await h.invite(second.id) })).cookie);
+    await h.invite(h.store.ownerId); await h.invite(m.id);
+    const no = await as('DELETE', `/api/users/${h.store.ownerId}/invite`);
+    assert.deepEqual([no.status, no.json.code], [403, 'OWNER_ONLY']); assert.ok(h.store.userInvite(h.store.ownerId));
+    assert.equal((await as('DELETE', `/api/users/${m.id}/invite`)).status, 200);
+    // A sign-up in approval mode is marked as waiting until an admin lets it in.
+    const w = h.store.createPendingMember('Sam', h.idp.issuer, 'user-sam', undefined, 20) as { userId: string };
+    assert.equal((await h.admin('GET', '/api/users')).json.users.find((u: any) => u.id === w.userId).pending, true);
+    assert.equal((await h.admin('PATCH', `/api/users/${w.userId}`, { disabled: false })).json.pending, false);
+  } finally { h.close(); }
+});

@@ -41,7 +41,7 @@ Those are full **chat-with-a-model** front ends: they own the tools, RAG, plugin
 | Live tool calls of external agent frameworks | yes, read from each framework's own protocol |
 | Sub-agent transcripts | Agent Zero, OpenClaw, Hermes (session mode) |
 | Runs survive closing the tab | yes (detached runs, replay from the event log) |
-| Multi-user accounts | optional, through your own OpenID Connect provider; users and invites are managed through the API, there is no page for them yet |
+| Multi-user accounts | optional, through your own OpenID Connect provider; admins manage users and invites in Settings |
 | RAG, file upload | **no** |
 | Runtime dependencies | one, the OpenID Connect client, loaded only when that sign-in is configured (Node runs the TypeScript directly) |
 
@@ -95,7 +95,7 @@ cosign verify cletusmccoy/tropilla:v0.19.0 \
   --certificate-identity-regexp '^https://github.com/Cletus-Mccoy/Tropilla/\.github/workflows/release\.yml@refs/tags/v'
 ```
 
-**Scope today:** out of the box Tropilla is for one person, the owner, behind one access token; whoever has that token is the owner. For more people, connect an OpenID Connect provider ([set-up](docs/OPERATIONS.md#sign-in-with-openid-connect)): everyone signs in as their own user, chats and projects are private to their user (admins included), and a member uses only the agents an admin granted. Users and invites are managed through the API for now, and there are no local passwords.
+**Scope today:** out of the box Tropilla is for one person, the owner, behind one access token; whoever has that token is the owner. For more people, connect an OpenID Connect provider ([set-up](docs/OPERATIONS.md#sign-in-with-openid-connect)): everyone signs in as their own user, chats and projects are private to their user (admins included), and a member uses only the agents an admin granted. Admins manage users and invites in Settings; there are no local passwords.
 
 ### Switch the demo agent for a real one
 

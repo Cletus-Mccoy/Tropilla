@@ -282,6 +282,12 @@ export class Store {
     const r = this.db.prepare('SELECT user_id, email, created_by FROM user_invites WHERE hash=? AND used_at IS NULL AND expires_at >= ?').get(hash, now) as { user_id: string; email: string | null; created_by: string | null } | undefined;
     return r ? { userId: r.user_id, email: r.email, createdBy: r.created_by } : undefined;
   }
+  /** The invite a user has open, for the users page: until when it works and the address it is limited to. Never the code: only its hash is kept. */
+  userInvite(userId: string, now = Date.now()): { expiresAt: number; email: string | null } | null {
+    return (this.db.prepare('SELECT expires_at AS expiresAt, email FROM user_invites WHERE user_id=? AND used_at IS NULL AND expires_at >= ?').get(userId, now) as { expiresAt: number; email: string | null } | undefined) ?? null;
+  }
+  /** A sign-up in approval mode that no admin has let in yet. */
+  signupWaiting(userId: string): boolean { return !!this.db.prepare('SELECT 1 FROM users WHERE id=? AND signup_pending=1 AND disabled_at IS NOT NULL').get(userId); }
   /** Drop a user's open invites (their role changed, or they were disabled): an invite is only good for the account as it was. */
   deleteUserInvites(userId: string): number { return Number(this.db.prepare('DELETE FROM user_invites WHERE user_id=? AND used_at IS NULL').run(userId).changes); }
   /** Use an invite up. Undefined when it was used, expired or never existed. Two sign-ins racing on one invite: one wins. */

@@ -756,9 +756,10 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       if (req.method === 'GET' && path === '/api/agents') {
         return json(res, 200, cfg.agents.filter((a) => canUse(a.id)).map(agentView));
       }
+      // Who is asking: the page shows the users page to admins only (the routes below check it again).
+      if (req.method === 'GET' && path === '/api/me') return json(res, 200, { id: user.id, name: user.name, role: user.role, owner: user.id === store.ownerId });
       // Users (card 52), admins only: who has an account, their role, whether they are disabled, and which agents a member may use.
-      // An account here has no way to sign in yet; that comes with the sign-in stage of docs/AUTH.md.
-      const userView = (u: UserRow) => ({ ...u, owner: u.id === store.ownerId, agents: u.role === 'admin' ? null : store.agentGrants(u.id), identities: store.userIdentities(u.id) });
+      const userView = (u: UserRow) => ({ ...u, owner: u.id === store.ownerId, agents: u.role === 'admin' ? null : store.agentGrants(u.id), identities: store.userIdentities(u.id), pending: store.signupWaiting(u.id), invite: store.userInvite(u.id) });
       const checkAgents = (v: unknown): string[] | string => (Array.isArray(v) && v.every((x) => typeof x === 'string' && cfg.agents.some((a) => a.id === x)) ? (v as string[]) : 'agents must be a list of agent ids');
       if (path === '/api/users' && req.method === 'GET') return json(res, 200, { users: store.listUsers().map(userView), signup: oidc ? signupMode() : null });
       // Sign-in with the provider (docs/AUTH.md stage 3): the sign-up policy, invites that bind a provider login to an account, and unlinking.
@@ -787,6 +788,12 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
           store.createInvite(u.id, inviteHash(code), now, INVITE_TTL_MS, me, typeof email === 'string' ? email.trim() : undefined);
           audit('invite_created', req, who, u.id);
           return json(res, 201, { url: `${oidc.cfg.publicUrl}/api/auth/oidc/start?invite=${code}`, expiresAt: now + INVITE_TTL_MS, emailRequired: typeof email === 'string', note: 'shown once: send it to the person privately; it works once, names the account before it links anything, and links the provider login that completes it to this account' });
+        }
+        if (ui[2] === 'invite' && req.method === 'DELETE') { // the link stops working; who may take it back is who may make it
+          if ((u.id === store.ownerId || u.role === 'admin') && me !== store.ownerId) return json(res, 403, { error: 'only the owner can revoke an invite for the owner or an admin account', code: 'OWNER_ONLY' });
+          const open = store.userInvite(u.id); store.deleteUserInvites(u.id);
+          if (open) audit('invite_revoked', req, who, u.id);
+          return json(res, 200, { removed: open ? 1 : 0 });
         }
         if (ui[2] === 'identities' && req.method === 'GET') return json(res, 200, { identities: store.userIdentities(u.id) });
         if (ui[2] === 'identities' && req.method === 'DELETE') {

@@ -4,53 +4,16 @@
 // provider's redirect back, and the sign-in button on the login screen. Chrome is driven over the DevTools protocol; the provider is the
 // local fake. Needs Chrome or Chromium (CHROME_BIN or on the PATH); skipped without one unless REQUIRE_BROWSER_TEST=1.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { devtools, freePort, skip, startChrome } from './e2e/devtools.ts';
 import { fakeOidc } from './fake-oidc.ts';
 import { limit, sleep, test } from './harness.ts';
 
-function findChrome(): string | undefined {
-  if (process.env.CHROME_BIN) return process.env.CHROME_BIN;
-  for (const n of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome']) {
-    try { const p = execFileSync('which', [n], { encoding: 'utf8' }).trim(); if (p) return p; } catch { /* not installed */ }
-  }
-  return undefined;
-}
-const chrome = findChrome();
-const required = process.env.REQUIRE_BROWSER_TEST === '1';
-const skip = chrome?.endsWith('.exe') ? 'Windows Chrome from WSL is not supported by this test (DevTools port)' : !chrome && !required ? 'no Chrome or Chromium (set CHROME_BIN)' : false;
-
-const freePort = () => new Promise<number>((ok) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = (s.address() as { port: number }).port; s.close(() => ok(p)); }); });
-
-/** A minimal DevTools-protocol client for one page. */
-async function devtools(port: number) {
-  let target: { webSocketDebuggerUrl: string } | undefined;
-  for (const end = Date.now() + limit(30_000); !target && Date.now() < end;) {
-    try { target = ((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[]).find((t) => t.type === 'page'); } catch { /* not up yet */ }
-    if (!target) await sleep(100);
-  }
-  assert.ok(target, 'Chrome exposed no page over DevTools');
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
-  let next = 0; const waiting = new Map<number, (m: any) => void>();
-  ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); if (m.id && waiting.has(m.id)) { waiting.get(m.id)!(m); waiting.delete(m.id); } };
-  const send = (method: string, params: object = {}) => new Promise<any>((ok) => { const id = ++next; waiting.set(id, ok); ws.send(JSON.stringify({ id, method, params })); });
-  const evaluate = async (expression: string) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
-  const until = async (what: string, expression: string, ms = 20_000) => {
-    const end = Date.now() + limit(ms);
-    while (Date.now() < end) { try { if (await evaluate(expression)) return; } catch { /* navigating */ } await sleep(150); }
-    throw new Error(`${what}: not reached; the page is at ${await evaluate('location.href').catch(() => '?')} showing ${JSON.stringify(String(await evaluate('document.body && document.body.innerText').catch(() => '')).slice(0, 200))}`);
-  };
-  return { send, evaluate, until, close: () => ws.close() };
-}
-
 test('browser: an invite goes through its confirmation page, the provider and back, signed in; the sign-in button works too', { skip, timeout: limit(120_000) }, async () => {
-  assert.ok(chrome, 'REQUIRE_BROWSER_TEST=1 but no Chrome or Chromium was found (set CHROME_BIN)');
   const idp = await fakeOidc();
   const dir = mkdtempSync(join(tmpdir(), 'tropilla-oidc-e2e-'));
   const secretFile = join(dir, 'secret'); writeFileSync(secretFile, idp.clientSecret);
@@ -62,8 +25,7 @@ test('browser: an invite goes through its confirmation page, the provider and ba
     { token: 'oidc-e2e-token-0123456789', store, auto: { tickMs: 60_000 } },
   );
   await new Promise<void>((r) => hub.listen(hubPort, '127.0.0.1', r));
-  const dtPort = await freePort();
-  const child = spawn(chrome!, ['--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage', `--remote-debugging-port=${dtPort}`, `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+  const { child, port: dtPort } = await startChrome(dir);
   let dt: Awaited<ReturnType<typeof devtools>> | undefined;
   try {
     dt = await devtools(dtPort);

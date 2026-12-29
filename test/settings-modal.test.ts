@@ -129,7 +129,7 @@ test('the settings tabs work from the keyboard', () => {
   assert.match(html, /querySelector\('#gm \[role=tablist\]'\)\.onkeydown[\s\S]*ArrowRight[\s\S]*ArrowLeft[\s\S]*Home[\s\S]*End/);
   assert.match(html, /aria-selected/);
   assert.doesNotMatch(html, /gfoot/, 'no Save footer on any tab');
-  assert.match(html, /const TABS = \{ gen: 'pGen', conn: 'pConn', mgr: 'pMgr', use: 'pUse', sec: 'pSec' \};/, 'General, Connectors, Wrangler, Usage, Security');
+  assert.match(html, /const TABS = \{ gen: 'pGen', conn: 'pConn', mgr: 'pMgr', use: 'pUse', users: 'pUsers', sec: 'pSec' \};/, 'General, Connectors, Wrangler, Usage, Users, Security');
 });
 
 test('the page script still parses', () => {

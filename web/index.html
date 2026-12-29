@@ -188,7 +188,7 @@
 
   .ov { position:fixed; inset:0; z-index:50; background:rgba(8,10,14,.5); display:flex; justify-content:center; align-items:flex-start; padding:7vh 16px 16px; } .ov[hidden] { display:none; }
   .mbox { width:min(560px,100%); } .mbox.wide { width:min(760px,100%); }
-  .mbox input, .mbox select { border:1px solid var(--line); border-radius:10px; background:var(--card); padding:8px 12px; font-size:14px; width:100%; }
+  .mbox input, .mbox select { border:1px solid var(--line); border-radius:10px; background-color:var(--card); padding:8px 12px; font-size:14px; width:100%; } .mbox select { padding:0 34px 0 12px; }
   .mbox input[type=checkbox] { width:auto; } .mbox .mrow input { width:auto; }
   .mh { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--line); } .mh strong { font-size:15px; }
   #secOn { display:contents; } #secOn[hidden] { display:none; } /* the cards share the tab's own gap */
@@ -250,6 +250,8 @@
   .cn.conn { padding:0; margin:0 0 6px; } .cn .connline { width:100%; display:grid; grid-template-columns:28px minmax(0,1.2fr) minmax(0,.8fr) minmax(0,1.4fr) 16px; gap:12px; align-items:center; padding:8px 14px; border:0; border-radius:inherit; background:none; color:inherit; font:inherit; text-align:center; cursor:pointer; }
   .cn .connline:hover { background:color-mix(in srgb, var(--acc) 7%, transparent); } .connline > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .connline .cname { font-size:15px; font-weight:600; } .connline .sub { font-weight:400; } .connline .badge { justify-self:center; max-width:100%; font-weight:400; }
   .connline .chev { color:var(--mut); transition:transform .15s; } .connline[aria-expanded=true] .chev { transform:rotate(180deg); } .connbody { padding:12px 16px 16px; border-top:1px solid var(--line); } .connbody[hidden] { display:none; }
+  .urow { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; justify-content:center; padding:10px 0; border-top:1px solid var(--line); text-align:center; } .urow:first-child { border-top:0; padding-top:0; } .urow > strong { flex-basis:100%; font-size:13px; } .urow input:not([type=checkbox]), .urow select { width:auto; min-width:200px; text-align:center; text-align-last:center; } .urow select { padding:0 34px; } .urow > .tkshown { flex-basis:100%; align-items:center; } .urow .tkrow { align-self:stretch; } .urow .tkshown .ghost { align-self:center; } .connbody > .err { text-align:center; margin:0; } .connbody > .err:empty { display:none; }
+  .addform.useradd { grid-template-columns:1.4fr 1fr auto; } .useradd > button { min-width:90px; } .cn.adduser > h3 { text-align:center; } .urow > .ask { flex-basis:100%; } .cn .userpol { padding-bottom:0; margin-top:12px; }
   .setupbody { display:block; text-align:center; } .setupbody ol, .setupbody ul { text-align:left; } .setupbody li { margin:.5em 0; } .setupbody h3 { margin:18px 0 6px; } .setupbody pre { text-align:left; } .howto { white-space:nowrap; } .conn .chips { align-items:center; } .cn > .howto { display:block; margin:8px auto 0; } .cn > .howto[hidden] { display:none; }
   .addform { display:grid; grid-template-rows:auto auto; grid-auto-flow:column; grid-template-columns:1fr 1fr 1.4fr auto; gap:4px 10px; margin-top:8px; text-align:center; } .addform > button { grid-row:2; } @media (max-width:760px) { .addform { display:block; } }
   .cn h3 { margin:0; font-size:16px; } .sub { color:var(--mut); font-size:13px; }
@@ -424,6 +426,7 @@
       <button role="tab" id="tabConn" data-tab="conn" aria-controls="pConn" aria-selected="false" tabindex="-1">Connectors</button>
       <button role="tab" id="tabMgr" data-tab="mgr" aria-controls="pMgr" aria-selected="false" tabindex="-1">Wrangler</button>
       <button role="tab" id="tabUse" data-tab="use" aria-controls="pUse" aria-selected="false" tabindex="-1">Usage</button>
+      <button role="tab" id="tabUsers" data-tab="users" aria-controls="pUsers" aria-selected="false" tabindex="-1" hidden>Users</button>
       <button role="tab" id="tabSec" data-tab="sec" aria-controls="pSec" aria-selected="false" tabindex="-1">Security</button>
     </div>
     <div class="mbody" id="pGen" role="tabpanel" aria-labelledby="tabGen">
@@ -459,6 +462,9 @@
       <div class="tbl"><table class="md" id="useTbl"></table></div>
       <div class="sub" id="useNote">Output tokens: what the agent wrote, not what it read. ~ is an estimate from the visible text.</div>
       <div class="sub" id="useFile"></div>
+    </div>
+    <div class="mbody" id="pUsers" role="tabpanel" aria-labelledby="tabUsers" hidden>
+      <div id="userlist"></div>
     </div>
     <div class="mbody" id="pSec" role="tabpanel" aria-labelledby="tabSec" hidden>
       <div class="usec" id="secOff" hidden><strong>API tokens</strong><div>API tokens are only available when the hub has an access token (TROPILLA_TOKEN).</div></div>
@@ -1488,7 +1494,7 @@ function keyLine() {
     : mgr.apiKeyEnv === n ? (mgr.keySet ? `${n} is set on the hub.` : `${n} is NOT set in the hub environment.`)
     : 'Save to check whether this variable is set on the hub.';
 }
-const TABS = { gen: 'pGen', conn: 'pConn', mgr: 'pMgr', use: 'pUse', sec: 'pSec' };
+const TABS = { gen: 'pGen', conn: 'pConn', mgr: 'pMgr', use: 'pUse', users: 'pUsers', sec: 'pSec' };
 let setTab = 'gen';
 function showTab(tab) {
   setTab = tab;
@@ -1498,6 +1504,7 @@ function showTab(tab) {
   if (tab === 'conn') renderConnectors();
   if (tab === 'use') drawUsage();
   if (tab === 'sec') drawSecurity();
+  if (tab === 'users') renderUsers(); else dropUsers();
 }
 async function openSettings(tab) {
   setNav(false); // the phone drawer steps aside for a dialog
@@ -1506,10 +1513,11 @@ async function openSettings(tab) {
   $('mgOn').checked = !!mgr.enabled; $('mgUrl').value = mgr.baseUrl || ''; $('mgModel').value = mgr.model || ''; $('mgEnv').value = mgr.apiKeyEnv || ''; $('mgApiKey').value = ''; $('mgMax').value = mgr.maxChars || 400; $('mgCap').value = mgr.dailyTokenCap || '';
   $('mgErr').textContent = ''; $('mgTestR').textContent = ''; $('mgSaved').textContent = ''; keyLine();
   $('mgSrc').textContent = mgr.source === 'saved' ? '' : mgr.source === 'config' ? 'From the config file; edits are saved as your own.' : 'Not configured yet.';
-  $('gm').hidden = false; showTab(typeof tab === 'string' ? tab : setTab);
+  await loadMe();
+  $('gm').hidden = false; showTab(typeof tab === 'string' ? tab : setTab === 'users' && !isAdmin() ? 'gen' : setTab);
   (setTab === 'mgr' ? $('mgOn') : document.querySelector('#gm [role=tab][aria-selected=true]')).focus();
 }
-const closeSettings = () => { $('gm').hidden = true; };
+const closeSettings = () => { $('gm').hidden = true; dropUsers(); };
 $('mgEnv').oninput = keyLine;
 $('mgTest').onclick = async () => {
   const b = $('mgTest'), out = $('mgTestR'); b.disabled = true; out.textContent = 'Testing…'; out.className = 'sub'; $('mgErr').textContent = '';
@@ -1557,7 +1565,7 @@ $('mgOn').addEventListener('change', mgSave);
 $('setbtn').onclick = () => openSettings(); $('gclose').onclick = closeSettings;
 for (const b of document.querySelectorAll('#gm [role=tab]')) b.onclick = () => { showTab(b.dataset.tab); b.focus(); };
 document.querySelector('#gm [role=tablist]').onkeydown = (e) => { // arrows, Home and End move between the tabs
-  const tabs = [...document.querySelectorAll('#gm [role=tab]')]; let i = tabs.findIndex((b) => b.dataset.tab === setTab);
+  const tabs = [...document.querySelectorAll('#gm [role=tab]:not([hidden])')]; let i = tabs.findIndex((b) => b.dataset.tab === setTab);
   if (e.key === 'ArrowRight') i = (i + 1) % tabs.length; else if (e.key === 'ArrowLeft') i = (i + tabs.length - 1) % tabs.length; else if (e.key === 'Home') i = 0; else if (e.key === 'End') i = tabs.length - 1; else return;
   e.preventDefault(); showTab(tabs[i].dataset.tab); tabs[i].focus();
 };
@@ -1692,7 +1700,7 @@ async function drawSecurity() {
   $('tkList').replaceChildren(...(tokens.length ? tokens.map(tokenRow) : [el('div', 'sub', 'No API tokens yet.')]));
 }
 // ---- Audit log: who did what, when (short facts, never values); newest first, filtered by group, 50 at a time ----
-const AUDIT_LABEL = { login_ok: 'Signed in', login_failed: 'Sign-in failed', login_locked: 'Locked out after failed attempts', auth_failed: 'Credential refused', rate_limited: 'Too many requests (rate limit)', logout: 'Signed out', token_created: 'API token created', token_revoked: 'API token revoked', secret_set: 'Secret saved', secret_cleared: 'Secret removed', settings_changed: 'Settings changed', agent_settings_changed: 'Agent settings changed', agent_prefs_changed: 'Agent name or color changed', stats_cleared: 'Usage numbers cleared', stats_retention_changed: 'Retention changed', update_check_changed: 'Update check changed', run_reset: 'Stuck run reset', thread_deleted: 'Chat deleted', user_created: 'User created', user_changed: 'User changed', invite_created: 'Sign-in invite created', identity_linked: 'Provider login linked', identity_unlinked: 'Provider login unlinked' };
+const AUDIT_LABEL = { login_ok: 'Signed in', login_failed: 'Sign-in failed', login_locked: 'Locked out after failed attempts', auth_failed: 'Credential refused', rate_limited: 'Too many requests (rate limit)', logout: 'Signed out', token_created: 'API token created', token_revoked: 'API token revoked', secret_set: 'Secret saved', secret_cleared: 'Secret removed', settings_changed: 'Settings changed', agent_settings_changed: 'Agent settings changed', agent_prefs_changed: 'Agent name or color changed', stats_cleared: 'Usage numbers cleared', stats_retention_changed: 'Retention changed', update_check_changed: 'Update check changed', run_reset: 'Stuck run reset', thread_deleted: 'Chat deleted', user_created: 'User created', user_changed: 'User changed', invite_revoked: 'Sign-in invite revoked', invite_created: 'Sign-in invite created', identity_linked: 'Provider login linked', identity_unlinked: 'Provider login unlinked' };
 const AUDIT_BAD = new Set(['login_failed', 'login_locked', 'auth_failed', 'rate_limited']);
 let auditLast = 0;
 async function drawAudit(fresh) {
@@ -2254,6 +2262,114 @@ function addAgentBox(types) {
     cardOpen.add(j.id); connOpen.add(j.id); await refreshAgents(); renderConnectors();
   };
   return box;
+}
+
+// ---- Users (card 53, admins only): one line per account, like the connectors; the hub checks every one of these calls again ----
+let whoami = null, userSeq = 0, newInvite = null; // newInvite: the link just made, shown until Done or until Users is left; the hub only keeps its hash
+const userOpen = new Set(), isAdmin = () => whoami?.role === 'admin';
+async function loadMe() {
+  whoami = await api('/api/me').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  $('tabUsers').hidden = !isAdmin();
+}
+function dropUsers() { userSeq++; newInvite = null; $('userlist').replaceChildren(); }
+/** A second click before access is taken away, in place of the controls; Cancel puts them back as they were. */
+function askFirst(row, question, yesText, go, cancel) {
+  const before = [...row.childNodes], from = document.activeElement, yes = el('button', 'primary mini', yesText), no = el('button', 'ghost mini', 'Cancel'); yes.type = no.type = 'button';
+  const back = () => { row.replaceChildren(...before); cancel?.(); if (row.contains(from)) from.focus(); };
+  row.replaceChildren(el('span', 'ask', question), yes, no); no.focus();
+  no.onclick = back; yes.onclick = async () => { yes.disabled = no.disabled = true; if (!await go()) back(); };
+}
+async function renderUsers(focusId) {
+  const seq = ++userSeq, list = $('userlist'); if (!list.children.length) list.append(el('div', 'sub', 'Loading…'));
+  const r = await api('/api/users').catch(() => null), j = r?.ok ? await r.json() : null;
+  if (seq !== userSeq) return; // a newer call draws, or Users was left
+  if (!j) return list.replaceChildren(el('div', 'err', r?.status === 403 ? 'Only an admin can manage users.' : 'Could not load the users'));
+  const waiting = j.users.filter((u) => u.pending), rest = j.users.filter((u) => !u.pending);
+  list.replaceChildren(addUserBox(j.signup), ...[...waiting, ...rest].map((u) => userCard(u, j.signup)));
+  if (focusId) document.querySelector(`[aria-controls="user-${CSS.escape(focusId)}"]`)?.focus();
+}
+const userBadge = (u) => (u.pending ? ['', 'waiting for approval'] : u.disabledAt ? ['bad', 'disabled'] : u.identities.length ? ['ok', 'can sign in'] : u.invite ? ['', 'invited'] : u.owner ? ['ok', 'access token'] : ['', 'no sign-in yet']);
+function userCard(u, signup) {
+  const box = el('div', 'cn conn'), body = el('div', 'connbody'), h = el('h3'), line = el('button', 'connline'), chev = el('span', 'chev', '▾'), err = el('div', 'err');
+  line.type = 'button'; body.id = `user-${u.id}`; line.setAttribute('aria-controls', body.id); chev.setAttribute('aria-hidden', 'true'); err.setAttribute('role', 'alert'); h.append(line); box.append(h, body);
+  const av = avatar(u.id); av.textContent = u.name.slice(0, 1).toUpperCase(); const [cls, state] = userBadge(u);
+  line.append(av, el('span', 'cname', u.name), el('span', 'sub', u.owner ? 'owner' : u.role), el('span', `badge ${cls}`.trim(), state), chev);
+  const open = (on) => { userOpen[on ? 'add' : 'delete'](u.id); line.setAttribute('aria-expanded', String(on)); body.hidden = !on; };
+  line.onclick = () => open(body.hidden); open(userOpen.has(u.id));
+  const row = (label, ...parts) => { const x = el('div', 'urow'); if (label) x.append(el('strong', '', label)); x.append(...parts); body.append(x); return x; };
+  const button = (label, fn, cls = '') => { const b = el('button', cls, label); b.type = 'button'; b.onclick = fn; return b; };
+  /** One change: true when saved (the list is drawn again), otherwise the reason shows in the card. */
+  const send = async (method, path, data, done) => {
+    err.textContent = '';
+    const r = await api(`/api/users/${u.id}${path}`, { method, ...(data ? { body: JSON.stringify(data) } : {}) }).catch(() => null), j = await r?.json().catch(() => ({}));
+    if (!r?.ok) { err.textContent = j?.error || 'Could not save: the hub did not answer'; return false; }
+    done?.(j); await renderUsers(u.id); return true;
+  };
+  const self = u.id === whoami?.id, guarded = (u.owner || u.role === 'admin') && !whoami?.owner; // the owner's and other admins' sign-in is for the owner only
+
+  if (u.pending) row('Signed up, waiting for you', button('Approve', () => send('PATCH', '', { disabled: false }), 'primary'));
+  const name = el('input'); name.value = u.name; name.maxLength = 60; name.autocomplete = 'off'; name.setAttribute('aria-label', `Name of ${u.name}`);
+  row('Name', name, button('Save', () => send('PATCH', '', { name: name.value.trim() })));
+
+  if (!u.owner && !self && !(u.role === 'admin' && !whoami?.owner)) {
+    const role = el('select'); role.append(new Option('Member', 'member'), new Option('Admin', 'admin')); role.value = u.role; role.setAttribute('aria-label', `Role of ${u.name}`);
+    const rr = row('Role', role);
+    role.onchange = () => { const to = role.value; askFirst(rr, to === 'admin' ? `Make ${u.name} an admin? Admins can change settings, agents and users.` : `Make ${u.name} a member? They lose the settings and keep only the agents you allow.`, to === 'admin' ? 'Yes, make admin' : 'Yes, make member', () => send('PATCH', '', { role: to }), () => { role.value = u.role; }); };
+  }
+
+  if (u.agents) {
+    const ar = row('Agents'); if (!agents.length) ar.append(el('span', 'sub', 'No agents yet.'));
+    const checks = new Map();
+    for (const a of agents) {
+      const l = el('label', 'chk'), c = el('input'); c.type = 'checkbox'; c.checked = u.agents.includes(a.id); checks.set(a.id, c); l.append(c, ` ${a.name}`); ar.append(l);
+      const save = () => send('PATCH', '', { agents: [...checks].filter(([, x]) => x.checked).map(([id]) => id) });
+      c.onchange = async () => { if (c.checked) { if (!await save()) c.checked = false; } else askFirst(ar, `Take ${a.name} away from ${u.name}? Their chats stay readable.`, 'Yes, take away', save, () => { c.checked = true; }); };
+    }
+  }
+
+  if (u.identities.length) {
+    const lr = row('Sign-in', el('span', 'sub', u.identities.map((i) => i.email || 'linked login').join(', ')));
+    if (!guarded || self) lr.append(button('Unlink', () => askFirst(lr, `Unlink the login of ${self ? 'your own account' : u.name}? ${self ? 'You are' : 'They are'} signed out and need a new invite to sign in again.`, 'Yes, unlink', () => send('DELETE', '/identities'))));
+  } else if (signup && !u.disabledAt) {
+    const ir = row('Sign-in');
+    if (guarded) ir.append(el('span', 'sub', 'Only the owner can invite an admin.'));
+    else if (newInvite?.id === u.id && u.invite) {
+      const shown = el('div', 'tkshown'), link = el('code', '', newInvite.url), rw = el('div', 'tkrow'); shown.setAttribute('role', 'status');
+      const copy = button('Copy', async () => { try { await navigator.clipboard.writeText(link.textContent); copy.textContent = 'Copied'; } catch { getSelection().selectAllChildren(link); copy.textContent = 'Press Ctrl+C'; } });
+      rw.append(link, copy); shown.append(el('strong', '', `Send this link to ${u.name} now. You will not see it again.`), rw, el('span', 'sub', 'It works once, for 72 hours.'), button('Done', () => { newInvite = null; renderUsers(u.id); }, 'ghost mini')); ir.append(shown);
+    }
+    if (!guarded && u.invite) {
+      const vr = newInvite?.id === u.id ? row('') : ir;
+      vr.append(el('span', 'sub', `Invite open until ${new Date(u.invite.expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}${u.invite.email ? `, only for ${u.invite.email}` : ''}`),
+        button('Revoke invite', () => askFirst(vr, `Revoke the invite for ${u.name}? The link stops working.`, 'Yes, revoke', () => send('DELETE', '/invite', undefined, () => { newInvite = null; }))));
+    } else if (!guarded) {
+      const mail = el('input'); mail.type = 'email'; mail.placeholder = 'Only for this e-mail (optional)'; mail.autocomplete = 'off'; mail.setAttribute('aria-label', `Limit the invite of ${u.name} to an e-mail address`);
+      ir.append(mail, button('Create invite link', () => send('POST', '/invite', mail.value.trim() ? { email: mail.value.trim() } : {}, (j) => { newInvite = { id: u.id, url: j.url }; })));
+    }
+  }
+
+  if (!u.owner && !self && !u.pending) {
+    const dr = row('Account');
+    dr.append(u.disabledAt ? button('Enable', () => send('PATCH', '', { disabled: false })) : button('Disable', () => askFirst(dr, `Disable ${u.name}? They are signed out at once. Their chats are kept.`, 'Yes, disable', () => send('PATCH', '', { disabled: true }))));
+  }
+  body.append(err); return box;
+}
+function addUserBox(signup) {
+  const box = el('div', 'cn adduser'), form = el('form', 'addform useradd'), err = el('div', 'err'); form.noValidate = true; err.setAttribute('role', 'alert');
+  const field = (label, id, input) => { input.id = id; const l = el('label', 'sub', label); l.htmlFor = id; form.append(l, input); return input; };
+  const name = field('Name', 'userName', el('input')); name.maxLength = 60; name.autocomplete = 'off';
+  const role = field('Role', 'userRole', el('select')); role.append(new Option('Member', 'member'), new Option('Admin', 'admin'));
+  const go = el('button', '', 'Add'); go.type = 'submit'; form.append(go); box.append(el('h3', '', 'Add a user'), form, err);
+  form.onsubmit = async (e) => {
+    e.preventDefault(); err.textContent = ''; if (!name.value.trim()) { err.textContent = 'Give the user a name'; name.focus(); return; }
+    go.disabled = true; const r = await api('/api/users', { method: 'POST', body: JSON.stringify({ name: name.value.trim(), role: role.value }) }).catch(() => null), j = await r?.json().catch(() => ({})); go.disabled = false;
+    if (!r?.ok) { err.textContent = j?.error || 'Could not add the user'; return; }
+    userOpen.add(j.id); renderUsers(j.id); // opened, to choose agents and make the invite
+  };
+  if (!signup) { box.append(el('div', 'sub', 'Invites need a sign-in provider (OpenID Connect), which this hub does not have yet.')); return box; }
+  const pol = el('div', 'urow userpol'), sel = el('select'), l = el('label', 'sub', 'New sign-ins'); sel.id = 'userSignup'; l.htmlFor = sel.id; sel.append(new Option('Only with an invite', 'invite'), new Option('Anyone, after approval', 'approval')); sel.value = signup;
+  sel.onchange = async () => { err.textContent = ''; const r = await api('/api/auth/signup', { method: 'PUT', body: JSON.stringify({ mode: sel.value }) }).catch(() => null); if (r?.ok) signup = sel.value; else { sel.value = signup; err.textContent = 'Could not save'; } };
+  pol.append(l, sel); box.insertBefore(pol, err); return box;
 }
 
 /** Send reads Queue while a reply runs or messages wait: the message then goes to the end of the queue. */

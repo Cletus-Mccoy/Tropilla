@@ -2,7 +2,7 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
-## Unreleased
+## 0.20.0
 
 - **A quiet Agent Zero is no longer cut off** (card 36). While Agent Zero says its task is running, a run stays open however long it shows nothing new; `maxSeconds` now only ends a run when Agent Zero does not answer or does not say. A task that really hangs shows Working until you press Stop.
 - **Fixed: a chat with Agent Zero stayed on Working and then failed with "timed out" although Agent Zero was done** (card 36). The connector read a field that Agent Zero does not send, so it never knew whether Agent Zero was idle or working. A turn that ends without a finish marker now closes within seconds instead of after 15 silent minutes. *Agent is working elsewhere*, closing a stuck run, and the message queue waiting for a busy agent now work with Agent Zero too.

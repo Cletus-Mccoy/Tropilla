@@ -80,17 +80,17 @@ docker compose up -d --build
 
 ```sh
 export TROPILLA_TOKEN=$(openssl rand -hex 24); echo "$TROPILLA_TOKEN"
-docker run -d --name tropilla -p 127.0.0.1:8787:8787 -e TROPILLA_TOKEN -v tropilla-data:/data cletusmccoy/tropilla:v0.19.0
+docker run -d --name tropilla -p 127.0.0.1:8787:8787 -e TROPILLA_TOKEN -v tropilla-data:/data cletusmccoy/tropilla:v0.20.0
 ```
 
 Without Docker: Node 22.18 or newer, then `TROPILLA_TOKEN=... node src/server/index.ts` (no `npm install` needed unless you use OpenID Connect sign-in: then run `npm ci --omit=dev` once for its one dependency).
 
 ### Published images
 
-Each release publishes `cletusmccoy/tropilla` (the hub) and `cletusmccoy/tropilla-runner` (the optional runner) for amd64 and arm64, with an SBOM and build provenance, signed with [cosign](https://docs.sigstore.dev/) from the release workflow. Tags carry the `v` of the release tag (`v0.19.0`), plus `latest`. To use them with Compose, replace `build: .` with `image: cletusmccoy/tropilla:v0.19.0` (and the runner's `build:` block with its image). To check a signature:
+Each release publishes `cletusmccoy/tropilla` (the hub) and `cletusmccoy/tropilla-runner` (the optional runner) for amd64 and arm64, with an SBOM and build provenance, signed with [cosign](https://docs.sigstore.dev/) from the release workflow. Tags carry the `v` of the release tag (`v0.20.0`), plus `latest`. To use them with Compose, replace `build: .` with `image: cletusmccoy/tropilla:v0.20.0` (and the runner's `build:` block with its image). To check a signature:
 
 ```sh
-cosign verify cletusmccoy/tropilla:v0.19.0 \
+cosign verify cletusmccoy/tropilla:v0.20.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/Cletus-Mccoy/Tropilla/\.github/workflows/release\.yml@refs/tags/v'
 ```

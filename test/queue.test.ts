@@ -5,14 +5,13 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { AgentBusyError, type ConnectorFactory, type RunInput } from '../src/core/connector.ts';
 import type { AnyStoredEvent, HubEventBody } from '../src/core/events.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
-const until = async (f: () => boolean | Promise<boolean>, ms = 6000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 20)); } };
 
 /**
  * A connector whose runs hold until the test releases them (or fails them); `busy` makes the next runs throw AgentBusyError first;

@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { cleanTitle } from '../src/core/manager.ts';
 import type { HubConfig } from '../src/core/config.ts';
@@ -13,6 +12,7 @@ import type { AutoOptions } from '../src/server/auto-organize.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { isPlaceholderTitle } from '../src/server/titles.ts';
+import { test, until } from './harness.ts';
 
 /** A fake OpenAI-compatible endpoint. It answers a title request or a project request, and tracks how many calls overlap. */
 async function fakeLlm(o: { title?: (body: any) => string; project?: string; status?: number; delay?: number } = {}) {
@@ -35,7 +35,6 @@ async function fakeLlm(o: { title?: (body: any) => string; project?: string; sta
   return { seen, maxInflight: () => maxInflight, titleCalls: () => seen.filter((b) => String(b.messages?.[0]?.content).includes('You name chats')).length, baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, close: () => { server.closeAllConnections(); server.close(); } };
 }
 
-const until = async (f: () => boolean | Promise<boolean>, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 15)); } };
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const LONG = 'my nightly backup job keeps failing with a permission error on the remote share and I do not know where to look first';
 

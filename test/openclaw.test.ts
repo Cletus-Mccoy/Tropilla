@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { GatewayClient, GatewayError, mapAgentEvent, openclaw } from '../src/connectors/openclaw-ws.ts';
 import type { HubEventBody } from '../src/core/events.ts';
 import type { HubConfig } from '../src/core/config.ts';
@@ -12,6 +11,7 @@ import { Store } from '../src/server/store.ts';
 import { fakeGateway } from './fake-gateway.ts';
 import { deviceAuthPayloadV3, loadOrCreateIdentity, signDevice, verifyDevice } from '../src/connectors/openclaw-device.ts';
 import { statSync } from 'node:fs';
+import { test, until } from './harness.ts';
 
 process.env.TROPILLA_DATA_DIR = mkdtempSync(join(tmpdir(), 'oc-data-')); // the device key file of the connectors under test lands here
 
@@ -88,7 +88,7 @@ test('stop aborts the run: chat.abort goes out and the run ends as cancelled', a
   const conn = openclaw({ id: 'oc', type: 'openclaw', options: { url: gw.url } });
   try {
     const run = collect(conn.run(input('th2', 'long one')));
-    await new Promise((r) => setTimeout(r, 200));
+    await until(() => gw.seen.some((s) => s.method === 'chat.send'), 'the message to reach the gateway');
     await conn.stop!('th2');
     await assert.rejects(run, /cancelled/);
     assert.deepEqual(gw.aborted(), ['hub-th2']);
@@ -113,7 +113,7 @@ const send = async (x: Awaited<ReturnType<typeof hub>>, message: string, threadI
   const ended = (id: string) => x.store.events(id).filter((e) => e.type === 'RUN_FINISHED' || e.type === 'RUN_ERROR').length;
   const before = threadId ? ended(threadId) : 0;
   const r = await x.call('POST', '/api/runs', { agentId: 'oc', message, threadId }); const id = r.json.threadId as string;
-  const t0 = Date.now(); while (Date.now() - t0 < 5000 && ended(id) <= before) await new Promise((y) => setTimeout(y, 20));
+  await until(() => ended(id) > before, 'the run to end');
   return id;
 };
 

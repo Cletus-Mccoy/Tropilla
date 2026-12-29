@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { test } from 'node:test';
 import { makeOpenaiCompat, STREAM_ENDED_EARLY, streamCut } from '../src/connectors/openai-compat.ts';
+import { test } from './harness.ts';
 
 test('a cut stream says why, instead of a bare "terminated"', () => {
   const cut = (code: string, message = '') => Object.assign(new TypeError('terminated'), { cause: Object.assign(new Error(message), { code }) });

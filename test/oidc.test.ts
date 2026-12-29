@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { checkOidcConfig, loadConfig, type HubConfig, type OidcConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { fakeOidc, signIn } from './fake-oidc.ts';
+import { test } from './harness.ts';
 
 const TOKEN = 'oidc-test-access-token-0123456789';
 

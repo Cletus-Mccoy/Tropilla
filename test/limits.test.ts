@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { RateLimiter, limitsFromEnv, DEFAULT_LIMITS } from '../src/server/ratelimit.ts';
 import { Store } from '../src/server/store.ts';
+import { test } from './harness.ts';
 
 const TOKEN = 'limits-test-fixture-value';
 async function hub(extra: Partial<HubConfig> = {}) {

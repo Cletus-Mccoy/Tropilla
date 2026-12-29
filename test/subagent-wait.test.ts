@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
 import { openclaw, spawnWatch } from '../src/connectors/openclaw-ws.ts';
 import type { AgentConfig } from '../src/core/connector.ts';
 import type { HubEventBody } from '../src/core/events.ts';
 import { fakeGateway } from './fake-gateway.ts';
+import { test } from './harness.ts';
 
 // Card 47: after sessions_spawn and sessions_yield the parent's run ends while it waits for its sub-agent; the page must show that.
 // The receipt's shape as a live OpenClaw 2026.12 gateway returned it (ids, label and model replaced).

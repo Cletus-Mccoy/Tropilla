@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
 import { builtinConnectors } from '../src/connectors/index.ts';
 import { loadConfig } from '../src/core/config.ts';
 import type { AgentConfig } from '../src/core/connector.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test } from './harness.ts';
 
 const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 const env = read('.env.example');

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { test } from 'node:test';
 import { a0Turns } from '../src/connectors/agent-zero.ts';
 import type { HubConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { reconcile, turnHash } from '../src/server/sync.ts';
+import { test, until } from './harness.ts';
 
 type Item = { no: number; type: string; content: string; kvps?: object; timestamp?: number };
 /** A fake Agent Zero: login, csrf, poll, message_async (answers at once), pause. `contexts` is what A0 itself has logged. */
@@ -45,7 +45,7 @@ async function hub(a0: { baseUrl: string }) {
 const send = async (h: Awaited<ReturnType<typeof hub>>, message: string, threadId?: string) => {
   const r = await h.call('POST', '/api/runs', { agentId: 'a0', message, threadId });
   const id = r.json.threadId as string;
-  const t0 = Date.now(); while (Date.now() - t0 < 5000) { if (h.store.events(id).some((e) => e.type === 'RUN_FINISHED' && e.runId === r.json.runId)) break; await new Promise((x) => setTimeout(x, 20)); }
+  await until(() => h.store.events(id).some((e) => (e.type === 'RUN_FINISHED' || e.type === 'RUN_ERROR') && e.runId === r.json.runId), 'the run to end');
   return id;
 };
 

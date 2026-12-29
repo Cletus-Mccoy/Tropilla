@@ -4,11 +4,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
 import type { AnyStoredEvent } from '../src/core/events.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 /** A fake OpenAI-compatible endpoint. `reply` decides each answer; `delay` slows it down for cancel tests. */
 async function fakeLlm(reply: (body: any, n: number) => string | { status: number }, delay = 0) {
@@ -50,7 +50,6 @@ async function hub(o: Opts = {}) {
 }
 
 const goodAnswer = (id = 'p-back') => JSON.stringify({ projectId: id, confidence: 0.9, reason: 'fits' });
-const until = async (f: () => Promise<boolean>, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 15)); } };
 
 test('settings: nothing configured by default, and the key is only ever a name', async () => {
   const h = await hub();

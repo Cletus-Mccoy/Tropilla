@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { test } from './harness.ts';
 
 // The page is one file with no build step, so this reads web/index.html as text (as scroll-ui.test.ts does).
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');

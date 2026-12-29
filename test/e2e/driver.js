@@ -7,8 +7,9 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const shown = () => $('tobottom').classList.contains('show');
   const visible = (n) => !!n && !n.hidden && getComputedStyle(n).display !== 'none';
+  const factor = window.__timeFactor || 1; // longer limits on CI (test/harness.ts)
   async function waitFor(what, fn, ms = 20000) {
-    const t0 = Date.now();
+    const t0 = Date.now(); ms *= factor;
     for (;;) {
       let v; try { v = fn(); } catch { v = false; }
       if (v) return v;
@@ -48,7 +49,10 @@
   const cx = (r) => (r.left + r.right) / 2;
   // The New chat button sits in the composer row: its vertical centre is the composer's, and it never overlaps Send or Go to bottom.
   const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30)))); // the footer height variable follows a ResizeObserver
-  const checkLayout = (label) => {
+  const checkLayout = async (label) => { // the page may still be moving things into place: the layout counts once it holds, and has a few seconds to get there
+    for (const end = Date.now() + 3000 * factor; ; await frames()) { try { return layout(label); } catch (e) { if (Date.now() > end) throw e; } }
+  };
+  const layout = (label) => {
     const showFab = visible($('fab')), fab = showFab ? rect($('fabbtn')) : { left: 0, right: 0, top: 0, bottom: 0 }, col = rect(document.querySelector('#foot .col')), send = rect($('send'));
     const phone = innerWidth <= 760; // wide: out of the flow, in a side gutter, level with the composer row; phone: floating just above it on the right
     if (showFab && !phone && Math.abs(cy(fab) - cy(col)) > 4) throw new Error(`${label}: the New chat button is not centred on the composer (button ${cy(fab).toFixed(1)}, composer ${cy(col).toFixed(1)})`);
@@ -141,14 +145,14 @@
     }
     if (scenario === 'layout') { // a narrow viewport: only the composer-row layout
       await step('the New chat button is level with the composer, also when the textarea grows', async () => {
-        checkLayout('empty chat');
+        await checkLayout('empty chat');
         await newChat('hello');
         await waitFor('the answer', () => text($('msgs')).includes('built-in demo agent'));
         await waitFor('the run to finish', finished);
-        checkLayout('after a chat');
+        await checkLayout('after a chat');
         type($('input'), 'one\ntwo\nthree\nfour\nfive\nsix'); $('input').dispatchEvent(new Event('input', { bubbles: true }));
         await waitFor('the textarea to grow', () => $('input').offsetHeight > 90);
-        await frames(); checkLayout('a tall composer');
+        await frames(); await checkLayout('a tall composer');
         $('fabbtn').click(); await waitFor('the card', () => visible($('fabcard')));
         const card = rect($('fabcard')), fab = rect($('fabbtn'));
         if (card.bottom > fab.top + 1 || card.right > innerWidth + 1 || card.left < -1) throw new Error('the New chat card is not above its button or goes off screen');
@@ -292,9 +296,9 @@
       closeProjects(); mgr.ready = was.ready; projects = was.projects; threadList.length = 0; threadList.push(...was.threadList); job = was.job;
     });
     await step('the New chat button is level with the composer on the desktop too', async () => {
-      checkLayout('desktop');
+      await checkLayout('desktop');
       type($('input'), 'a\nb\nc\nd\ne'); await waitFor('the textarea to grow', () => $('input').offsetHeight > 90);
-      await frames(); checkLayout('desktop, tall composer');
+      await frames(); await checkLayout('desktop, tall composer');
       type($('input'), '');
     });
     await step('the Suggest title icon sits right after the chat title, even with a long title and the auto-title chip', async () => {
@@ -463,7 +467,7 @@
       const shown = $('msgs').innerText;
       if (/"heading"\s*:|"content"\s*:|\\n|\\"/.test(shown)) throw new Error('raw wrapper JSON or escapes are visible: ' + shown.match(/.{0,40}("heading"|"content"|\\n|\\").{0,40}/)?.[0]);
       for (const want of ['All done.', 'Second line.', 'alpha.txt', 'bravo.txt', 'warnings: none', 'report.py', 'Still wri', 'half a sen', 'drwxr-xr-x', 'one', 'two', 'line of output']) if (!shown.includes(want)) throw new Error('the readable text is missing: ' + want);
-      if (ms > 3000) throw new Error('a very long output took ' + ms + ' ms to show');
+      if (ms > 3000 * factor) throw new Error('a very long output took ' + ms + ' ms to show');
       newChat();
     });
     await step('the context meter (card 40): hidden without data, used of max with a bar, used alone without a window, gone in a new chat', async () => {
@@ -551,7 +555,7 @@
       if (log.scrollTop > 80) throw new Error('the view was dragged away from where the user scrolled to (auto-pause failed)');
       if (!visible($('tobottom').querySelector('.newdot'))) throw new Error('no new-messages dot although lines arrived');
       if (!/new messages/.test($('tobottom').getAttribute('aria-label'))) throw new Error('the aria-label does not mention new messages');
-      checkLayout('with Go to bottom showing');
+      await checkLayout('with Go to bottom showing');
       $('tobottom').click();
       await waitFor('the view to reach the bottom', () => distBottom() <= 5);
       if (shown()) throw new Error('Go to bottom stays after jumping');

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { test } from 'node:test';
 import { hermesTurns } from '../src/connectors/hermes.ts';
 import type { HubConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 type Msg = { role: string; content: unknown; timestamp?: unknown; token_count?: number };
 /** A fake Hermes API server: chat completions with X-Hermes-Session-Id (explicit ids are kept as they are) and the sessions API. */
@@ -48,7 +48,7 @@ async function hub(h: { baseUrl: string }, session = true, extra: Record<string,
 }
 const send = async (x: Awaited<ReturnType<typeof hub>>, message: string, threadId?: string) => {
   const r = await x.call('POST', '/api/runs', { agentId: 'hm', message, threadId }); const id = r.json.threadId as string;
-  const t0 = Date.now(); while (Date.now() - t0 < 5000 && !x.store.events(id).some((e) => e.type === 'RUN_FINISHED' && e.runId === r.json.runId)) await new Promise((y) => setTimeout(y, 20));
+  await until(() => x.store.events(id).some((e) => (e.type === 'RUN_FINISHED' || e.type === 'RUN_ERROR') && e.runId === r.json.runId), 'the run to end');
   return id;
 };
 

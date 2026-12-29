@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
-import { test } from 'node:test';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import type { HubConfig } from '../src/core/config.ts';
 import { startMockAgent } from './mock-agent.ts';
+import { test } from './harness.ts';
 
 const ROOT = new URL('../', import.meta.url);
 const html = readFileSync(new URL('web/index.html', ROOT), 'utf8');

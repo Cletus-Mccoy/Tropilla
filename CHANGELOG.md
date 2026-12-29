@@ -10,6 +10,8 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 - **Connector cards in Settings start as one line** (card 18): avatar, name, type and whether the agent is reachable, so many agents fit on one screen, and the Add an agent form takes one row. Click a line for the rest: the switch, Check, Settings, the details and the appearance. An open card stays open when the list is redrawn, and a new agent opens by itself. Two redraws at the same moment no longer list every agent twice.
 - **How to set this up** (card 13): every connector has a help window in Settings, on an agent's card and next to *Add an agent*, with the steps at the agent's end, the settings to fill in and what to do when Check fails. A connector of your own ships its text as `SETUP.md` next to `connector.json`. The texts of docs/AGENT-SETUP.md moved to `src/connectors/setup/`, one file per connector, and were checked against the code. API: `GET /api/connector-types/:id/setup`.
 - **Fixed: Check ignored settings saved on the page** (card 13). An agent added in Settings was always "no baseUrl configured", and a changed address was not the one tested. It now tests the address in use, also for managed runners and for your own connectors that have a `url`.
+- **Fixed: the Projects window could keep an old name after a rename** (card 55), or miss a new or deleted project, when the page's own periodic refresh ran at that moment.
+- Tests hold on a busy machine (card 55): they wait for what they need instead of for a number of milliseconds, limits are longer on CI, and a test that hangs fails by name within minutes instead of holding the run. CONTRIBUTING.md and AGENTS.md say how to write one.
 
 ## 0.19.0
 

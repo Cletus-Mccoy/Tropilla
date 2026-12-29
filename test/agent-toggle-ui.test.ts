@@ -2,7 +2,7 @@
 // Card 28: the page switches agents on and off. The UI is one page with no build step, so this reads web/index.html as text.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { test } from './harness.ts';
 
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
 const fn = (name: string) => { const i = html.indexOf(`async function ${name}(`); assert.ok(i > 0, `${name} exists`); return html.slice(i, html.indexOf('\nasync function ', i + 10)); };

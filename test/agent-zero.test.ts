@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { A0LogMapper } from '../src/connectors/agent-zero.ts';
 import type { HubEventBody } from '../src/core/events.ts';
+import { test } from './harness.ts';
 
 test('agent-zero mapper turns recorded poll snapshots into reasoning, tool call and answer', () => {
   const file = fileURLToPath(new URL('../fixtures/agent-zero-poll.jsonl', import.meta.url));

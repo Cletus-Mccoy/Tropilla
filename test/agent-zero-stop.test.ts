@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { test } from 'node:test';
 import { agentZero } from '../src/connectors/agent-zero.ts';
+import { limit, test } from './harness.ts';
 
 // A minimal Agent Zero: login, csrf, and a recorder for every /api/<name> call.
 async function fakeA0() {
@@ -53,9 +53,9 @@ test('a new run first un-pauses the context, so a message after Stop is not swal
     const ac = new AbortController();
     const it = c.run({ threadId: 't2', runId: 'r', message: 'hi', history: [], signal: ac.signal })[Symbol.asyncIterator]();
     // Abort once the first call has reached the fake Agent Zero (a fixed 100 ms raced with a slow CI machine: the abort could land
-    // before the connector had sent anything; a 5 s give-up raced with the parallel test files on the CI runner, so it is 25 s).
+    // before the connector had sent anything).
     const started = Date.now();
-    const poll = setInterval(() => { if (a0.calls.length > 0 || Date.now() - started > 25_000) { clearInterval(poll); ac.abort(); } }, 10);
+    const poll = setInterval(() => { if (a0.calls.length > 0 || Date.now() - started > limit(25_000)) { clearInterval(poll); ac.abort(); } }, 10);
     await it.next().catch(() => undefined);
     clearInterval(poll);
     const first = a0.calls[0];

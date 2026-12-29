@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { builtinConnectors } from '../src/connectors/index.ts';
 import { builtinLoaders } from '../src/connectors/loaders.ts';
 import { loadConfig, type HubConfig } from '../src/core/config.ts';
@@ -12,14 +11,16 @@ import type { AgentConfig, Connector, ConnectorFactory, RunInput } from '../src/
 import type { HubEventBody } from '../src/core/events.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 /** A connector that answers once, or (slow) waits until its run is aborted. Counts builds and closes. */
 function probe(o: { slow?: boolean } = {}) {
-  const n = { loads: 0, builds: 0, closes: 0 };
+  const n = { loads: 0, builds: 0, closes: 0, runs: 0 };
   const factory: ConnectorFactory = (_a: AgentConfig): Connector => {
     n.builds++;
     return {
       async *run(input: RunInput): AsyncGenerator<HubEventBody> {
+        n.runs++;
         if (o.slow) await new Promise<void>((_r, rej) => input.signal.addEventListener('abort', () => rej(new Error('aborted')), { once: true }));
         yield { type: 'TEXT_MESSAGE_START', messageId: 'm', role: 'assistant' } as HubEventBody;
         yield { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm', delta: 'hi' } as HubEventBody;
@@ -41,7 +42,7 @@ async function hub(agents: HubConfig['agents'], loaders: Record<string, () => Pr
     return { status: r.status, j: await r.json().catch(() => ({})) as any };
   };
   const agent = async (id: string) => (await call('GET', '/api/agents')).j.find((a: any) => a.id === id);
-  const done = async (threadId: string) => { for (let i = 0; i < 100; i++) { const ev = store.events(threadId) as { type: string }[]; const last = ev.filter((e) => /^RUN_(FINISHED|ERROR)$/.test(e.type)).pop(); if (last) return last.type; await new Promise((r) => setTimeout(r, 20)); } return 'open'; };
+  const done = async (threadId: string) => { const last = () => (store.events(threadId) as { type: string }[]).filter((e) => /^RUN_(FINISHED|ERROR)$/.test(e.type)).pop()?.type; await until(last, 'the run to end'); return last(); };
   return { store, server, call, agent, done, close: () => { server.closeAllConnections(); server.close(); } };
 }
 
@@ -65,7 +66,7 @@ test('switching an agent off stops its running reply, keeps its chats, and refus
   const h = await hub([{ id: 's', type: 'slow', options: {} }], { slow: slow.load });
   try {
     const { j } = await h.call('POST', '/api/runs', { agentId: 's', message: 'go' });
-    await new Promise((r) => setTimeout(r, 50));
+    await until(() => slow.n.runs === 1, 'the reply to be running');
     const off = await h.call('PUT', '/api/agents/s/enabled', { enabled: false });
     assert.equal(off.j.state, 'off'); assert.equal(off.j.enabledSource, 'ui');
     assert.equal(await h.done(j.threadId), 'RUN_ERROR', 'the running reply was stopped');
@@ -159,7 +160,7 @@ test('managed mode: removing an agent stops it, deletes its stored credential an
     assert.equal((await h.call('PUT', '/api/agents/r/secrets/apiKey', { value: 'removal-test-1234' })).status, 200);
     await h.call('PUT', '/api/agents/r/enabled', { enabled: true });
     const { j } = await h.call('POST', '/api/runs', { agentId: 'r', message: 'go' });
-    await new Promise((x) => setTimeout(x, 50));
+    await until(() => slow.n.runs === 1, 'the reply to be running');
     assert.equal((await h.call('DELETE', '/api/agents/r')).status, 200);
     assert.equal(await h.done(j.threadId), 'RUN_ERROR', 'its running reply was stopped');
     assert.equal(h.store.getSecretRow('agent.r.apiKey'), undefined, 'the stored credential is gone');

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { conformDirectory } from '../tools/conformance.ts';
 import { formatReport } from '../src/core/conformance.ts';
+import { test } from './harness.ts';
 
 const manifest = (id: string, caps: string[] = ['stream', 'history-hub']) => JSON.stringify({ id, name: id, version: '1.0.0', apiVersion: 1, entry: './index.mjs', capabilities: caps, config: { type: 'object', properties: { baseUrl: { type: 'string' }, apiKey: { type: 'string', 'x-secret': true } }, required: ['baseUrl', 'apiKey'] } });
 // The connector asks a tiny HTTP backend (started by conformance.mjs) and turns the answer into events. `leaky` puts the upstream's error body into its error.

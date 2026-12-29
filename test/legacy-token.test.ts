@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
 import { loadConfig, resolveToken } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test } from './harness.ts';
 
 test('the access token resolves from any supported name; the legacy AGENT_HUB_TOKEN wins, a named-but-unset variable falls back', () => {
   assert.equal(resolveToken(undefined, {}), undefined);

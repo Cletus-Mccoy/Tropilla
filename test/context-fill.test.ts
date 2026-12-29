@@ -4,7 +4,6 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { createParser } from '../src/connectors/cli-parsers.ts';
 import { openclaw, sessionContext } from '../src/connectors/openclaw-ws.ts';
 import type { AgentConfig } from '../src/core/connector.ts';
@@ -14,11 +13,11 @@ import { loadConfig, type HubConfig } from '../src/core/config.ts';
 import type { AnyStoredEvent } from '../src/core/events.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 // Card 40: how full the agent's context window is, per chat. The connector reports the prompt size of the run's latest model call
 // (`context_tokens` on its usage event) and, when it knows it, the window (`context_window`); the hub puts both on RUN_FINISHED.
 
-const until = async (f: () => boolean, ms = 5000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 15)); } };
 
 /** An OpenAI-compatible agent that answers one line, with a usage chunk when asked. */
 async function agentServer(usage: boolean) {

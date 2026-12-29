@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { assertUrlAllowed, BlockedUrlError, classifyIp, guardedFetch, matchesAllowed, type NetPolicy } from '../src/core/netguard.ts';
+import { test } from './harness.ts';
 
 const strict: NetPolicy = { allowPrivate: false, allowedHosts: [] };
 const dns = (map: Record<string, string[]>) => async (h: string) => { const a = map[h]; if (!a) throw new Error('nx'); return a; };

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
 import { Audit, auditRetentionDays } from '../src/server/audit.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test } from './harness.ts';
 
 const TOKEN = 'audit-test-fixture-value';
 const SECRET_VALUE = 'sk-must-never-be-logged-0123456789';

@@ -1342,12 +1342,12 @@ $('delbtn').onclick = askDelete;
 $('delok').onclick = deleteChat;
 $('delno').onclick = () => { $('delbar').hidden = true; };
 
-let refreshN = 0;
-async function refreshThreads() {
-  const n = ++refreshN;
+let refreshN = 0, refreshP;
+function refreshThreads() { return refreshP = refreshOnce(++refreshN); }
+async function refreshOnce(n) {
   const [r, pr] = await Promise.all([api('/api/threads'), api('/api/projects')]); if (!r.ok) return;
   const list = await r.json(), prs = pr.ok ? await pr.json() : [];
-  if (n !== refreshN) return; // a newer refresh was started: this answer may predate a chat made since
+  if (n !== refreshN) return refreshP; // a newer refresh was started: this answer may predate a chat made since, and whoever waits for this one draws the lists next, so it waits for the newer one
   const gone = threadId && threadList.some((t) => t.id === threadId) && !list.some((t) => t.id === threadId); // was listed, is no longer: deleted in another tab or by the API
   threadList = list; projects = prs; // assigned together with the redraw below: the list never shows a chat the header has not caught up with
   if (gone) { newChat(); toast('This chat was deleted.'); }

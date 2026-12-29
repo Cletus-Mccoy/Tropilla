@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { openclaw, redactFrame } from '../src/connectors/openclaw-ws.ts';
 import { fakeGateway } from './fake-gateway.ts';
+import { test } from './harness.ts';
 
 process.env.TROPILLA_DATA_DIR ??= mkdtempSync(join(tmpdir(), 'oc-data-'));
 

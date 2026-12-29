@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { hermes } from '../src/connectors/hermes.ts';
 import type { HubEventBody } from '../src/core/events.ts';
+import { test } from './harness.ts';
 
 /** Replays a recorded capture (fixtures/*.jsonl) as an SSE endpoint. */
 function replay(file: string) {

@@ -4,7 +4,6 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { builtinConnectors } from '../src/connectors/index.ts';
 import type { Capability } from '../src/core/connector-api.ts';
 import type { AgentConfig, Connector } from '../src/core/connector.ts';
@@ -13,6 +12,7 @@ import { scrub, safeUrlText, secretForms } from '../src/core/redact.ts';
 import { BUILTIN_CAPABILITIES } from '../src/server/describe.ts';
 import { fakeA0 } from './fake-a0.ts';
 import { fakeGateway } from './fake-gateway.ts';
+import { test } from './harness.ts';
 
 // The device key file of the OpenClaw connector under test lands in this directory, which the kit scans for the canaries.
 const DATA = mkdtempSync(join(tmpdir(), 'conf-data-'));

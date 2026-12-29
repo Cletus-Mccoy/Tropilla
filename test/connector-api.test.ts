@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { CONNECTOR_API_VERSION, checkOptions, loadConnectorDir, moduleToFactory, publicOptions, redactor, validateManifest, type ConnectorManifest } from '../src/core/connector-api.ts';
 import type { HubConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 const good = (over: Record<string, unknown> = {}) => ({ id: 'echo', name: 'Echo', version: '1.0.0', apiVersion: 1, entry: './index.mjs', capabilities: ['stream', 'history-hub'], ...over });
 const MODULE = `
@@ -132,7 +132,7 @@ test('a connector from a directory runs through the hub: options, secret, user, 
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   try {
-    const run = async () => { const r = await fetch(`${base}/api/runs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: 'e1', message: 'ping' }) }); const { threadId } = (await r.json()) as { threadId: string }; for (let i = 0; i < 50 && !store.events(threadId).some((e: { type: string }) => e.type === 'RUN_FINISHED'); i++) await new Promise((x) => setTimeout(x, 20)); return store.events(threadId); };
+    const run = async () => { const r = await fetch(`${base}/api/runs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: 'e1', message: 'ping' }) }); const { threadId } = (await r.json()) as { threadId: string }; await until(() => store.events(threadId).some((e: { type: string }) => e.type === 'RUN_FINISHED'), 'the run to finish'); return store.events(threadId); };
     const text = (evs: any[]) => evs.filter((e) => e.type === 'TEXT_MESSAGE_CONTENT').map((e) => e.delta).join('');
     assert.equal(text(await run()), 'hello ping key=17 user=owner n=1 optsKeys=greeting', 'defaults and options in, the secret only through ctx.secret, the hub user passed');
     assert.match(text(await run()), /n=2/, 'state persists between runs');

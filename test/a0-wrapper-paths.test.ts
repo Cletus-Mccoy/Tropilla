@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { test } from 'node:test';
 import { A0LogMapper } from '../src/connectors/agent-zero.ts';
 import type { AnyStoredEvent } from '../src/core/events.ts';
 import { makeManager } from '../src/core/manager.ts';
 import { Store } from '../src/server/store.ts';
+import { test } from './harness.ts';
 
 const nested = JSON.stringify({ heading: 'Running the report', content: JSON.stringify({ heading: 'report.py', content: 'rows: 42\nwarnings: none' }) });
 const wrapped = (heading: string, content: unknown) => JSON.stringify({ heading, content });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { test, until } from './harness.ts';
 
 // The page is one file with no build step, so these tests read web/index.html as text; the follow() loop is exercised by evaluating
 // its source with stubbed globals (the same trick as test/stream-errors.test.ts does for rawText).
@@ -55,8 +55,6 @@ function sse(events: object[], then: 'open' | 'close' | 'fail' = 'close'): Promi
   return Promise.resolve(new Response(stream, { status: 200 }));
 }
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 test('the page has a reconnect banner, hidden until the stream drops', () => {
   assert.match(html, /<div id="reconn" role="status" hidden><span id="reconntx">Connection lost\. Reconnecting…<\/span><\/div>/);
   assert.match(html, /#reconn\[hidden\] \{ display:none; \}/, 'hidden means display:none');
@@ -70,13 +68,14 @@ test('a dropped stream retries with backoff and resumes after the last event see
     sse([{ type: 'TEXT_MESSAGE_CONTENT', seq: 3 }], 'open'), // the retry connects and stays live
   ]);
   const p = env.follow('t1', 'demo');
-  await wait(80); // first read loop ends, backoff 1s is far too long to wait: just check the first retry has not happened yet
+  await until(() => env.state().hidden.reconn === false, 'the banner'); const dropped = Date.now(); // the first read loop ended; the retry comes 1 s later
   const s1 = env.state();
   assert.equal(s1.requests.length, 1, 'no instant retry storm');
   assert.equal(s1.requests[0], '/api/threads/t1/events', 'the first connect reads the whole log');
   assert.equal(s1.hidden.reconn, false, 'the banner shows while reconnecting');
   assert.match(s1.texts.reconntx!, /Reconnecting/);
-  await wait(1100);
+  await until(() => env.state().rendered.length === 3, 'the retry');
+  assert.ok(Date.now() - dropped > 800, 'it waited before trying again');
   const s2 = env.state();
   assert.equal(s2.requests.length, 2, 'the retry went out after the backoff');
   assert.equal(s2.requests[1], '/api/threads/t1/events?after=2', 'it resumes after the last seq rendered, not from scratch');
@@ -90,9 +89,8 @@ test('an error response also retries, and aborting (chat closed) stops the loop'
   const env = loadFollow();
   env.setPlan([Promise.resolve(new Response('x', { status: 503 })), sse([{ type: 'RUN_FINISHED', seq: 5 }], 'open')]);
   const p = env.follow('t9', 'demo');
-  await wait(50);
-  assert.equal(env.state().hidden.reconn, false, 'the banner shows for a failed connect too');
-  await wait(1100);
+  await until(() => env.state().hidden.reconn === false, 'the banner, which shows for a failed connect too');
+  await until(() => env.state().rendered.length === 1, 'the retry');
   assert.equal(env.state().requests[1], '/api/threads/t9/events', 'nothing was seen yet, so no after= is sent');
   assert.equal(env.state().hidden.reconn, true);
   void p;

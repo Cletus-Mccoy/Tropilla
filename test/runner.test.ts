@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { test } from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { goodRun, runFrames, startRunner, TOKEN } from './cli-harness.ts';
+import { test, until } from './harness.ts';
 
 // A killed process whose parent never reaps it stays a zombie (state Z) and still answers kill(pid, 0). In a CI job container
 // the process tree has no init that reaps orphans, so a zombie counts as dead here: it runs nothing and holds nothing.
@@ -167,7 +166,7 @@ test('cancel kills the agent and everything it started, whether asked by the end
     const c = await fetch(`${r.url}/v1/runs/${runId}/cancel`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}` } }); assert.equal(c.status, 202);
     for (;;) { const { value, done } = await reader.read(); if (done) break; buf += dec.decode(value, { stream: true }); }
     assert.ok(buf.includes('"reason":"cancelled"'), buf);
-    await sleep(300); assert.equal(alive(child), false, 'the child died with the agent'); assert.equal(r.active.size, 0);
+    await until(() => !alive(child) && !r.active.size, 'the agent and its child to end'); assert.equal(alive(child), false, 'the child died with the agent'); assert.equal(r.active.size, 0);
     assert.equal((await fetch(`${r.url}/v1/runs/${runId}/cancel`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}` } })).status, 404);
 
     // 2. the connection dropped (the hub aborted)
@@ -176,7 +175,7 @@ test('cancel kills the agent and everything it started, whether asked by the end
     const rd = res2.body!.getReader(); let b2 = ''; let child2 = 0;
     while (!child2) { const { value } = await rd.read(); b2 += dec.decode(value, { stream: true }); const m = /"child\\":(\d+)/.exec(b2); if (m) child2 = Number(m[1]); }
     assert.ok(alive(child2)); ac.abort();
-    for (let i = 0; i < 40 && (alive(child2) || r.active.size); i++) await sleep(100);
+    await until(() => !alive(child2) && !r.active.size, 'the agent and its child to end');
     assert.equal(alive(child2), false); assert.equal(r.active.size, 0);
   } finally { r.close(); }
 });

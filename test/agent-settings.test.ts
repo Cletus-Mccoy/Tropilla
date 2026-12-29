@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { checkValue, describeFields, missingRequired, otherOptions, secretNames } from '../src/core/agent-settings.ts';
 import { validateManifest, type ConfigSchema } from '../src/core/connector-api.ts';
 import type { HubConfig } from '../src/core/config.ts';
@@ -12,6 +11,7 @@ import { builtinConnectors } from '../src/connectors/index.ts';
 import { BUILTIN_SCHEMAS } from '../src/connectors/schemas.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 const schema: ConfigSchema = {
   type: 'object', required: ['baseUrl', 'apiKey'],
@@ -107,7 +107,7 @@ async function startHub(store: Store, cfg: Partial<HubConfig>) {
   /** Start a run and wait for it to end; the text the agent said, or the error. */
   const answer = async (agentId: string) => {
     const r = await call('POST', '/api/runs', { agentId, message: 'hi' });
-    for (let i = 0; i < 100 && !store.events(r.json.threadId).some((e: { type: string }) => e.type === 'RUN_FINISHED' || e.type === 'RUN_ERROR'); i++) await new Promise((x) => setTimeout(x, 20));
+    await until(() => store.events(r.json.threadId).some((e: { type: string }) => e.type === 'RUN_FINISHED' || e.type === 'RUN_ERROR'), 'the run to end');
     return store.events(r.json.threadId).map((e: any) => (e.type === 'TEXT_MESSAGE_CONTENT' ? e.delta : e.type === 'RUN_ERROR' ? `ERROR ${e.message}` : '')).join('');
   };
   return { call, answer, close: () => { server.closeAllConnections(); server.close(); } };
@@ -134,7 +134,7 @@ test('the settings of an agent: the form data, an edit that applies at once and 
     assert.equal(put.json.fields.find((f: any) => f.name === 'baseUrl').source, 'saved');
     assert.equal(put.json.fields.find((f: any) => f.name === 'streamUsage').value, true);
     const run = await h.call('POST', '/api/runs', { agentId: 'oa', message: 'hi' }); assert.equal(run.status, 202, run.text);
-    await new Promise((r) => setTimeout(r, 400));
+    await until(() => a.seen.length + b.seen.length > 0, 'the run to reach an address');
     assert.equal(b.seen.length, 1, 'the run went to the new address'); assert.equal(a.seen.length, 0);
     assert.equal(JSON.stringify(cfg), before, 'the config the hub was given is not touched');
 
@@ -200,10 +200,12 @@ test('credentials of an agent: the schema decides which fields exist, a stored o
     const form = await h2.call('GET', '/api/agents/oa/settings');
     assert.ok(!form.text.includes(KEY), 'the form never carries the value');
     const key = form.json.fields.find((f: any) => f.name === 'apiKey'); assert.deepEqual([key.set, key.source, key.hint], [true, 'stored', '…3210']);
-    await h2.call('POST', '/api/runs', { agentId: 'oa', message: 'hi' }); await new Promise((r) => setTimeout(r, 350));
+    let asked = a.seen.length;
+    await h2.call('POST', '/api/runs', { agentId: 'oa', message: 'hi' }); await until(() => a.seen.length > asked, 'the run to reach the agent');
     assert.equal(a.seen.at(-1)!.auth, `Bearer ${KEY}`, 'the stored key is the one the connector sends');
     assert.equal((await h2.call('PUT', '/api/agents/oa/settings', { options: { model: 'm2' } })).status, 200);
-    await h2.call('POST', '/api/runs', { agentId: 'oa', message: 'again' }); await new Promise((r) => setTimeout(r, 350));
+    asked = a.seen.length;
+    await h2.call('POST', '/api/runs', { agentId: 'oa', message: 'again' }); await until(() => a.seen.length > asked, 'the second run to reach the agent');
     assert.equal(a.seen.at(-1)!.auth, `Bearer ${KEY}`, 'a settings save keeps the stored key');
     assert.equal((await h2.call('DELETE', '/api/agents/oa/secrets/apiKey')).json.set, false);
     const audit = (await h2.call('GET', '/api/audit')).text; assert.ok(!audit.includes(KEY));

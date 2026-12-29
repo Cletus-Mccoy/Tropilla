@@ -2,10 +2,10 @@
 // Roles and agent grants (card 52): admins manage users; a member uses only the agents an admin granted them.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test } from './harness.ts';
 
 const TOKEN = 'users-test-token-0123456789abc';
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');

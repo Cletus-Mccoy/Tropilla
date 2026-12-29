@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { test } from './harness.ts';
 
 // The UI is one page with no build step, so these tests read web/index.html as text.
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');

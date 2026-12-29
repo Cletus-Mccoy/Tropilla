@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { mapAgentEvent, openclaw, sameSession } from '../src/connectors/openclaw-ws.ts';
 import type { HubEventBody } from '../src/core/events.ts';
 import { fakeGateway } from './fake-gateway.ts';
+import { limit, test } from './harness.ts';
 
 /**
  * The OpenClaw event stream as a live gateway sends it (fixtures/openclaw-*.jsonl, captured 2026-11-10 from a hub run, session and run ids
@@ -128,7 +128,7 @@ test('a run whose lifecycle ended but sent no final chat event is closed with it
   ];
   const started = Date.now();
   const ev = await replayRun(rows, { finalGraceMs: 60 });
-  assert.ok(Date.now() - started < 5000);
+  assert.ok(Date.now() - started < limit(5000));
   assert.equal(ev.at(-1)!.type, 'TEXT_MESSAGE_END');
   assert.equal((ev.find((e) => e.type === 'TEXT_MESSAGE_SNAPSHOT') as any).text, 'partial answer, complete', 'the terminal reply is the authoritative text');
 });

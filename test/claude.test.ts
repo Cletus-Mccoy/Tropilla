@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
-import { test } from 'node:test';
 import { API_VERSION, buildRequest, claude, explainError, resultText, toMessages } from '../src/connectors/claude.ts';
 import type { AgentConfig } from '../src/core/connector.ts';
 import type { HubEventBody } from '../src/core/events.ts';
 import { BUILTIN_CAPABILITIES } from '../src/server/describe.ts';
+import { limit, test, until } from './harness.ts';
 
 // The fixtures are the documented Messages API stream (https://docs.anthropic.com/en/api/messages-streaming), written out as raw server-sent events.
 // The claude-live-* ones ARE live captures (2026-11-11, claude-sonnet-5-5, recorded with `npm run capture:claude`, ids and blobs replaced); the others
@@ -126,8 +126,8 @@ test('cancel ends the run; a missing key does not stop the hub from creating the
   try {
     const ac = new AbortController();
     const done = collect(make({ baseUrl: api.baseUrl }).run({ ...input('x'), signal: ac.signal })).then(() => 'finished', (e: Error) => e.message);
-    setTimeout(() => ac.abort(), 100);
-    assert.equal(await Promise.race([done, new Promise((r) => setTimeout(() => r('hung'), 3000))]), 'cancelled');
+    await until(() => api.seen.length === 1, 'the request to reach the API'); ac.abort();
+    assert.equal(await Promise.race([done, new Promise((r) => setTimeout(() => r('hung'), limit(5000)).unref())]), 'cancelled');
   } finally { api.close(); }
   const c = claude({ id: 'nk', type: 'claude', options: { apiKeyEnv: 'TROPILLA_TEST_CLAUDE_UNSET' } } as AgentConfig);
   await assert.rejects(collect(c.run(input('x'))), /no API key for this agent: set it in its settings/);
@@ -162,7 +162,7 @@ test('through the hub: the run shows in the chat, and the stats hold the exact t
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const call = async (method: string, path: string, body?: unknown) => { const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: r.status, json: (await r.json().catch(() => ({}))) as any }; };
-  const run = async () => { const r = await call('POST', '/api/runs', { agentId: 'cl', message: 'hello' }); for (let i = 0; i < 100 && !store.events(r.json.threadId).some((e: { type: string }) => e.type === 'RUN_FINISHED' || e.type === 'RUN_ERROR'); i++) await new Promise((x) => setTimeout(x, 20)); await new Promise((x) => setTimeout(x, 30)); return r.json.threadId as string; };
+  const run = async () => { const r = await call('POST', '/api/runs', { agentId: 'cl', message: 'hello' }); await until(() => store.stats.runsForThread(r.json.threadId).length > 0, 'the run to end'); return r.json.threadId as string; };
   try {
     const t1 = await run();
     assert.equal(text(store.events(t1) as never), 'Hello, world!');

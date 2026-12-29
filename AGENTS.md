@@ -33,6 +33,14 @@ A deployment-agnostic web UI for chatting with several AI agents, with per-agent
 
 `npm test` sets its variable in POSIX shell syntax. On Windows without a POSIX shell, set `TROPILLA_ALLOW_PRIVATE_URLS=1` and run `node --test "test/*.test.ts"` yourself. One file: `TROPILLA_ALLOW_PRIVATE_URLS=1 node --test test/hub.test.ts`.
 
+### Time in tests
+
+CI shares its machine, so a test must not depend on how fast it is. Take `test`, `until`, `limit` and `sleep` from `test/harness.ts`, not from `node:test`:
+
+- wait for the thing itself with `until(() => condition, 'what it is')`, never for a number of milliseconds;
+- when a test needs a time limit of the product or a budget, wrap it in `limit(ms)`, which is four times as long on CI (`TEST_TIME_FACTOR=<n>` sets it by hand);
+- a test is cut off after a minute (four on CI) and fails by name; one that needs longer, such as a browser test, passes its own `timeout`.
+
 ### Browser test
 
 `test/browser.test.ts` starts a hub with the demo agent, loads the page in headless Chrome and runs the steps in `test/e2e/driver.js`. A change to what the page does gets a step there.

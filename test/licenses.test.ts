@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { licenseOk, readDeps, report } from '../tools/licenses.ts';
+import { test } from './harness.ts';
 
 test('permissive licences pass; copyleft, unknown and missing ones fail', () => {
   for (const ok of ['MIT', 'Apache-2.0', 'ISC', 'BSD-3-Clause', '(MIT OR Apache-2.0)', 'MIT AND BSD-2-Clause', '(MIT AND (ISC OR GPL-3.0))', 'Apache-2.0+']) assert.equal(licenseOk(ok), true, ok);

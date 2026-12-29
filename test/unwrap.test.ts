@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
 import { A0LogMapper } from '../src/connectors/agent-zero.ts';
 import type { HubEventBody } from '../src/core/events.ts';
 import { sectionsToText, unwrapHeading } from '../src/core/unwrap.ts';
+import { test } from './harness.ts';
 
 // Exactly what Agent Zero produced in the chat that prompted this (cut off mid-stream at "os.makedirs").
 const SAMPLE =
@@ -120,8 +120,9 @@ test('no layer shows as raw JSON: nested wrappers, list or object content, and a
 });
 
 test('a very long output unwraps quickly and completely (500 KB)', () => {
-  const big = 'x\n'.repeat(250_000), t0 = Date.now();
+  // Processor time, not the clock: on a busy machine the clock also counts the other programs.
+  const big = 'x\n'.repeat(250_000), t0 = process.cpuUsage();
   const s = unwrapHeading(JSON.stringify({ heading: 'H', content: big }))!;
-  assert.equal(s[0]!.content.length, big.length); assert.ok(Date.now() - t0 < 1000, 'under a second');
+  assert.equal(s[0]!.content.length, big.length); const used = process.cpuUsage(t0); assert.ok(used.user + used.system < 1_000_000, `under a second of work, not ${(used.user + used.system) / 1000} ms`);
   assert.equal(web.unwrapMd(JSON.stringify({ heading: 'H', content: big })).length > big.length, true);
 });

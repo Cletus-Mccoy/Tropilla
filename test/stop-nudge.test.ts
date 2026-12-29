@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { calls } from './stop-nudge-plugin.ts';
+import { test, until } from './harness.ts';
 
 async function setup() {
   const cfg = {
@@ -31,18 +31,19 @@ async function setup() {
     return ((await r.json()) as { threadId: string }).threadId;
   };
   const post = (path: string) => fetch(`${base}${path}`, { method: 'POST' });
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  return { base, close, types, start, post, sleep };
+  /** A run of this agent that has begun its work (it goes on until it is stopped). */
+  const working = async (agentId: string) => { const id = await start(agentId); await until(() => calls.includes(`${agentId}:run:go`), 'the agent to work'); return id; };
+  const idle = async (threadId: string) => { await until(() => types(threadId).includes('RUN_ERROR'), 'the run to be stopped'); await until(async () => !((await (await fetch(`${base}/api/threads`)).json()) as { id: string; running: boolean }[]).find((t) => t.id === threadId)?.running, 'the chat to be idle'); };
+  return { close, types, working, idle, post };
 }
 
 test('stop aborts the run and also tells the agent itself to stop', async () => {
-  const { close, types, start, post, sleep } = await setup();
+  const { close, types, working, idle, post } = await setup();
   try {
     calls.length = 0;
-    const id = await start('native');
-    await sleep(100);
+    const id = await working('native');
     assert.equal((await post(`/api/threads/${id}/cancel`)).status, 202);
-    await sleep(150);
+    await idle(id); await until(() => calls.includes(`native:stop:${id}`), 'the agent to be told');
     assert.ok(calls.includes(`native:stop:${id}`), 'connector.stop was called');
     assert.ok(types(id).includes('RUN_ERROR'));
   } finally {
@@ -51,11 +52,10 @@ test('stop aborts the run and also tells the agent itself to stop', async () => 
 });
 
 test('nudge uses the connector when it has a native nudge and leaves the run going', async () => {
-  const { close, types, start, post, sleep } = await setup();
+  const { close, types, working, post } = await setup();
   try {
     calls.length = 0;
-    const id = await start('native');
-    await sleep(100);
+    const id = await working('native');
     const r = await post(`/api/threads/${id}/nudge`);
     assert.equal(r.status, 202);
     assert.equal(((await r.json()) as { mode: string }).mode, 'native');
@@ -68,15 +68,14 @@ test('nudge uses the connector when it has a native nudge and leaves the run goi
 });
 
 test('nudge without a native one stops the run and sends "continue" in a new run', async () => {
-  const { close, types, start, post, sleep } = await setup();
+  const { close, types, working, post } = await setup();
   try {
     calls.length = 0;
-    const id = await start('plain');
-    await sleep(100);
+    const id = await working('plain');
     const r = await post(`/api/threads/${id}/nudge`);
     assert.equal(r.status, 202);
     assert.equal(((await r.json()) as { mode: string }).mode, 'resend');
-    await sleep(250);
+    await until(() => types(id).at(-1) === 'RUN_FINISHED', 'the second run to finish');
     assert.ok(calls.includes('plain:run:Please continue where you left off.'));
     const t = types(id);
     assert.ok(t.includes('RUN_ERROR') && t.filter((x) => x === 'USER_MESSAGE').length === 2 && t.at(-1) === 'RUN_FINISHED');
@@ -86,12 +85,12 @@ test('nudge without a native one stops the run and sends "continue" in a new run
 });
 
 test('nudge on an idle thread is refused', async () => {
-  const { close, start, post, sleep } = await setup();
+  const { close, working, idle, post } = await setup();
   try {
-    const id = await start('plain');
-    await sleep(100);
+    calls.length = 0;
+    const id = await working('plain');
     await post(`/api/threads/${id}/cancel`);
-    await sleep(150);
+    await idle(id);
     assert.equal((await post(`/api/threads/${id}/nudge`)).status, 409);
   } finally {
     close();

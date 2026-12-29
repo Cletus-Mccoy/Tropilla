@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
 import type { AnyStoredEvent } from '../src/core/events.ts';
 import { createHub } from '../src/server/index.ts';
 import { Stats } from '../src/server/stats.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 const DAY = 86_400_000;
-const until = async (f: () => boolean | Promise<boolean>, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 15)); } };
 
 /** An OpenAI-compatible streaming agent: two text chunks, optionally a tool call, optionally a usage chunk (only when asked for). */
 async function agentServer(o: { usage?: boolean; tool?: boolean; fail?: boolean; delay?: number } = {}) {

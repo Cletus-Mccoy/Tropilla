@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
 import { createParser, PRESET_IDS } from '../src/connectors/cli-parsers.ts';
 import type { HubEventBody } from '../src/core/events.ts';
+import { test } from './harness.ts';
 
 // Real captures (2026-11-11) of Codex 0.167.1, Qwen Code 0.27.2 and OpenCode 1.19.5 running one shell command through a mock
 // OpenAI-compatible gateway (fixtures/cli-*.jsonl; paths and ids scrubbed). The agents' own models were the mock's canned answers: these

@@ -4,11 +4,11 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { test } from 'node:test';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import type { AnyStoredEvent, HubEventBody } from '../src/core/events.ts';
 import type { HubConfig } from '../src/core/config.ts';
+import { test } from './harness.ts';
 
 let n = 0;
 /** Append events the way the hub does: increasing seq per thread. */

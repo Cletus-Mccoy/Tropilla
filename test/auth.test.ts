@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createConnection } from 'node:net';
-import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
 import { Auth, inlineScriptHashes } from '../src/server/auth.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { readFileSync } from 'node:fs';
+import { test } from './harness.ts';
 
 const TOKEN = 'homelab-token-123';
 async function hub(extra: Partial<HubConfig> = {}, token: string | null = TOKEN) {

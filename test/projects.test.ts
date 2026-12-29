@@ -4,11 +4,11 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { test } from 'node:test';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import type { HubConfig } from '../src/core/config.ts';
 import { startMockAgent } from './mock-agent.ts';
+import { test, until } from './harness.ts';
 
 test('projects: create, move a chat, delete the project keeps the chat', () => {
   const s = new Store(':memory:');
@@ -109,9 +109,10 @@ test('API: the project list carries chat counts, and deleting a project ungroups
 
 test('threads report lastSeq and whether a run is active (for the status LED)', async () => {
   const { createServer } = await import('node:http');
+  let answer!: () => void; const asked = new Promise<void>((r) => { answer = r; }); // the agent answers when the test says so
   const slow = createServer(async (req, res) => {
     for await (const _ of req) void _;
-    await new Promise((r) => setTimeout(r, 700));
+    await asked;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'done' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
     res.end();
@@ -127,7 +128,7 @@ test('threads report lastSeq and whether a run is active (for the status LED)', 
   const during = await list();
   assert.equal(during.running, true);
   assert.ok(during.lastSeq >= 1);
-  await new Promise((r) => setTimeout(r, 1500));
+  answer(); await until(async () => !(await list()).running, 'the run to end');
   const after = await list();
   assert.equal(after.running, false);
   assert.ok(after.lastSeq > during.lastSeq, 'finishing the run added events');

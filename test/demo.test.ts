@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { demo } from '../src/connectors/demo.ts';
 import { loadConfig } from '../src/core/config.ts';
 import type { Connector } from '../src/core/connector.ts';
@@ -9,6 +8,7 @@ import { PRODUCT_NAME } from '../src/core/product.ts';
 import { checkAgent } from '../src/server/describe.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 const agent = () => demo({ id: 'demo', type: 'demo', options: { delayMs: 0 } });
 async function collect(c: Connector, message: string, signal = new AbortController().signal, threadId = 't') {
@@ -73,8 +73,7 @@ test('the demo agent reports itself as reachable, and a chat with it works end t
   try {
     const r = await fetch(`${base}/api/runs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: 'demo', message: 'what can you do' }) });
     const { threadId } = (await r.json()) as { threadId: string };
-    const t0 = Date.now();
-    while (!store.events(threadId).some((e) => e.type === 'RUN_FINISHED')) { if (Date.now() - t0 > 5000) throw new Error('run did not finish'); await new Promise((x) => setTimeout(x, 15)); }
+    await until(() => store.events(threadId).some((e) => e.type === 'RUN_FINISHED'), 'the run to finish');
     const reply = store.history(threadId).find((t) => t.role === 'assistant')!.text;
     assert.ok(reply.includes('demo agent') && reply.includes('what can you do'));
   } finally { server.closeAllConnections(); server.close(); }

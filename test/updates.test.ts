@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { compareSemver, parseSemver, UpdateChecker } from '../src/server/updates.ts';
+import { limit, test, until } from './harness.ts';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 const cmp = (a: string, b: string) => compareSemver(parseSemver(a)!, parseSemver(b)!);
@@ -56,8 +56,8 @@ test('the check is off by the environment or config, and by the saved setting; i
   const t = checker('0.9.2', github('v0.9.3')); t.c.setEnabled(false); await t.c.check(); assert.equal(t.calls(), 0);
   assert.deepEqual([t.c.view().enabled, t.c.view().locked], [false, false]); t.c.setEnabled(true); await t.c.check(); assert.equal(t.calls(), 1);
   const real = new UpdateChecker({ current: '0.9.2', get: () => undefined, set: () => {}, timeoutMs: 80, fetchFn: ((_u: string, init?: RequestInit) => new Promise((_r, rej) => init!.signal!.addEventListener('abort', () => rej(new Error('aborted'))))) as never });
-  const keep = setTimeout(() => {}, 3000); // AbortSignal.timeout does not keep the process alive on its own
-  const t0 = Date.now(); await real.check(); clearTimeout(keep); assert.ok(Date.now() - t0 < 1500, 'a hanging source is cut off by the timeout');
+  const keep = setTimeout(() => {}, limit(3000)); // AbortSignal.timeout does not keep the process alive on its own
+  const t0 = Date.now(); await real.check(); clearTimeout(keep); assert.ok(Date.now() - t0 < limit(1500), 'a hanging source is cut off by the timeout');
 });
 
 async function release(body: object) {
@@ -73,7 +73,6 @@ async function hub(cfg: Partial<HubConfig>) {
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return { base, store, close: () => { server.closeAllConnections(); server.close(); } };
 }
-const until = async (f: () => boolean | Promise<boolean>, ms = 4000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 20)); } };
 
 test('the hub: /api/version is public and matches package.json; the check reads the configured source once, as a bare GET, and the page learns of the newer release', async () => {
   const src = await release({ version: '99.0.0', url: 'https://example.org/notes' }); const h = await hub({ updateCheckUrl: src.url });

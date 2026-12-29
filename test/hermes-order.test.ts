@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { test } from 'node:test';
 import { hermes } from '../src/connectors/hermes.ts';
 import { makeOpenaiCompat } from '../src/connectors/openai-compat.ts';
 import { checkEvents } from '../src/core/conformance.ts';
 import type { RunInput } from '../src/core/connector.ts';
 import type { HubEventBody } from '../src/core/events.ts';
+import { test } from './harness.ts';
 
 // Card 37: in a Hermes chat the answer showed above the tool calls of its run. Hermes runs tools server-side and reports them as named
 // events inside one completion, so a line of text before a tool and the answer after it come on one stream. The UI keys a message

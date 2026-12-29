@@ -5,7 +5,6 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { builtinConnectors } from '../src/connectors/index.ts';
 import { BUILTIN_SCHEMAS } from '../src/connectors/schemas.ts';
 import { builtinSetup } from '../src/connectors/setup.ts';
@@ -13,6 +12,7 @@ import type { HubConfig } from '../src/core/config.ts';
 import { checkOptions } from '../src/core/connector-api.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test } from './harness.ts';
 
 async function hub(cfg: Partial<HubConfig>) {
   const { server } = await createHub({ host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], updateCheck: false, agents: [], ...cfg }, { store: new Store(':memory:') });

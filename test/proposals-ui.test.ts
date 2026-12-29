@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { test } from './harness.ts';
 
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
 const org = html.slice(html.indexOf('id="pOrg"'), html.indexOf('id="pMan"'));

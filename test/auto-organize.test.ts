@@ -4,13 +4,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import type { HubConfig } from '../src/core/config.ts';
 import type { AnyStoredEvent } from '../src/core/events.ts';
 import type { AutoOptions } from '../src/server/auto-organize.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 /** A fake OpenAI-compatible endpoint; `reply` decides each answer from the request body. */
 async function fakeLlm(reply: (body: any, n: number) => string | { status: number }, delay = 0) {
@@ -30,7 +30,6 @@ async function fakeLlm(reply: (body: any, n: number) => string | { status: numbe
 }
 
 const answer = (projectId: string | null, confidence: number, reason = 'fits') => JSON.stringify({ projectId, confidence, reason });
-const until = async (f: () => boolean | Promise<boolean>, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 15)); } };
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A chat with one user message and (optionally) an assistant reply, with events stamped at `ts`. */

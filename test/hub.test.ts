@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import type { HubConfig } from '../src/core/config.ts';
 import { startMockAgent } from './mock-agent.ts';
+import { test } from './harness.ts';
 
 async function setup() {
   const mock = await startMockAgent();
@@ -34,7 +34,7 @@ test('a run maps reasoning, tool call and text to hub events and is replayable',
     assert.equal(r.status, 202);
     const { threadId } = (await r.json()) as { threadId: string };
 
-    await new Promise((res) => setTimeout(res, 300)); // let the run finish
+    await readEvents(base, threadId); // live, until the run has ended; what follows is the replay
     const types = await readEvents(base, threadId);
     assert.deepEqual(
       types.filter((t) => t !== 'TEXT_MESSAGE_CONTENT'),
@@ -71,14 +71,14 @@ test('rejects requests without the token when one is set', async () => {
   }
 });
 
-/** Read the SSE stream for a finished thread until it goes quiet. */
+/** Read the SSE stream of a thread until its run has ended, and a moment longer for anything sent after the end. */
 async function readEvents(base: string, threadId: string, after = 0): Promise<string[]> {
   const ac = new AbortController();
   const res = await fetch(`${base}/api/threads/${threadId}/events?after=${after}`, { signal: ac.signal });
   const types: string[] = [];
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '';
-  const timer = setTimeout(() => ac.abort(), 400);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     for (;;) {
       const { value, done } = await reader.read();
@@ -86,9 +86,10 @@ async function readEvents(base: string, threadId: string, after = 0): Promise<st
       buf += value;
       for (const m of buf.matchAll(/data: (\{.*\})\n\n/g)) types.push(JSON.parse(m[1]!).type);
       buf = buf.slice(buf.lastIndexOf('\n\n') + 2);
+      if (types.some((t) => t === 'RUN_FINISHED' || t === 'RUN_ERROR')) timer ??= setTimeout(() => ac.abort(), 100);
     }
   } catch {
-    /* aborted after quiet period */
+    /* the abort above */
   }
   clearTimeout(timer);
   return types;
@@ -125,7 +126,6 @@ test('an error reported inside the stream fails the run instead of being shown a
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const run = await (await fetch(base + '/api/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: 'bad', message: 'go' }) })).json();
-  await new Promise((r) => setTimeout(r, 400));
   const ctl = new AbortController();
   const res = await fetch(`${base}/api/threads/${run.threadId}/events`, { signal: ctl.signal });
   const text = await new Promise<string>((resolve) => { let buf = ''; const rd = res.body!.getReader(); const dec = new TextDecoder();

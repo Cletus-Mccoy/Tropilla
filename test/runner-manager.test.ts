@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
 import { loadConfig } from '../src/core/config.ts';
 import type { AgentConfig, Connector, ConnectorFactory } from '../src/core/connector.ts';
@@ -16,6 +15,7 @@ import { clampLimits, containerName, nameOf, runnerSpec, volumeName } from '../s
 import { createHub } from '../src/server/index.ts';
 import type { RunnerManagerClient } from '../src/server/runner-manager-client.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 const DIGEST = `sha256:${'a'.repeat(64)}`;
 const IMG = `example/tropilla-runner@${DIGEST}`;
@@ -250,7 +250,7 @@ test('hub heartbeat: agents that are on are asked for again (a restarted manager
   const { client, log, state } = fakeClient(), cli = recordingCli();
   const h = await hub([cliAgent('c1'), { ...cliAgent('off1'), enabled: false }], client, { cli: cli.load }, { beatMs: 20 });
   try {
-    const waitFor = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(ok()); };
+    const waitFor = (ok: () => boolean) => until(ok);
     await waitFor(() => log.filter((l) => l === 'ensure c1 codex').length >= 2);
     assert.ok(!log.some((l) => l.startsWith('ensure off1')), 'an agent that is off is not asked for');
     const first = String(cli.built.at(-1)!.options.runnerToken);
@@ -299,7 +299,7 @@ test('hub heartbeat (managed mode): uses the preset saved in Settings, so an age
   try {
     assert.equal((await h.call('POST', '/api/agents', { id: 'c3', type: 'cli' })).status, 201);
     assert.equal((await h.call('PUT', '/api/agents/c3/settings', { options: { preset: 'codex', model: 'chat', gatewayUrl: 'http://127.0.0.1:4000/v1' } })).status, 200);
-    const waitFor = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(ok(), `log: ${log.join(' | ')}`); };
+    const waitFor = (ok: () => boolean) => until(ok).catch((e) => { throw new Error(`${e.message}; log: ${log.join(' | ')}`); });
     await waitFor(() => log.filter((l) => l === 'ensure c3 codex').length >= 2);
     assert.equal(log.filter((l) => l.startsWith('ensure c3') && !l.startsWith('ensure c3 codex')).length, 0, 'every ask uses the saved preset');
   } finally { h.close(); }
@@ -314,7 +314,7 @@ test('hub heartbeat (managed mode): an agent removed while a heartbeat ask is in
     assert.equal((await h.call('PUT', '/api/agents/c4/settings', { options: { preset: 'codex', model: 'chat', gatewayUrl: 'http://127.0.0.1:4000/v1' } })).status, 200);
     const builds = cli.built.length;
     state.gone = true; state.delayMs = 80; state.removeDelayMs = 150; // the next heartbeat ask finds no runner and answers late, with a new token, while the removal still waits on the manager
-    const waitFor = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(ok(), `log: ${log.join(' | ')}`); };
+    const waitFor = (ok: () => boolean) => until(ok).catch((e) => { throw new Error(`${e.message}; log: ${log.join(' | ')}`); });
     const asks = log.length;
     await waitFor(() => log.length > asks); // a heartbeat ask is now waiting on the manager
     assert.equal((await h.call('DELETE', '/api/agents/c4')).status, 200);
@@ -343,7 +343,7 @@ test('hub: a managed agent that failed because the manager was not up yet comes 
     assert.equal((await h.agent('c1')).state, 'error');
     f.state.fail = undefined;
     let st = '';
-    for (let i = 0; i < 100 && st !== 'on'; i++) { await new Promise((r) => setTimeout(r, 20)); st = (await h.agent('c1')).state; }
+    await until(async () => (st = (await h.agent('c1')).state) === 'on', 'the agent to come on');
     assert.equal(st, 'on');
   } finally { h.close(); }
 });

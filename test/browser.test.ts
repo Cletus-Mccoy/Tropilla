@@ -6,11 +6,11 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { fakeA0 } from './fake-a0.ts';
+import { factor, limit, test } from './harness.ts';
 
 /**
  * The main flows in a real browser: sign in, start chats against the demo agent, switch chats, search, projects, Stop, Settings.
@@ -30,7 +30,7 @@ function findChrome(): string | undefined {
 const chrome = findChrome();
 const required = process.env.REQUIRE_BROWSER_TEST === '1';
 
-async function runBrowser(o: { width: number; height: number; hash?: string; minSteps: number; delayMs?: number; stuck?: boolean; subagents?: boolean }) {
+async function runBrowser(o: { width: number; height: number; hash?: string; minSteps: number; delayMs?: number; stuck?: boolean; subagents?: boolean; limitMs: number }) {
   assert.ok(chrome, 'REQUIRE_BROWSER_TEST=1 but no Chrome or Chromium was found (set CHROME_BIN)');
   const driver = readFileSync(fileURLToPath(new URL('./e2e/driver.js', import.meta.url)), 'utf8');
   process.env.E2E_A0 = 'x';
@@ -51,7 +51,7 @@ async function runBrowser(o: { width: number; height: number; hash?: string; min
   const result = new Promise<string>((r) => { deliver = r; });
   const proxy = createServer(async (req, res) => {
     if (req.url === '/__xss.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(readFileSync(fileURLToPath(new URL('./xss-corpus.json', import.meta.url)), 'utf8')); }
-    if (req.url === '/__e2e.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(driver); }
+    if (req.url === '/__e2e.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`window.__timeFactor = ${factor};\n${driver}`); }
     const chunks: Buffer[] = [];
     if (req.method !== 'GET' && req.method !== 'HEAD') await new Promise<void>((ok) => { req.on('data', (d) => chunks.push(d)); req.on('end', () => ok()); });
     const body = Buffer.concat(chunks);
@@ -81,7 +81,7 @@ async function runBrowser(o: { width: number; height: number; hash?: string; min
   const child = spawn(chrome!, ['--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage', `--window-size=${o.width},${o.height}`, `--user-data-dir=${dataDir}`, `http://127.0.0.1:${proxyPort}/${o.hash ? '#' + o.hash : ''}`], { stdio: 'ignore' });
   let guard: ReturnType<typeof setTimeout> | undefined;
   try {
-    const raw = await Promise.race([result, new Promise<string>((_, rej) => { guard = setTimeout(() => rej(new Error('the page produced no result within 150 s')), 150_000); }), new Promise<string>((_, rej) => child.on('error', rej))]);
+    const raw = await Promise.race([result, new Promise<string>((_, rej) => { guard = setTimeout(() => rej(new Error(`the page produced no result within ${o.limitMs / 1000} s`)), o.limitMs); }), new Promise<string>((_, rej) => child.on('error', rej))]);
     const out = JSON.parse(raw) as { ok: boolean; error?: string; steps: { name: string; ok: boolean; error?: string }[] };
     const failed = out.steps.filter((s) => !s.ok);
     assert.deepEqual(failed, [], `failed steps (the run said: ${out.error ?? 'ok'})`);
@@ -99,8 +99,11 @@ async function runBrowser(o: { width: number; height: number; hash?: string; min
   }
 }
 
+// A browser run gets its own limit: the page has to say how far it came before the test is cut off. The long one takes half a minute on a
+// quiet machine, the others two seconds; single steps give up sooner (waitFor in the driver).
+const long = limit(150_000), short = limit(60_000);
 const skip = !chrome && !required ? 'no Chrome or Chromium (set CHROME_BIN)' : false;
-test('browser: sign in, chat with the demo agent, switch, search, projects, scroll controls, stop, settings', { skip, timeout: 240_000 }, () => runBrowser({ width: 1280, height: 900, minSteps: 12, delayMs: 8 }));
-test('browser: on a phone-sized window the New chat button is level with the composer and nothing overlaps', { skip, timeout: 150_000 }, () => runBrowser({ width: 500, height: 800, hash: 'scenario=layout', minSteps: 2 }));
-test('browser: a chat whose run was left open by a restart is closed on opening and Send is enabled while the agent is idle', { skip, timeout: 150_000 }, () => runBrowser({ width: 1100, height: 800, hash: 'scenario=stuck', minSteps: 4, stuck: true }));
-test('browser: a sub-agent tool call opens its transcript in a modal, which refreshes and closes (card 35)', { skip, timeout: 150_000 }, () => runBrowser({ width: 1200, height: 850, hash: 'scenario=subagents', minSteps: 3, subagents: true }));
+test('browser: sign in, chat with the demo agent, switch, search, projects, scroll controls, stop, settings', { skip, timeout: long + limit(15_000) }, () => runBrowser({ limitMs: long, width: 1280, height: 900, minSteps: 12, delayMs: 8 }));
+test('browser: on a phone-sized window the New chat button is level with the composer and nothing overlaps', { skip, timeout: short + limit(15_000) }, () => runBrowser({ limitMs: short, width: 500, height: 800, hash: 'scenario=layout', minSteps: 2 }));
+test('browser: a chat whose run was left open by a restart is closed on opening and Send is enabled while the agent is idle', { skip, timeout: short + limit(15_000) }, () => runBrowser({ limitMs: short, width: 1100, height: 800, hash: 'scenario=stuck', minSteps: 4, stuck: true }));
+test('browser: a sub-agent tool call opens its transcript in a modal, which refreshes and closes (card 35)', { skip, timeout: short + limit(15_000) }, () => runBrowser({ limitMs: short, width: 1200, height: 850, hash: 'scenario=subagents', minSteps: 3, subagents: true }));

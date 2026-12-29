@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ALIASED_ENV_NAMES, deprecatedEnvWarnings, loadConfig } from '../src/core/config.ts';
 import { DEFAULT_KEY_ENV, DEPRECATED_KEY_ENV, makeManager, managerKey } from '../src/core/manager.ts';
 import { DEPRECATED_ENV_PREFIX, ENV_PREFIX, LEGACY_ENV_PREFIX, PRODUCT_NAME, TAGLINE } from '../src/core/product.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test } from './harness.ts';
 
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');

@@ -5,13 +5,12 @@ import { createServer, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { test } from 'node:test';
 import type { AnyStoredEvent, HubEventBody } from '../src/core/events.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
-const until = async (f: () => boolean | Promise<boolean>, ms = 6000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 25)); } };
 
 let n = 0;
 function chat(s: Store, id: string, words: string) {
@@ -140,7 +139,7 @@ test('page: delete has a confirm step that says the agent session is kept, handl
   assert.match(html, /api\(`\/api\/threads\/\$\{id\}`, \{ method: 'DELETE' \}\)/);
   assert.match(html, /j\.code === 'RUN_ACTIVE'/);
   assert.match(html, /const gone = threadId && threadList\.some\(\(t\) => t\.id === threadId\) && !list\.some\(\(t\) => t\.id === threadId\)/, 'a chat that was listed and no longer is closes in this tab');
-  assert.match(html, /if \(n !== refreshN\) return;/, 'a stale list answer cannot close a chat made since');
+  assert.match(html, /if \(n !== refreshN\) return refreshP;/, 'a stale list answer cannot close a chat made since');
   assert.match(html, /del\.onclick = \(e\) => \{ e\.stopPropagation\(\);/, 'the sidebar delete does not also open the row twice');
   assert.match(html, /thread_deleted: 'Chat deleted'/);
 });

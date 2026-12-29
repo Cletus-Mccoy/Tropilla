@@ -8,13 +8,13 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
 import type { AnyStoredEvent } from '../src/core/events.ts';
 import { adminOnly, createHub } from '../src/server/index.ts';
 import { Jobs } from '../src/server/jobs.ts';
 import { Store } from '../src/server/store.ts';
 import { fakeOidc, signIn } from './fake-oidc.ts';
+import { test, until } from './harness.ts';
 
 const TOKEN = 'isolation-test-token-0123456789';
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -172,7 +172,7 @@ test('organize jobs and proposals only ever look at the caller’s own chats and
   try {
     const aJob = await h.asA('POST', '/api/manage/jobs', { type: 'organize' });
     assert.equal(aJob.status, 202);
-    const wait = async (call: typeof h.asA, id: string) => { for (let i = 0; i < 200; i++) { const j = (await call('GET', `/api/manage/jobs/${id}`)).json.job; if (j.status !== 'running') return j; await new Promise((r) => setTimeout(r, 15)); } throw new Error('job did not finish'); };
+    const wait = async (call: typeof h.asA, id: string) => { let j: any; await until(async () => (j = (await call('GET', `/api/manage/jobs/${id}`)).json.job).status !== 'running', 'the job to finish'); return j; };
     await wait(h.asA, aJob.json.job.id);
     assert.equal((await h.bCookie('GET', `/api/manage/jobs/${aJob.json.job.id}`)).status, 404, 'A’s job is unknown to B');
     assert.equal((await h.bCookie('GET', '/api/manage/jobs/latest')).status, 404, 'B has no latest job');

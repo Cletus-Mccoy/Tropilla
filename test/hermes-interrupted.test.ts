@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { test } from 'node:test';
 import { HERMES_INTERRUPTED, hermes } from '../src/connectors/hermes.ts';
 import type { HubEventBody } from '../src/core/events.ts';
+import { test } from './harness.ts';
 
 // Seen on a live hub (0.13.5): Hermes restarted mid-reply closes the turn cleanly (finish_reason, [DONE]) with a usage report of all zeros.
 const chunk = (o: object) => `data: ${JSON.stringify(o)}\n\n`;

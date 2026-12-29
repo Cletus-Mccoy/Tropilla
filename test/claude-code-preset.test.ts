@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { PRESETS, type RunParams } from '../src/runner/presets.ts';
 import { configFromEnv } from '../src/runner/server.ts';
+import { test } from './harness.ts';
 
 const API = 'https://api.anthropic.com';
 const params = (over: Partial<RunParams> = {}): RunParams => ({ prompt: '--looks-like-a-flag', model: 'sonnet', baseUrl: API, apiKey: 'sk-ant-api03-x', home: '/h', cwd: '/w', extraOptions: {}, ...over });

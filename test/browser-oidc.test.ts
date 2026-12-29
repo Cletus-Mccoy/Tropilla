@@ -9,10 +9,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { fakeOidc } from './fake-oidc.ts';
+import { limit, sleep, test } from './harness.ts';
 
 function findChrome(): string | undefined {
   if (process.env.CHROME_BIN) return process.env.CHROME_BIN;
@@ -26,12 +26,11 @@ const required = process.env.REQUIRE_BROWSER_TEST === '1';
 const skip = chrome?.endsWith('.exe') ? 'Windows Chrome from WSL is not supported by this test (DevTools port)' : !chrome && !required ? 'no Chrome or Chromium (set CHROME_BIN)' : false;
 
 const freePort = () => new Promise<number>((ok) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = (s.address() as { port: number }).port; s.close(() => ok(p)); }); });
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A minimal DevTools-protocol client for one page. */
 async function devtools(port: number) {
   let target: { webSocketDebuggerUrl: string } | undefined;
-  for (let i = 0; i < 100 && !target; i++) {
+  for (const end = Date.now() + limit(30_000); !target && Date.now() < end;) {
     try { target = ((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[]).find((t) => t.type === 'page'); } catch { /* not up yet */ }
     if (!target) await sleep(100);
   }
@@ -43,14 +42,14 @@ async function devtools(port: number) {
   const send = (method: string, params: object = {}) => new Promise<any>((ok) => { const id = ++next; waiting.set(id, ok); ws.send(JSON.stringify({ id, method, params })); });
   const evaluate = async (expression: string) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
   const until = async (what: string, expression: string, ms = 20_000) => {
-    const end = Date.now() + ms;
+    const end = Date.now() + limit(ms);
     while (Date.now() < end) { try { if (await evaluate(expression)) return; } catch { /* navigating */ } await sleep(150); }
     throw new Error(`${what}: not reached; the page is at ${await evaluate('location.href').catch(() => '?')} showing ${JSON.stringify(String(await evaluate('document.body && document.body.innerText').catch(() => '')).slice(0, 200))}`);
   };
   return { send, evaluate, until, close: () => ws.close() };
 }
 
-test('browser: an invite goes through its confirmation page, the provider and back, signed in; the sign-in button works too', { skip, timeout: 120_000 }, async () => {
+test('browser: an invite goes through its confirmation page, the provider and back, signed in; the sign-in button works too', { skip, timeout: limit(120_000) }, async () => {
   assert.ok(chrome, 'REQUIRE_BROWSER_TEST=1 but no Chrome or Chromium was found (set CHROME_BIN)');
   const idp = await fakeOidc();
   const dir = mkdtempSync(join(tmpdir(), 'tropilla-oidc-e2e-'));

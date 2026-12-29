@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { agentZero } from '../src/connectors/agent-zero.ts';
 import type { AnyStoredEvent } from '../src/core/events.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { fakeA0 } from './fake-a0.ts';
+import { test, until } from './harness.ts';
 
-const until = async (f: () => boolean | Promise<boolean>, ms = 6000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 25)); } };
 
 async function hub(a0url: string, store = new Store(':memory:'), idleSeconds = 0.08) {
   const { server } = await createHub({ host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], staleRunMs: 0, agents: [{ id: 'a0', type: 'agent-zero', history: 'none', options: { baseUrl: a0url, username: 'u', password: 'p', pollMs: 15, idleSeconds, notTakenSeconds: 0.4 } }] }, { store });

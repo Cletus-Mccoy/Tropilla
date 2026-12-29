@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -14,6 +13,7 @@ import { guardedFetch } from '../src/core/netguard.ts';
 import { loadConfig, type HubConfig } from '../src/core/config.ts';
 import { underBaseUrl } from '../src/runner/server.ts';
 import { DatabaseSync } from 'node:sqlite';
+import { test } from './harness.ts';
 
 const listen = async (h: (req: IncomingMessage, res: ServerResponse) => void) => {
   const server = createServer(h);

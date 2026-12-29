@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import type { AnyStoredEvent } from '../src/core/events.ts';
 import { createHub } from '../src/server/index.ts';
 import { mergeDeltas, resumeSeq } from '../src/server/replay.ts';
 import { Store } from '../src/server/store.ts';
+import { test } from './harness.ts';
 
 // Replaying a chat joins per-token deltas (text, reasoning, tool arguments) of the same stream into one event, so a long
 // chat opens at once. Live events are not joined, and nothing changes in the store.

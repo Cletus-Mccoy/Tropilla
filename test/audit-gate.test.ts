@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { judge } from '../tools/audit.ts';
+import { test } from './harness.ts';
 
 const FAIL = new Set(['high', 'critical']);
 const clean = JSON.stringify({ vulnerabilities: {}, metadata: {} });

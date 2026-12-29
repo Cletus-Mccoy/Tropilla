@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { test } from './harness.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const walk = (dir: string): string[] =>

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
-import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { agentZero, tokenStatusUsage } from '../src/connectors/agent-zero.ts';
 import type { ConnectorFactory } from '../src/core/connector.ts';
@@ -11,11 +10,11 @@ import type { HubConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { fakeA0 } from './fake-a0.ts';
+import { test, until } from './harness.ts';
 
 // Card 41: the context meter's window read from the agent's own model server or gateway (vLLM model list, LiteLLM model info, the Anthropic
 // Models API), in the background, cached per connector (agent and model), and only when neither the agent setting nor the connector says it.
 
-const until = async (f: () => boolean, ms = 5000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 15)); } };
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
 type Route = (req: IncomingMessage) => { status?: number; body: unknown } | undefined;
@@ -145,7 +144,7 @@ test('hub: an openai-compat agent on vLLM gets the detected window on RUN_FINISH
   try {
     const first = await hub.run('auto');
     assert.ok(first && first.used === 1200 && (first.max === undefined || first.max === 32768), 'the first run may finish before the lookup');
-    await until(() => s.gets().length >= 1); await tick();
+    await until(async () => (await hub.run('auto'))?.max, 'the detected window to arrive');
     assert.deepEqual(await hub.run('auto'), { used: 1200, max: 32768 });
     assert.deepEqual(await hub.run('auto'), { used: 1200, max: 32768 });
     assert.equal(s.gets().length, 1, 'cached: one lookup for three runs');

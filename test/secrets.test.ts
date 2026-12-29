@@ -4,11 +4,11 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import type { HubConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { loadKey, newKey, open, parseKey, redact, SecretError, SecretStore, seal } from '../src/server/secrets.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'tropilla-sec-'));
 
@@ -134,7 +134,7 @@ test('connector secrets: set over the API, masked everywhere, applied to the con
     assert.ok(!(await h.call('GET', '/api/agents')).text.includes(KEY));
     const chat = await h.call('POST', '/api/runs', { agentId: 'a', message: 'hello' });
     assert.ok(chat.status < 300, chat.text);
-    await new Promise((r) => setTimeout(r, 400));
+    await until(() => seenKeys.length > 0, 'the run to reach the agent');
     assert.ok(seenKeys.includes(`Bearer ${KEY}`), 'the connector uses the stored key');
     assert.equal((await h.call('PUT', '/api/agents/a/secrets/nope', { value: 'x' })).status, 404);
     assert.equal((await h.call('PUT', '/api/agents/zzz/secrets/apiKey', { value: 'x' })).status, 404);

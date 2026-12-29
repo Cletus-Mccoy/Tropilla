@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { test } from 'node:test';
 import { builtinConnectors } from '../src/connectors/index.ts';
 import { AgentBusyError, type AgentConfig, type Connector, type RunInput } from '../src/core/connector.ts';
 import { canary, formatReport, runConformance, type Scenario } from '../src/core/conformance.ts';
@@ -10,6 +9,7 @@ import type { HubEventBody } from '../src/core/events.ts';
 import { BUILTIN_CAPABILITIES } from '../src/server/describe.ts';
 import { BUILTIN_SCHEMAS } from '../src/connectors/schemas.ts';
 import { startRunner } from './cli-harness.ts';
+import { test, until } from './harness.ts';
 
 const logged: string[] = [];
 for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const) { const orig = console[m].bind(console); console[m] = (...a: unknown[]) => { logged.push(a.map(String).join(' ')); orig(...a); }; }
@@ -34,8 +34,8 @@ async function fakeRunner(frames: (body: any, n: number) => any[], opts: { statu
       if (opts.status && opts.status !== 200) { res.writeHead(opts.status, { 'content-type': 'application/json' }); return void res.end(JSON.stringify({ error: opts.error ?? 'refused' })); }
       res.writeHead(200, { 'content-type': 'application/x-ndjson' });
       res.write(JSON.stringify({ t: 'start', runId: '11111111-1111-1111-1111-111111111111' }) + '\n');
-      if (opts.hang) return;
       for (const f of frames(body, seen.length)) res.write(JSON.stringify(f) + '\n');
+      if (opts.hang) return;
       res.end();
     });
   });
@@ -120,13 +120,12 @@ test('a dead gateway: codex only says "Reconnecting"; the connector cancels the 
 });
 
 test('stop asks the runner to cancel the run, and aborting ends the run as cancelled', async () => {
-  const rn = await fakeRunner(() => [], { hang: true });
+  const rn = await fakeRunner(() => framesOf('cli-codex-tool').slice(0, -1), { hang: true }); // it works, and never exits by itself
   try {
     const c = make({ runnerUrl: rn.url, runnerToken: 'tok-0123456789abcdef' });
-    const run = collect(c.run(input('long job')));
-    const settled = run.then(() => 'done', (e) => String(e.message));
-    for (let i = 0; i < 100 && !rn.seen.length; i++) await new Promise((r) => setTimeout(r, 20));
-    await new Promise((r) => setTimeout(r, 100));
+    let events = 0;
+    const settled = (async () => { for await (const _ of c.run(input('long job'))) events++; })().then(() => 'done', (e) => String(e.message));
+    await until(() => events > 0, 'the run to be under way');
     await c.stop!('t1');
     assert.equal(await settled, 'cancelled');
     assert.ok(rn.seen.some((s) => s.path === '/v1/runs/11111111-1111-1111-1111-111111111111/cancel'), 'the runner was told to kill the process group');

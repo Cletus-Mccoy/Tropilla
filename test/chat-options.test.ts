@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { test } from 'node:test';
 import { builtinConnectors } from '../src/connectors/index.ts';
 import { BUILTIN_CHAT_SCHEMAS } from '../src/connectors/schemas.ts';
 import type { HubConfig } from '../src/core/config.ts';
@@ -11,6 +10,7 @@ import type { AgentConfig, Connector, RunInput } from '../src/core/connector.ts'
 import type { HubEventBody } from '../src/core/events.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 const listen = async (server: Server) => { await new Promise<void>((r) => server.listen(0, '127.0.0.1', r)); return `http://127.0.0.1:${(server.address() as { port: number }).port}`; };
 const make = (type: string, options: Record<string, unknown>): Connector => builtinConnectors[type]!({ id: 'ag', type, options } as AgentConfig);
@@ -68,7 +68,7 @@ async function startHub(store: Store, agents: AgentConfig[]) {
   const cfg: HubConfig = { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], agents };
   const { server } = await createHub(cfg, { store }); const base = await listen(server);
   const call = async (method: string, path: string, body?: unknown) => { const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }); return { status: r.status, json: (await r.json()) as any }; };
-  const idle = async (id: string) => { for (let i = 0; i < 200; i++) { if (!(await call('GET', '/api/threads')).json.find((t: any) => t.id === id)?.running) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail('the run did not end'); };
+  const idle = (id: string) => until(async () => !(await call('GET', '/api/threads')).json.find((t: any) => t.id === id)?.running, 'the run to end');
   return { call, idle, close: () => { server.closeAllConnections(); server.close(); } };
 }
 

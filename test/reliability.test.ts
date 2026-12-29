@@ -4,11 +4,11 @@ import { mkdtempSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import type { AnyStoredEvent } from '../src/core/events.ts';
 import { makeManager, ManagerError, statusError, type Manager } from '../src/core/manager.ts';
 import { Jobs } from '../src/server/jobs.ts';
 import { Store } from '../src/server/store.ts';
+import { test, until } from './harness.ts';
 
 type Step = { status: number; body?: string; headers?: Record<string, string>; delay?: number };
 async function endpoint(steps: Step[]) {
@@ -80,7 +80,6 @@ const fake = (log: string[], fail = false): Manager => ({
   async suggestProject(i) { log.push(i.title); if (fail) throw new Error('down'); return { projectId: 'p', confidence: 0.9, reason: 'ok' }; },
   async suggestTitle() { return { title: null }; }, async proposeProjects() { return []; }, async ping() { return { model: 'm', emptyReply: false }; },
 });
-const until = async (f: () => boolean, ms = 4000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 10)); } };
 
 test('an Organize job interrupted by a restart carries on from the next chat, not from the start', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'hub-jobs-'));

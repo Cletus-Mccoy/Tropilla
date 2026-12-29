@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { test } from 'node:test';
 import { builtinConnectors } from '../src/connectors/index.ts';
 import { a0ChildEvents, a0Children } from '../src/connectors/agent-zero.ts';
 import { hermesChildren } from '../src/connectors/hermes.ts';
@@ -14,6 +13,7 @@ import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { fakeGateway } from './fake-gateway.ts';
 import { reads } from './subagents-plugin.ts';
+import { test, until } from './harness.ts';
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`../fixtures/subagents-${name}.json`, import.meta.url), 'utf8'));
 const types = (ev: { type: string }[]) => ev.map((e) => e.type);
@@ -119,7 +119,7 @@ async function hub() {
   const start = async (agentId: string) => {
     const r = await fetch(`${base}/api/runs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId, message: 'go' }) });
     const id = ((await r.json()) as { threadId: string }).threadId;
-    for (let i = 0; i < 50; i++) { const t = (await (await fetch(`${base}/api/threads`)).json()) as { id: string; running: boolean }[]; if (!t.find((x) => x.id === id)?.running) break; await new Promise((r) => setTimeout(r, 20)); }
+    await until(async () => !((await (await fetch(`${base}/api/threads`)).json()) as { id: string; running: boolean }[]).find((x) => x.id === id)?.running, 'the run to end');
     return id;
   };
   const get = async (path: string) => { const r = await fetch(`${base}${path}`); return { status: r.status, body: (await r.json()) as any }; };

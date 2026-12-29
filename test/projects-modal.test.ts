@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { sleep, test } from './harness.ts';
 
 // The UI is one page with no build step, so these tests read web/index.html as text.
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
@@ -20,7 +20,7 @@ test('projects are managed in a modal, opened from the Projects button in the si
 
 test('no more prompt() or confirm() dialogs for projects, and no inline rename or delete buttons', () => {
   assert.ok(!/prompt\(/.test(html) && !/confirm\(/.test(html), 'no browser dialogs left');
-  const group = between('function projectGroup(', 'async function refreshThreads');
+  const group = between('function projectGroup(', 'function refreshThreads');
   assert.match(group, /New chat in this project/, 'the small + stays');
   assert.ok(!/Rename project|Delete project/.test(group), 'the other inline controls are gone');
 });
@@ -39,4 +39,24 @@ test('Esc and a click on the backdrop close it, and it counts as an open modal',
   assert.match(html, /if \(!\$\('pm'\)\.hidden\) \{ e\.preventDefault\(\); closeProjects\(\); \}/);
   assert.match(html, /\$\('pm'\)\.onmousedown = \(e\) => \{ if \(e\.target === \$\('pm'\)\) closeProjects\(\); \}/);
   assert.match(html, /const modalOpen = \(\) => [^;]*!\$\('pm'\)\.hidden/);
+});
+
+test('a refresh overtaken by a newer one waits for it, so a rename is not drawn with the old name (card 55)', async () => {
+  // Seen on a busy CI runner: the page's own periodic refresh started while the one after a rename was still loading. The older one then
+  // returned at once, the modal was redrawn from the old list and kept the old name.
+  const src = between('let refreshN = 0', 'async function syncReview');
+  const page = new Function(`
+    let threadList = [], projects = [], threadId = null; const seen = {}, PRODUCT_NAME = '', document = {}, answers = [];
+    const store = { get: () => '1', set() {} }, ledState = () => '', drawThreads = () => {}, pollAutoMoves = () => {}, syncReview = () => {}, homeViewNow = () => 'timeline', newChat = () => {}, toast = () => {};
+    const api = (path) => new Promise((ok) => answers.push({ path, ok: (json) => ok({ ok: true, json: async () => json }) }));
+    ${src}
+    return { refreshThreads, answers, names: () => projects.map((p) => p.name) };
+  `)() as { refreshThreads: () => Promise<void>; answers: { path: string; ok: (json: unknown) => void }[]; names: () => string[] };
+  let drawn: string[] | undefined;
+  const afterRename = page.refreshThreads().then(() => { drawn = page.names(); });
+  const periodic = page.refreshThreads();
+  const reply = (from: number) => { for (const a of page.answers.slice(from, from + 2)) a.ok(a.path === '/api/projects' ? [{ id: 'p', name: 'New name' }] : []); };
+  reply(0); await sleep(20); assert.equal(drawn, undefined, 'not drawn from a list that was not loaded');
+  reply(2); await Promise.all([afterRename, periodic]);
+  assert.deepEqual(drawn, ['New name']);
 });

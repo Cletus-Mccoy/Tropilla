@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { checkAgent, describeAgent, safeUrl } from '../src/server/describe.ts';
 import { startMockAgent } from './mock-agent.ts';
+import { test } from './harness.ts';
 
 test('describeAgent shows settings but never a credential value', () => {
   const d = describeAgent({

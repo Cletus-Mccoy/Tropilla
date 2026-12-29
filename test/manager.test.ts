@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { test } from 'node:test';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { makeManager, parseJsonObject } from '../src/core/manager.ts';
 import type { HubConfig } from '../src/core/config.ts';
 import type { AnyStoredEvent } from '../src/core/events.ts';
+import { test } from './harness.ts';
 
 /** A fake OpenAI-compatible endpoint that records what it was sent and answers with `reply`. */
 async function fakeLlm(reply: (body: any) => string) {

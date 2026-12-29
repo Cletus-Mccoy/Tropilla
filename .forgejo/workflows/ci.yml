@@ -2,7 +2,7 @@ name: ci
 
 # Runs on a Forgejo runner with the label node24 (a Node 24 image; this project needs >= 22.18).
 # Jobs reach the forge through FORGE_URL.
-# No deploy credentials belong in this file: the runner executes PR code.
+# No credentials belong in this file: the runner executes PR code. The one push step reads repo secrets, only on a push to main.
 
 on:
   pull_request:
@@ -85,9 +85,9 @@ jobs:
         if: ${{ steps.tested.outputs.tested != 'true' }}
         run: cd /work && sh scripts/scan.sh
 
-  # Both images, built on the runner's `build` lane (one slot) so a slow build does not hold a test slot. Build only:
-  # nothing is pushed and the job holds no registry credential, since a pull_request run executes untrusted code.
-  # Releases are published by .github/workflows/release.yml. It also runs on a push whose tree was already tested: a
+  # Both images, built on the runner's `build` lane (one slot) so a slow build does not hold a test slot. A pull_request
+  # run only builds: it executes untrusted code, so it gets no registry credential. A push to main also puts the images
+  # in the forge's own package registry when the repo asks for it (the step below). Releases are published by .github/workflows/release.yml. It also runs on a push whose tree was already tested: a
   # cached build of seconds, on its own lane. The job container is the runner's docker CLI image: sh and
   # wget, no git or node, so the source comes as an archive.
   image:
@@ -112,6 +112,32 @@ jobs:
           set -eu
           docker build ${NPM_CONFIG_REGISTRY:+--build-arg NPM_CONFIG_REGISTRY="$NPM_CONFIG_REGISTRY"} \
             -f /work/Dockerfile.runner -t "tropilla-runner-ci-build:${{ github.run_id }}" /work
+
+      # Runs only on a push to main with the repo variable PUBLISH_FORGE_PACKAGE true. The repo secrets FORGE_REGISTRY_USER
+      # and FORGE_REGISTRY_TOKEN hold a package token; FORGE_REGISTRY is the forge's plain host[:port], set by the runner.
+      # Without one of them nothing is pushed and the job stays green. The path is lower case: image names allow no
+      # capitals. Tags: the commit sha and latest.
+      - name: Push both images to the forge registry (main only, when PUBLISH_FORGE_PACKAGE is true)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PUBLISH_FORGE_PACKAGE == 'true'
+        env:
+          REG_USER: ${{ secrets.FORGE_REGISTRY_USER }}
+          REG_TOKEN: ${{ secrets.FORGE_REGISTRY_TOKEN }}
+        run: |
+          set -eu
+          if [ -z "${FORGE_REGISTRY:-}" ] || [ -z "${REG_USER}" ] || [ -z "${REG_TOKEN}" ]; then
+            echo "no forge registry on this runner or no push secrets on this repo: not pushed"
+            exit 0
+          fi
+          OWNER="$(echo "${{ github.repository_owner }}" | tr 'A-Z' 'a-z')"
+          trap 'docker logout "${FORGE_REGISTRY}" >/dev/null 2>&1 || true' EXIT
+          echo "${REG_TOKEN}" | docker login "${FORGE_REGISTRY}" -u "${REG_USER}" --password-stdin
+          for name in tropilla tropilla-runner; do
+            for t in "${{ github.sha }}" latest; do
+              docker tag "${name}-ci-build:${{ github.run_id }}" "${FORGE_REGISTRY}/${OWNER}/${name}:${t}"
+              docker push "${FORGE_REGISTRY}/${OWNER}/${name}:${t}"
+              docker image rm "${FORGE_REGISTRY}/${OWNER}/${name}:${t}" >/dev/null
+            done
+          done
 
       - name: Remove the built images
         if: always()

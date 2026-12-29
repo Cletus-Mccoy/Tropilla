@@ -160,3 +160,12 @@ test('the database is readable by its owner only', { skip: process.platform === 
     assert.equal(statSync(join(dir, 'data', 'hub.db')).mode & 0o777, 0o600);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('forge CI: secrets reach only the step that publishes the images, and that one only on a push to main that asks for it (card 31)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const steps = readFileSync(new URL('../.forgejo/workflows/ci.yml', import.meta.url), 'utf8').split(/^ {6}- name: /m).slice(1);
+  const withSecrets = steps.filter((s) => s.includes('secrets.') || /docker (push|login)/.test(s));
+  assert.equal(withSecrets.length, 1);
+  assert.match(withSecrets[0]!, /\n {8}if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && vars\.PUBLISH_FORGE_PACKAGE == 'true'\n/);
+  assert.match(withSecrets[0]!, /for name in tropilla tropilla-runner; do/, 'both images');
+});

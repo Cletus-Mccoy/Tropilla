@@ -25,8 +25,22 @@ test('a long Agent Zero task that keeps working is not cut off by maxSeconds (ca
 test('an Agent Zero run that shows nothing new for maxSeconds still ends, and says why', async () => {
   const a0 = await fakeA0('stuck');
   try {
+    a0.s.listContexts = false; // this Agent Zero does not say whether its task is alive
     const c = agentZero({ id: 'a0', type: 'agent-zero', history: 'none', options: { baseUrl: a0.baseUrl, username: 'u', password: 'p', pollMs: 10, maxSeconds: 0.2 } });
     await assert.rejects(drain(c.run(input('t2') as never)), /agent-zero run timed out: nothing new from Agent Zero/);
+  } finally { a0.close(); }
+});
+
+test('an Agent Zero that says its task is running is not cut off, however long it shows nothing new (card 36)', async () => {
+  const a0 = await fakeA0('stuck');
+  try {
+    const c = agentZero({ id: 'a0', type: 'agent-zero', history: 'none', options: { baseUrl: a0.baseUrl, username: 'u', password: 'p', pollMs: 10, maxSeconds: limit(200) / 1000 } });
+    const run = drain(c.run(input('t6') as never));
+    let over = false; run.then(() => { over = true; }, () => { over = true; });
+    await sleep(4 * limit(200)); // silent for four times the limit
+    assert.equal(over, false, 'the run is still open');
+    a0.s.logs.push({ no: a0.s.logs.length, type: 'response', content: 'quiet but done', kvps: { finished: true } }); a0.s.active = false;
+    assert.ok((await run).some((e) => e.type === 'TEXT_MESSAGE_CONTENT' && (e as { delta: string }).delta.includes('quiet but done')));
   } finally { a0.close(); }
 });
 

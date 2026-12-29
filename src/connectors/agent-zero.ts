@@ -192,14 +192,21 @@ export function a0Children(contexts: unknown, threadId: string): SubAgent[] {
   return out.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
 }
 
+const ownRunning = (p: { contexts?: unknown }, context: string): boolean | undefined => {
+  const own = (Array.isArray(p.contexts) ? p.contexts : []).find((c) => c && typeof c === 'object' && c.id === context) as { running?: unknown } | undefined;
+  return typeof own?.running === 'boolean' ? own.running : undefined;
+};
+/** Agent Zero itself says that this context's task is alive. Not the progress line: that one stays active after a crash. */
+const a0TaskAlive = (p: { contexts?: unknown }, context: string): boolean => ownRunning(p, context) === true;
+
 /**
  * Whether Agent Zero is working in a context, from a poll answer; undefined when the answer does not say. The context's own entry in
  * `contexts` tells whether its task is alive (`running`). `log_progress_active` is the fallback for a version without it: it goes false at
  * "Waiting for input", but stays true when a task was killed or crashed. A paused task counts as running here.
  */
 export function a0Running(p: { contexts?: unknown; log_progress_active?: unknown }, context: string): boolean | undefined {
-  const own = (Array.isArray(p.contexts) ? p.contexts : []).find((c) => c && typeof c === 'object' && c.id === context) as { running?: unknown } | undefined;
-  if (typeof own?.running === 'boolean') return own.running;
+  const own = ownRunning(p, context);
+  if (own !== undefined) return own;
   return typeof p.log_progress_active === 'boolean' ? p.log_progress_active : undefined;
 }
 
@@ -251,7 +258,7 @@ export function tokenStatusUsage(j: unknown): { context_tokens?: number; context
  * so A0 keeps its own memory per thread: set `history: "none"` on the agent.
  *
  * options: baseUrl, username | usernameEnv, password | passwordEnv, pollMs (700), maxSeconds (900: the longest SILENCE, a run is
- * ended only when A0's log shows nothing new for this long, so a long task that keeps working is not cut off), idleSeconds (3: A0 idle
+ * ended only when A0 shows nothing new for this long; while A0 reports its task as running it is never cut off), idleSeconds (3: A0 idle
  * this long without a finish marker closes the run), notTakenSeconds (8)
  *
  * Context fill (card 41): once a run has ended, one call to the connector plugin's token_status route (session login, like the rest) gives the
@@ -391,7 +398,8 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
 
       const mapper = new A0LogMapper(input.runId);
       const started = Date.now();
-      // maxSeconds counts silence, not run length (card 21): every change in A0's log or progress line is a sign of life. A poll that
+      // maxSeconds counts silence, not run length (card 21): every change in A0's log or progress line is a sign of life, and so is A0's own
+      // word that the task is alive (card 36): a long quiet step is not a hang, and Stop and Nudge stay available. A poll that
       // fails (a dropped connection, A0 busy restarting) is tried again until the silence limit, instead of ending a long task at once.
       let heard = started, seen = '', failed: unknown;
       // The run normally ends on A0's "finished" marker. When someone else finished or took over the turn (the owner typed into A0 itself),
@@ -412,7 +420,7 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
         const logs: LogItem[] = Array.isArray(p.logs) ? p.logs : [];
         let size = 0; for (const it of logs) size += (it.content?.length ?? 0) + (it.kvps ? JSON.stringify(it.kvps).length : 0); // items grow in place
         const mark = `${logs.length}|${size}|${String(p.log_progress ?? '')}`;
-        if (mark !== seen) { seen = mark; heard = Date.now(); }
+        if (mark !== seen || a0TaskAlive(p, context)) { seen = mark; heard = Date.now(); }
         yield* mapper.push(itemsAfterNewUserMessage(logs, usersBefore));
         if (mapper.finished) break;
         if (a0Running(p, context) === false && !p.paused) { if (!idle++) idleSince = Date.now(); } else idle = 0;

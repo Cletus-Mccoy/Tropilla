@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- Tests: a reviewed llama.cpp capture (`fixtures/openai-compat-llamacpp.jsonl`, recorded from `llama-server` b13171 serving Qwen3-0.6B Q4_K_M) is replayed through the `openai-compat` connector, which maps its `reasoning_content` deltas to reasoning and its text to a message. The capture shows llama.cpp sending no `usage` unless `streamUsage` asks for it, with `timings` on the final chunk instead; the connector emits no usage event for it and nothing is left unmapped.
+
 ## 0.20.0
 
 - **A quiet Agent Zero is no longer cut off** (card 36). While Agent Zero says its task is running, a run stays open however long it shows nothing new; `maxSeconds` now only ends a run when Agent Zero does not answer or does not say. A task that really hangs shows Working until you press Stop.

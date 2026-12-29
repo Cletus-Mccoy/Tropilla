@@ -192,6 +192,17 @@ export function a0Children(contexts: unknown, threadId: string): SubAgent[] {
   return out.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
 }
 
+/**
+ * Whether Agent Zero is working in a context, from a poll answer; undefined when the answer does not say. The context's own entry in
+ * `contexts` tells whether its task is alive (`running`). `log_progress_active` is the fallback for a version without it: it goes false at
+ * "Waiting for input", but stays true when a task was killed or crashed. A paused task counts as running here.
+ */
+export function a0Running(p: { contexts?: unknown; log_progress_active?: unknown }, context: string): boolean | undefined {
+  const own = (Array.isArray(p.contexts) ? p.contexts : []).find((c) => c && typeof c === 'object' && c.id === context) as { running?: unknown } | undefined;
+  if (typeof own?.running === 'boolean') return own.running;
+  return typeof p.log_progress_active === 'boolean' ? p.log_progress_active : undefined;
+}
+
 /** A child context's whole log as transcript events: its user items (the task it was given) and everything the run mapper shows. */
 export function a0ChildEvents(logs: LogItem[], childId: string): SubAgentEvent[] {
   const mapper = new A0LogMapper(`sub-${childId}`);
@@ -329,10 +340,11 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
     async nudge(threadId: string) {
       await session.call('nudge', { ctxid: threadId, context: threadId });
     },
-    // What A0 says right now: `active` is true while the agent loop runs and false at "Waiting for input".
+    // What A0 says right now; a paused chat counts as not working.
     async state(threadId: string, signal?: AbortSignal): Promise<AgentState> {
       const p = await session.call('poll', { context: threadId, log_from: 0 }, signal);
-      return { working: typeof p.active === 'boolean' ? p.active && !p.paused : undefined, detail: typeof p.log_progress === 'string' ? p.log_progress.slice(0, 120) : undefined };
+      const running = a0Running(p, threadId);
+      return { working: running === undefined ? undefined : running && !p.paused, detail: typeof p.log_progress === 'string' ? p.log_progress.slice(0, 120) : undefined };
     },
     // Read-through sync: what Agent Zero itself has logged for this context. A context that was deleted or reset has no user items.
     async transcript(threadId: string, signal?: AbortSignal): Promise<AgentTranscript> {
@@ -352,7 +364,7 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
       if (!child) return { exists: false, events: [] };
       const p = await session.call('poll', { context: childId, log_from: 0 }, signal);
       const logs: LogItem[] = Array.isArray(p.logs) ? p.logs : [];
-      const running = typeof p.active === 'boolean' ? p.active && !p.paused : child.running;
+      const alive = a0Running(p, childId), running = alive === undefined ? child.running : alive && !p.paused;
       return { exists: true, ...(child.label ? { label: child.label } : {}), ...(running !== undefined ? { running } : {}), events: a0ChildEvents(logs, childId) };
     },
     async *run(input: RunInput): AsyncGenerator<HubEventBody> {
@@ -383,7 +395,7 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
       // fails (a dropped connection, A0 busy restarting) is tried again until the silence limit, instead of ending a long task at once.
       let heard = started, seen = '', failed: unknown;
       // The run normally ends on A0's "finished" marker. When someone else finished or took over the turn (the owner typed into A0 itself),
-      // that marker may never come: A0 then reports `active: false` while we still wait. A few idle polls in a row close the run.
+      // that marker may never come: A0 is then idle while we still wait. A few idle polls in a row close the run.
       let idle = 0, idleSince = 0;
       while (!mapper.finished) {
         if (input.signal.aborted) throw new Error('cancelled'); // the hub then calls stop()
@@ -403,7 +415,7 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
         if (mark !== seen) { seen = mark; heard = Date.now(); }
         yield* mapper.push(itemsAfterNewUserMessage(logs, usersBefore));
         if (mapper.finished) break;
-        if (p.active === false && !p.paused) { if (!idle++) idleSince = Date.now(); } else idle = 0;
+        if (a0Running(p, context) === false && !p.paused) { if (!idle++) idleSince = Date.now(); } else idle = 0;
         if (idle >= IDLE_POLLS && Date.now() - idleSince >= idleMs) {
           if (countUserItems(logs) > usersBefore) { yield { type: 'ACTIVITY', activity: 'Agent Zero is waiting for input: closing this run' }; yield* contextFill(context, input.signal); return; }
           if (Date.now() - started > Math.max(notTakenMs, idleMs * 4)) throw new Error('Agent Zero is idle and shows no new message: it did not take the message');

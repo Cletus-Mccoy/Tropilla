@@ -7,8 +7,10 @@ type Item = { no: number; type: string; content: string; heading?: string; kvps?
  * another client, so no finish marker ever appears); 'ignore' drops the message; 'stuck' logs it and works forever.
  */
 export async function fakeA0(mode: 'normal' | 'taken' | 'ignore' | 'stuck' = 'normal') {
-  const s = { logs: [] as Item[], active: false, paused: false, mode, calls: [] as string[], answerMs: 40, fail: 0, tokenStatus: undefined as unknown, tokenStatusAsks: [] as unknown[] };
+  const s = { logs: [] as Item[], active: false, paused: false, mode, calls: [] as string[], answerMs: 40, fail: 0, progressActive: undefined as boolean | undefined, listContexts: true, tokenStatus: undefined as unknown, tokenStatusAsks: [] as unknown[] };
   const add = (type: string, content: string, kvps?: Record<string, unknown>) => { s.logs.push({ no: s.logs.length, type, content, ...(kvps ? { kvps } : {}), timestamp: Date.now() / 1000 }); };
+  // The field names of a real /api/poll answer (helpers/state_snapshot.py in Agent Zero); there is no top-level `active`.
+  const working = (id: string) => ({ log_progress_active: s.progressActive ?? s.active, contexts: s.listContexts ? [{ id, running: s.active }] : [] });
   const server = createServer((req, res) => {
     let raw = ''; req.on('data', (c) => (raw += c));
     req.on('end', () => {
@@ -30,7 +32,7 @@ export async function fakeA0(mode: 'normal' | 'taken' | 'ignore' | 'stuck' = 'no
       }
       if (name === 'pause') s.paused = !!body.paused;
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, logs: s.logs, active: s.active, paused: s.paused, log_progress: s.active ? 'A0: Working' : 'Waiting for input' }));
+      res.end(JSON.stringify({ ok: true, logs: s.logs, ...working(String(body.context)), paused: s.paused, log_progress: s.active ? 'A0: Working' : 'Waiting for input' }));
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));

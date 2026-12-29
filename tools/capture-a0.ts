@@ -28,7 +28,7 @@ let quietSince = Date.now();
 while (Date.now() - t0 < maxMs) {
   await new Promise((r) => setTimeout(r, 700));
   const p = await s.call('poll', { context, log_from: 0 });
-  const snap = JSON.stringify({ logs: p.logs, log_progress: p.log_progress, active: p.log_progress_active, paused: p.paused });
+  const snap = JSON.stringify({ logs: p.logs, log_progress: p.log_progress, log_progress_active: p.log_progress_active, paused: p.paused });
   if (snap !== last) {
     last = snap;
     quietSince = Date.now();

@@ -22,7 +22,7 @@ async function fakeA0() {
     if (url.startsWith('/login')) { res.writeHead(302, { 'set-cookie': 'session=abc; Path=/' }); return res.end(); }
     if (url === '/api/csrf_token') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ok: true, token: 't' })); }
     const b = s ? JSON.parse(s) : {}; res.writeHead(200, { 'content-type': 'application/json' });
-    if (url === '/api/poll') return res.end(JSON.stringify({ logs: log(b.context), active: false }));
+    if (url === '/api/poll') return res.end(JSON.stringify({ logs: log(b.context), log_progress_active: false }));
     if (url === '/api/message_async') { typed(b.context, b.text, `You said: ${b.text}`, 2000); return res.end('{"message":"ok"}'); }
     res.end('{}');
   });

@@ -47,3 +47,33 @@ test('a failed poll mid-run is retried instead of ending the run (card 21: fetch
     assert.ok(events.some((e) => e.type === 'TEXT_MESSAGE_CONTENT' && (e as { delta: string }).delta.includes('survived')));
   } finally { a0.close(); }
 });
+
+// Card 36: the connector read a field `active` that no Agent Zero sends, so an idle agent was never noticed: a turn that ended without a
+// finish marker kept the chat on Working for maxSeconds and then failed with "timed out".
+for (const [name, set] of [
+  ['its context says the task is over', () => ({})],
+  ['a killed task left the progress line active', () => ({ progressActive: true })],
+  ['a version without `running` says it waits for input', () => ({ listContexts: false })],
+] as const) {
+  test(`an Agent Zero turn that ends without a finish marker closes the run, not the silence limit (${name})`, async () => {
+    const a0 = await fakeA0('taken');
+    try {
+      Object.assign(a0.s, set());
+      const c = agentZero({ id: 'a0', type: 'agent-zero', history: 'none', options: { baseUrl: a0.baseUrl, username: 'u', password: 'p', pollMs: 10, idleSeconds: 0.05, maxSeconds: limit(3) } });
+      const events = await drain(c.run(input('t4') as never));
+      assert.ok(events.some((e) => e.type === 'ACTIVITY' && /waiting for input/.test((e as { activity: string }).activity)));
+      assert.equal((await c.state!('t4')).working, false);
+    } finally { a0.close(); }
+  });
+}
+
+test('an Agent Zero whose task is alive is working, also when its progress line already waits for input', async () => {
+  const a0 = await fakeA0('stuck');
+  try {
+    a0.s.active = true; a0.s.progressActive = false;
+    const c = agentZero({ id: 'a0', type: 'agent-zero', history: 'none', options: { baseUrl: a0.baseUrl, username: 'u', password: 'p' } });
+    assert.equal((await c.state!('t5')).working, true);
+    a0.s.paused = true;
+    assert.equal((await c.state!('t5')).working, false);
+  } finally { a0.close(); }
+});

@@ -2,7 +2,7 @@
  "_source": "Shaped after the Agent Zero v2.16 source (helpers/state_snapshot.py, AgentContext.output, tools/call_subordinate.py), not a live capture: no live agent was asked. Replace with a reviewed capture when one exists.",
  "parentPoll": {
   "logs": [],
-  "active": false,
+  "log_progress_active": false,
   "paused": false,
   "contexts": [
    {
@@ -48,7 +48,7 @@
   ]
  },
  "childPoll": {
-  "active": false,
+  "log_progress_active": false,
   "paused": false,
   "logs": [
    {

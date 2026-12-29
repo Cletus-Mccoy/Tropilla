@@ -11,7 +11,7 @@ import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
 import { devtools, freePort, skip, startChrome } from './e2e/devtools.ts';
 import { fakeOidc } from './fake-oidc.ts';
-import { limit, sleep, test } from './harness.ts';
+import { limit, sleep, test, until } from './harness.ts';
 
 test('browser: an invite goes through its confirmation page, the provider and back, signed in; the sign-in button works too', { skip, timeout: limit(120_000) }, async () => {
   const idp = await fakeOidc();
@@ -21,7 +21,7 @@ test('browser: an invite goes through its confirmation page, the provider and ba
   const hubPort = await freePort(), base = `http://127.0.0.1:${hubPort}`; // the browser follows the provider back to the public address, so it is the real one
   const { server: hub } = await createHub(
     { host: '127.0.0.1', port: 0, dataDir: ':memory:', allowedHosts: [], updateCheck: false, agents: [{ id: 'demo', name: 'Demo agent', type: 'demo', options: {} }],
-      oidc: { issuer: idp.issuer, clientId: idp.clientId, clientSecretFile: secretFile, publicUrl: base, label: 'Test IdP', allowHttp: true } },
+      oidc: { issuer: idp.issuer, clientId: idp.clientId, clientSecretFile: secretFile, publicUrl: base, label: 'Test IdP', allowHttp: true, providerSignOut: true } },
     { token: 'oidc-e2e-token-0123456789', store, auto: { tickMs: 60_000 } },
   );
   await new Promise<void>((r) => hub.listen(hubPort, '127.0.0.1', r));
@@ -49,6 +49,14 @@ test('browser: an invite goes through its confirmation page, the provider and ba
     await dt.evaluate("document.getElementById('oidcbtn').click(), true");
     await dt.until('signed in with the button', signedIn);
     assert.equal(idp.authorizeSeen.length, 2);
+
+    // 3. Sign out goes on to the provider's sign-out address and comes back to the hub's sign-in screen (card 54).
+    // The session exists before the page has loaded: a click before its script ran would do nothing.
+    await dt.until('the page itself is signed in', "document.getElementById('login')?.style.display === 'none' && typeof document.getElementById('logout')?.onclick === 'function'");
+    await dt.evaluate("document.getElementById('logout').click(), true");
+    await until(() => idp.endSessionSeen.length === 1, 'the provider to see the sign-out');
+    await dt.until('back at the sign-in screen', "fetch('/api/session').then((r) => r.json()).then((s) => s.authenticated === false && location.pathname === '/' && !document.getElementById('oidcbtn').hidden)");
+    assert.equal(idp.endSessionSeen[0]!.get('id_token_hint'), idp.lastIdToken);
   } finally {
     dt?.close(); child.kill();
     await sleep(300);

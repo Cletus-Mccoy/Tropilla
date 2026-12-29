@@ -64,6 +64,8 @@ export type OidcConfig = {
   allowHttp?: boolean;
   /** In approval mode, at most this many new accounts wait for an admin at once (default 20); further first sign-ins are refused. */
   maxPendingSignups?: number;
+  /** Sign out ends the provider's session too (OpenID Connect RP-Initiated Logout), for people who signed in through it. Off by default. */
+  providerSignOut?: boolean;
 };
 
 export const OIDC_SIGNUP_MODES = ['invite', 'approval'] as const;
@@ -81,6 +83,7 @@ export function checkOidcConfig(raw: unknown): OidcConfig {
   try { iss = new URL(issuer); } catch { throw new Error('oidc.issuer is not a URL'); }
   try { pub = new URL(publicUrl); } catch { throw new Error('oidc.publicUrl is not a URL'); }
   if (o.allowHttp !== undefined && typeof o.allowHttp !== 'boolean') throw new Error('oidc.allowHttp must be true or false');
+  if (o.providerSignOut !== undefined && typeof o.providerSignOut !== 'boolean') throw new Error('oidc.providerSignOut must be true or false');
   if (iss.protocol !== 'https:' && !(iss.protocol === 'http:' && o.allowHttp === true)) throw new Error('oidc.issuer must be https:// (set oidc.allowHttp for a provider on plain http)');
   if (iss.username || iss.password || iss.search || iss.hash) throw new Error('oidc.issuer must not carry a user, a query or a fragment');
   if (!/^https?:$/.test(pub.protocol) || pub.username || pub.password || pub.search || pub.hash || (pub.pathname !== '/' && pub.pathname !== '')) throw new Error('oidc.publicUrl must be an origin such as https://hub.example.com (no path, query or user)');
@@ -102,6 +105,7 @@ export function checkOidcConfig(raw: unknown): OidcConfig {
     ...(o.tokenAuthMethod ? { tokenAuthMethod: o.tokenAuthMethod as OidcConfig['tokenAuthMethod'] } : {}),
     ...(o.signup ? { signup: o.signup as OidcConfig['signup'] } : {}),
     ...(o.allowHttp ? { allowHttp: true } : {}),
+    ...(o.providerSignOut ? { providerSignOut: true } : {}),
     ...(o.maxPendingSignups !== undefined ? { maxPendingSignups: o.maxPendingSignups as number } : {}),
   };
 }
@@ -133,7 +137,7 @@ const envVar = (env: NodeJS.ProcessEnv, name: string): string | undefined =>
   env[`${LEGACY_ENV_PREFIX}_${name}`] ?? env[`${ENV_PREFIX}_${name}`] ?? env[`${DEPRECATED_ENV_PREFIX}_${name}`];
 
 /** The names `envVar` reads, plus the Wrangler's key (src/core/manager.ts). A test keeps this list in step with the calls below. */
-export const ALIASED_ENV_NAMES = ['ALLOWED_ORIGINS', 'CONFIG', 'CONNECTORS_DIR', 'DATA_DIR', 'HOST', 'MANAGER_KEY', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET_FILE', 'OIDC_ISSUER', 'OIDC_LABEL', 'OIDC_PUBLIC_URL', 'OIDC_SIGNUP', 'PORT', 'PUBLIC_URL', 'TOKEN', 'TRUSTED_PROXIES'];
+export const ALIASED_ENV_NAMES = ['ALLOWED_ORIGINS', 'CONFIG', 'CONNECTORS_DIR', 'DATA_DIR', 'HOST', 'MANAGER_KEY', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET_FILE', 'OIDC_ISSUER', 'OIDC_LABEL', 'OIDC_PROVIDER_SIGN_OUT', 'OIDC_PUBLIC_URL', 'OIDC_SIGNUP', 'PORT', 'PUBLIC_URL', 'TOKEN', 'TRUSTED_PROXIES'];
 
 /**
  * One line per REMUDA_* variable that is set and that the hub reads, printed at start: these names are removed in a later release.
@@ -178,7 +182,10 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
     issuer: envVar(env, 'OIDC_ISSUER'), clientId: envVar(env, 'OIDC_CLIENT_ID'), clientSecretFile: envVar(env, 'OIDC_CLIENT_SECRET_FILE'),
     publicUrl: envVar(env, 'OIDC_PUBLIC_URL') ?? envVar(env, 'PUBLIC_URL'), label: envVar(env, 'OIDC_LABEL'), signup: envVar(env, 'OIDC_SIGNUP'),
   };
-  const oidcSet = Object.fromEntries(Object.entries(oidcEnv).filter(([, v]) => v !== undefined && v !== ''));
+  const signOut = envVar(env, 'OIDC_PROVIDER_SIGN_OUT')?.trim().toLowerCase();
+  if (signOut && !['true', 'false'].includes(signOut)) throw new Error(`${ENV_PREFIX}_OIDC_PROVIDER_SIGN_OUT must be true or false`);
+  const oidcSet: Record<string, unknown> = Object.fromEntries(Object.entries(oidcEnv).filter(([, v]) => v !== undefined && v !== ''));
+  if (signOut) oidcSet.providerSignOut = signOut === 'true';
   if (raw.oidc !== undefined || oidcSet.issuer) cfg.oidc = checkOidcConfig({ ...(raw.oidc ?? {}), ...oidcSet });
   if (cfg.manager && cfg.manager.enabled !== false && (!cfg.manager.baseUrl || !cfg.manager.model)) throw new Error('manager needs baseUrl and model');
   if (cfg.runnerManager !== undefined) {

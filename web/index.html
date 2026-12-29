@@ -2449,7 +2449,12 @@ $('loginform').onsubmit = async (e) => {
   if (r?.status === 429) { const j = await r.json().catch(() => ({})); return showLogin(`Too many attempts. Try again in ${j.retryAfter || 'a few'} seconds.`); }
   showLogin(r ? 'Token rejected' : 'Could not reach the hub');
 };
-$('logout').onclick = async () => { await api('/api/logout', { method: 'POST' }).catch(() => undefined); signedIn = false; follower?.abort(); showLogin(); };
+$('logout').onclick = async () => {
+  const r = await api('/api/logout', { method: 'POST' }).catch(() => undefined); signedIn = false; follower?.abort();
+  const j = r?.ok ? await r.json().catch(() => ({})) : {};
+  if (j.next) { location.href = j.next; return; } // on to the provider, which ends its own session and sends the browser back here
+  showLogin();
+};
 $('send').onclick = send;
 $('stop').onclick = () => threadId && api(`/api/threads/${threadId}/cancel`, { method: 'POST' });
 $('nudge').onclick = async () => {

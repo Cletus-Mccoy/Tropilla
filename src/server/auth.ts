@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { matchesAllowed } from '../core/netguard.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Store } from './store.ts';
@@ -21,6 +21,20 @@ export const SESSION_TTL_MS = 30 * DAY;
 export const MIN_TOKEN_LENGTH = 16;
 const MAX_FAIL_KEYS = 5000;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+// A session's ID token is stored encrypted with a key made from the session id itself. The hub keeps only a hash of that id, so the database
+// alone does not give the token (which carries the person's name and address); only the browser that holds the cookie can.
+const sessionKey = (id: string) => Buffer.from(hkdfSync('sha256', id, '', 'tropilla session id token', 32));
+export function sealIdToken(id: string, idToken: string): string {
+  const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', sessionKey(id), iv);
+  return Buffer.concat([iv, c.update(idToken, 'utf8'), c.final(), c.getAuthTag()]).toString('base64url');
+}
+export function openIdToken(id: string, sealed: string): string | undefined {
+  try {
+    const b = Buffer.from(sealed, 'base64url'), d = createDecipheriv('aes-256-gcm', sessionKey(id), b.subarray(0, 12));
+    d.setAuthTag(b.subarray(-16));
+    return Buffer.concat([d.update(b.subarray(12, -16)), d.final()]).toString('utf8');
+  } catch { return undefined; }
+}
 const safeEqual = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
 /**
@@ -166,16 +180,22 @@ export class Auth {
   }
   /**
    * A new browser session for a user: the one session mechanism, whichever way they proved who they are (the shared token, or OpenID
-   * Connect). Returns the Set-Cookie value. Only a hash of the session id is stored.
+   * Connect). Returns the Set-Cookie value. Only a hash of the session id is stored. `idToken` is given when signing out must also end the
+   * provider's session (oidc.providerSignOut).
    */
-  openSession(req: IncomingMessage, userId: string): string {
+  openSession(req: IncomingMessage, userId: string, idToken?: string): string {
     const id = randomBytes(32).toString('base64url');
-    this.store.createAuthSession(sha(id), this.now(), SESSION_TTL_MS, String(req.headers['user-agent'] ?? '').slice(0, 120), userId);
+    this.store.createAuthSession(sha(id), this.now(), SESSION_TTL_MS, String(req.headers['user-agent'] ?? '').slice(0, 120), userId, idToken ? sealIdToken(id, idToken) : undefined);
     return this.cookie(req, id, SESSION_TTL_MS / 1000);
   }
   /** Did the browser reach us over HTTPS (directly, or through a proxy that says so)? Cookies are then marked Secure. */
   isHttps(req: IncomingMessage): boolean {
     return !!(req.socket as { encrypted?: boolean }).encrypted || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]!.trim() === 'https';
+  }
+  /** The ID token this browser's session was opened with, when one was kept. Read it before `logout`, which removes it. */
+  sessionIdToken(req: IncomingMessage): string | undefined {
+    const sid = this.cookieSession(req), sealed = sid ? this.store.authSessionIdToken(sha(sid)) : undefined;
+    return sid && sealed ? openIdToken(sid, sealed) : undefined;
   }
   logout(req: IncomingMessage): string {
     const sid = this.cookieSession(req);

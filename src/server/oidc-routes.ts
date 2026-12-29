@@ -160,7 +160,7 @@ ${emailRequired ? '<p>It completes only for the e-mail address it was made for.<
     if (user.disabledAt) { audit('login_failed', req, 'oidc: account disabled', user.id); return back(req, res, 'disabled'); }
     auth.recordOk(key); // the provider back-off only: failed token attempts from this address stay counted
     audit('login_ok', req, 'oidc', user.id);
-    return go(res, '/', [auth.openSession(req, user.id), stateCookie(req, '', 0)]);
+    return go(res, '/', [auth.openSession(req, user.id, id.idToken), stateCookie(req, '', 0)]);
   }
 
   /** Handles the route and returns true, or returns false when the path is not one of these. */

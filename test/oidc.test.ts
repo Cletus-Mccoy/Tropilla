@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { checkOidcConfig, loadConfig, type HubConfig, type OidcConfig } from '../src/core/config.ts';
 import { createHub } from '../src/server/index.ts';
 import { Store } from '../src/server/store.ts';
+import { openIdToken, sealIdToken } from '../src/server/auth.ts';
 import { fakeOidc, signIn } from './fake-oidc.ts';
 import { test } from './harness.ts';
 
@@ -485,4 +486,66 @@ test('revoking an invite: the link stops working, it is audited, and the owner-o
     assert.equal((await h.admin('GET', '/api/users')).json.users.find((u: any) => u.id === w.userId).pending, true);
     assert.equal((await h.admin('PATCH', `/api/users/${w.userId}`, { disabled: false })).json.pending, false);
   } finally { h.close(); }
+});
+
+test('providerSignOut: Sign out ends the hub session and names the provider\'s sign-out address, with the ID token as the hint (card 54)', async () => {
+  const h = await setup({ oidc: { providerSignOut: true } });
+  try {
+    const r = await signIn(h.base, { invite: await h.invite(h.store.ownerId) }), me = h.asCookie(r.cookie), idToken = h.idp.lastIdToken;
+    const stored = (h.store as any).db.prepare('SELECT id_token FROM auth_sessions').get().id_token as string;
+    assert.ok(stored && !stored.includes(idToken) && !idToken.includes(stored), 'the ID token is not stored readable');
+    const out = await me('POST', '/api/logout');
+    assert.equal(out.status, 200); assert.match(out.headers.getSetCookie().join(), /tropilla_session=;.*Max-Age=0/);
+    const next = new URL(out.json.next);
+    assert.equal(next.origin + next.pathname, `${h.idp.issuer}/end-session`);
+    assert.equal(next.searchParams.get('id_token_hint'), idToken);
+    assert.equal(next.searchParams.get('client_id'), h.idp.clientId);
+    assert.equal(next.searchParams.get('post_logout_redirect_uri'), 'http://hub.test/', 'the public address, not the Host header');
+    assert.equal((await me('GET', '/api/users')).status, 401, 'the hub session is over');
+    assert.equal(h.store.authSessionCount(), 0);
+    assert.deepEqual((await me('POST', '/api/logout')).json, { ok: true }, 'a second sign-out has nothing to end');
+  } finally { h.close(); }
+});
+
+test('providerSignOut: off by default, not for the access token, and Sign out never depends on the provider', async () => {
+  const off = await setup();
+  try {
+    const r = await signIn(off.base, { invite: await off.invite(off.store.ownerId) });
+    assert.equal((off.store as any).db.prepare('SELECT id_token FROM auth_sessions').get().id_token, null, 'nothing is kept when it is off');
+    assert.deepEqual((await off.asCookie(r.cookie)('POST', '/api/logout')).json, { ok: true });
+  } finally { off.close(); }
+
+  const on = await setup({ oidc: { providerSignOut: true } });
+  try {
+    const login = await fetch(`${on.base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: TOKEN }) });
+    const cookie = login.headers.getSetCookie()[0]!.split(';')[0]!;
+    assert.deepEqual((await on.asCookie(cookie)('POST', '/api/logout')).json, { ok: true }, 'the owner signed in with the token: no provider session to end');
+  } finally { on.close(); }
+
+  const bare = await fakeOidc(); bare.endSession = false;
+  const h = await setup({ oidc: { providerSignOut: true, issuer: bare.issuer } });
+  try {
+    const r = await signIn(h.base, { invite: await h.invite(h.store.ownerId) }), me = h.asCookie(r.cookie);
+    assert.ok(r.cookie);
+    assert.deepEqual((await me('POST', '/api/logout')).json, { ok: true }, 'a provider without the endpoint: the hub only');
+    assert.equal((await me('GET', '/api/users')).status, 401);
+  } finally { h.close(); bare.close(); }
+});
+
+test('providerSignOut: the config key and TROPILLA_OIDC_PROVIDER_SIGN_OUT', () => {
+  const ok = { issuer: 'https://id.example.test', clientId: 'c', publicUrl: 'https://hub.example.test' };
+  assert.equal(checkOidcConfig(ok).providerSignOut, undefined);
+  assert.equal(checkOidcConfig({ ...ok, providerSignOut: true }).providerSignOut, true);
+  assert.throws(() => checkOidcConfig({ ...ok, providerSignOut: 'yes' }), /providerSignOut/);
+  const dir = mkdtempSync(join(tmpdir(), 'hub-oidc-cfg-')), file = join(dir, 'c.json'); writeFileSync(file, JSON.stringify({ oidc: { ...ok, providerSignOut: true } }));
+  assert.equal(loadConfig(file, {}).oidc!.providerSignOut, true);
+  assert.equal(loadConfig(file, { TROPILLA_OIDC_PROVIDER_SIGN_OUT: 'false' }).oidc!.providerSignOut, undefined, 'the variable wins');
+  assert.throws(() => loadConfig(file, { TROPILLA_OIDC_PROVIDER_SIGN_OUT: 'on' }), /true or false/);
+});
+
+test('the stored ID token opens only with its own session id', () => {
+  const sealed = sealIdToken('session-a', 'header.payload.signature');
+  assert.equal(openIdToken('session-a', sealed), 'header.payload.signature');
+  assert.equal(openIdToken('session-b', sealed), undefined);
+  assert.equal(openIdToken('session-a', 'x'), undefined);
 });

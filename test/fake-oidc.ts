@@ -26,6 +26,10 @@ export async function fakeOidc(o: { clientId?: string; clientSecret?: string } =
     /** Every authorize request seen (its query), and every token request (its form). */
     authorizeSeen: [] as URLSearchParams[],
     tokenSeen: [] as URLSearchParams[],
+    /** Whether discovery names an end_session_endpoint, and every request to it. */
+    endSession: true,
+    endSessionSeen: [] as URLSearchParams[],
+    lastIdToken: '',
     close: () => {},
   };
   const idToken = (g: Grant) => {
@@ -34,7 +38,7 @@ export async function fakeOidc(o: { clientId?: string; clientSecret?: string } =
     p.tamper?.(claims); p.tamper = undefined;
     const data = `${b64u(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid }))}.${b64u(JSON.stringify(claims))}`;
     const sig = sign('sha256', Buffer.from(data), p.wrongKey ? other.privateKey : privateKey); p.wrongKey = false;
-    return `${data}.${b64u(sig)}`;
+    return (p.lastIdToken = `${data}.${b64u(sig)}`);
   };
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, p.issuer);
@@ -44,9 +48,11 @@ export async function fakeOidc(o: { clientId?: string; clientSecret?: string } =
         issuer: p.issuer, authorization_endpoint: `${p.issuer}/authorize`, token_endpoint: `${p.issuer}/token`, jwks_uri: `${p.issuer}/jwks`,
         response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'],
         code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['client_secret_basic'], scopes_supported: ['openid', 'profile', 'email'],
+        ...(p.endSession ? { end_session_endpoint: `${p.issuer}/end-session` } : {}),
       });
     }
     if (url.pathname === '/jwks') return json(200, { keys: [{ ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' }] });
+    if (url.pathname === '/end-session') { p.endSessionSeen.push(url.searchParams); res.writeHead(302, { location: url.searchParams.get('post_logout_redirect_uri') ?? '/' }); return res.end(); }
     if (url.pathname === '/authorize') {
       const q = url.searchParams; p.authorizeSeen.push(q);
       const back = new URL(q.get('redirect_uri')!);

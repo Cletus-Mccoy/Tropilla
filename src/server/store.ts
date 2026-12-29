@@ -156,6 +156,8 @@ export class Store {
     for (const [t, c] of owned) {
       if (!(this.db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((x) => x.name === c)) this.db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} TEXT`);
     }
+    // For signing out at the identity provider too (card 54): only filled when oidc.providerSignOut is on, and encrypted.
+    if (!(this.db.prepare('PRAGMA table_info(auth_sessions)').all() as { name: string }[]).some((x) => x.name === 'id_token')) this.db.exec('ALTER TABLE auth_sessions ADD COLUMN id_token TEXT');
     this.db.exec('CREATE INDEX IF NOT EXISTS threads_owner ON threads (owner_id); CREATE INDEX IF NOT EXISTS projects_owner ON projects (owner_id)');
     // Which agents a member may use (card 52): granted by an admin, none by default. Admins use every agent.
     // Messages sent while a reply was running, in order (docs/ARCHITECTURE.md, the message queue): kept here so the queue survives a restart.
@@ -690,9 +692,9 @@ export class Store {
 
   // ---- auth: sessions and API tokens ----
 
-  createAuthSession(idHash: string, now: number, ttlMs: number, ua: string, userId = this.ownerId): void {
+  createAuthSession(idHash: string, now: number, ttlMs: number, ua: string, userId = this.ownerId, idToken?: string): void {
     this.db.prepare('DELETE FROM auth_sessions WHERE expires_at < ?').run(now);
-    this.db.prepare('INSERT INTO auth_sessions (id_hash, created_at, last_seen, expires_at, ua, user_id) VALUES (?,?,?,?,?,?)').run(idHash, now, now, now + ttlMs, ua, userId);
+    this.db.prepare('INSERT INTO auth_sessions (id_hash, created_at, last_seen, expires_at, ua, user_id, id_token) VALUES (?,?,?,?,?,?,?)').run(idHash, now, now, now + ttlMs, ua, userId, idToken ?? null);
   }
   /** The user of a valid session (undefined: unknown, expired, or the user is disabled). Slides the expiry forward (at most once a day, to avoid a write per request). */
   touchAuthSession(idHash: string, now: number, ttlMs: number): string | undefined {
@@ -710,6 +712,8 @@ export class Store {
   }
   /** Whose session this is, without touching it (for the audit line of a sign-out). */
   authSessionUser(idHash: string): string | undefined { return (this.db.prepare('SELECT user_id FROM auth_sessions WHERE id_hash=?').get(idHash) as { user_id: string } | undefined)?.user_id; }
+  /** The session's ID token as stored: encrypted with a key only the browser's cookie gives (src/server/auth.ts). */
+  authSessionIdToken(idHash: string): string | undefined { return (this.db.prepare('SELECT id_token FROM auth_sessions WHERE id_hash=?').get(idHash) as { id_token: string | null } | undefined)?.id_token ?? undefined; }
   deleteAuthSession(idHash: string): void { this.db.prepare('DELETE FROM auth_sessions WHERE id_hash=?').run(idHash); }
   /** Every browser session of one user (their provider login was unlinked). */
   deleteUserSessions(userId: string): number { return Number(this.db.prepare('DELETE FROM auth_sessions WHERE user_id=?').run(userId).changes); }

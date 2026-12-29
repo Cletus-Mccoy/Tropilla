@@ -96,7 +96,10 @@ export class Oidc {
   }
 
   /** Read the provider's metadata now, so a wrong issuer shows in the log at start rather than at the first sign-in. */
-  async check(): Promise<void> { await this.discover(); }
+  async check(): Promise<void> {
+    const config = await this.discover();
+    if (this.cfg.providerSignOut && !config.serverMetadata().end_session_endpoint) console.warn('[tropilla] oidc.providerSignOut is on, but the provider offers no end_session_endpoint: Sign out ends the hub\'s session only');
+  }
 
   /** Start a sign-in: the provider's authorization URL and the state that ties the callback to this browser. */
   async start(o: { invite?: string } = {}): Promise<{ url: string; state: string }> {
@@ -124,7 +127,7 @@ export class Oidc {
    * Finish a sign-in from the callback's query. `browserState` is the state from this browser's cookie: it must equal the state in the URL,
    * so a callback URL planted in someone else's browser (login CSRF) does nothing. Each state works once.
    */
-  async finish(query: URLSearchParams, browserState: string | undefined): Promise<OidcIdentity & { invite?: string }> {
+  async finish(query: URLSearchParams, browserState: string | undefined): Promise<OidcIdentity & { invite?: string; idToken?: string }> {
     const state = query.get('state') ?? '';
     if (!state || !browserState || state !== browserState) throw new OidcError('state mismatch');
     const p = this.pending.get(state);
@@ -134,10 +137,11 @@ export class Oidc {
     if (err) throw new OidcError(`provider refused: ${err.replace(/[^\w.-]/g, '').slice(0, 40)}`);
     const config = await this.discover().catch((e) => { throw new OidcError('provider unreachable', (e as Error).message); });
     const current = new URL(this.redirectUri); current.search = query.toString();
-    let claims: Record<string, unknown> | undefined;
+    let claims: Record<string, unknown> | undefined, idToken: string | undefined;
     try {
       const tokens = await this.lib.authorizationCodeGrant(config, current, { pkceCodeVerifier: p.verifier, expectedNonce: p.nonce, expectedState: state, idTokenExpected: true });
       claims = tokens.claims() as Record<string, unknown> | undefined;
+      if (this.cfg.providerSignOut) idToken = tokens.id_token; // kept only for signing out there (signOutUrl)
     } catch (e) {
       const code = (e as { code?: string }).code;
       throw new OidcError(`token check failed${code ? `: ${String(code).slice(0, 60)}` : ''}`, (e as Error).message);
@@ -152,7 +156,24 @@ export class Oidc {
       ...(str(claims.email, 254) ? { email: str(claims.email, 254), emailVerified: claims.email_verified === true } : {}),
       ...(name ? { name } : {}),
       ...(p.invite ? { invite: p.invite } : {}),
+      ...(idToken ? { idToken } : {}),
     };
+  }
+
+  /**
+   * Where the browser goes to end the provider's session as well (OpenID Connect RP-Initiated Logout), with the ID token that opened the
+   * hub's session as the hint, so the provider knows whose session it is and can send the browser back to the hub. Undefined when the
+   * provider has no such endpoint or cannot be read right now: signing out of the hub never waits for or depends on the provider.
+   */
+  async signOutUrl(idToken: string): Promise<string | undefined> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const config = await Promise.race([this.discover(), new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('no answer in time')), 3000); })]);
+      return this.lib.buildEndSessionUrl(config, { id_token_hint: idToken, post_logout_redirect_uri: `${this.cfg.publicUrl}/` }).href;
+    } catch (e) {
+      console.warn(`[tropilla] oidc: signed out of the hub only, not at the provider: ${(e as Error).message}`);
+      return undefined;
+    } finally { clearTimeout(timer); }
   }
 }
 

@@ -680,8 +680,10 @@ export async function createHub(cfg: HubConfig, opts: { token?: string; store?: 
       }
       if (path === '/api/logout' && req.method === 'POST') {
         if (req.headers.origin && !auth.originOk(req)) return json(res, 403, { error: 'cross-origin request refused' });
-        res.setHeader('set-cookie', auth.logout(req));
-        return json(res, 200, { ok: true });
+        const idToken = oidc?.cfg.providerSignOut ? auth.sessionIdToken(req) : undefined;
+        res.setHeader('set-cookie', auth.logout(req)); // the hub's session ends first, whatever the provider does
+        const next = idToken ? await oidc!.signOutUrl(idToken) : undefined;
+        return json(res, 200, { ok: true, ...(next ? { next } : {}) });
       }
       if (path === '/api/session' && req.method === 'GET') {
         const c = auth.check(req);

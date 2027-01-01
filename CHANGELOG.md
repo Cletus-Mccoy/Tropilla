@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- **Fixed: the context meter of an Agent Zero chat could show a few hundred tokens** (card 40). When Agent Zero was restarted in the middle of a turn it has no recorded prompt and reports an estimate of the bare conversation, without its system prompt and tools. A run that ends without Agent Zero's finish marker no longer updates the meter.
+
 ## 0.20.0
 
 - **A quiet Agent Zero is no longer cut off** (card 36). While Agent Zero says its task is running, a run stays open however long it shows nothing new; `maxSeconds` now only ends a run when Agent Zero does not answer or does not say. A task that really hangs shows Working until you press Stop.

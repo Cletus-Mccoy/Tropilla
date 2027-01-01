@@ -263,7 +263,8 @@ export function tokenStatusUsage(j: unknown): { context_tokens?: number; context
  *
  * Context fill (card 41): once a run has ended, one call to the connector plugin's token_status route (session login, like the rest) gives the
  * prompt size and the model's window for the chat's context meter. An Agent Zero without that plugin answers 404 and is not asked again
- * until the connector is rebuilt; any other failure is ignored. `api/ctx_window_get` would also give the count, but it returns the whole
+ * until the connector is rebuilt; any other failure is ignored. A run closed without the finish marker does not ask: when Agent Zero was
+ * restarted in the turn it has no recorded prompt, and the plugin then counts the bare history without saying so (141 tokens in a real chat). `api/ctx_window_get` would also give the count, but it returns the whole
  * prompt text, so it is not used.
  *
  * per chat: `preset`, one of A0's model presets (its `_model_config` plugin), set on the context before the message is sent.
@@ -425,7 +426,7 @@ export const agentZero: ConnectorFactory = (agent: AgentConfig): Connector => {
         if (mapper.finished) break;
         if (a0Running(p, context) === false && !p.paused) { if (!idle++) idleSince = Date.now(); } else idle = 0;
         if (idle >= IDLE_POLLS && Date.now() - idleSince >= idleMs) {
-          if (countUserItems(logs) > usersBefore) { yield { type: 'ACTIVITY', activity: 'Agent Zero is waiting for input: closing this run' }; yield* contextFill(context, input.signal); return; }
+          if (countUserItems(logs) > usersBefore) { yield { type: 'ACTIVITY', activity: 'Agent Zero is waiting for input: closing this run' }; return; } // no context fill: see the note above
           if (Date.now() - started > Math.max(notTakenMs, idleMs * 4)) throw new Error('Agent Zero is idle and shows no new message: it did not take the message');
         }
       }

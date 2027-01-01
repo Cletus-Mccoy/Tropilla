@@ -224,6 +224,19 @@ test('agent-zero: asked once after the run for its context; an Agent Zero withou
   } finally { a0.close(); }
 });
 
+// Card 40: Agent Zero restarted in the first turn of a chat; the run closed without an answer and the meter showed 141 tokens, the plugin's
+// estimate of the bare history (no system prompt, no tools).
+test('agent-zero: a run that closes without the finish marker reports no context fill', async () => {
+  const a0 = await fakeA0('taken');
+  a0.s.tokenStatus = { ok: true, context_id: 't', token_count: 141, context_window: 131072 };
+  try {
+    const c = agentZero({ id: 'a0', type: 'agent-zero', history: 'none', options: { baseUrl: a0.baseUrl, username: 'u', password: 'p', pollMs: 10, idleSeconds: 0.05 } });
+    assert.deepEqual(await a0Run(c, 't'), []);
+    a0.s.mode = 'normal'; a0.s.tokenStatus = a0Answers.counted;
+    assert.deepEqual(await a0Run(c, 't'), [{ context_tokens: 18342, context_window: 131072 }], 'the next finished run reports it again');
+  } finally { a0.close(); }
+});
+
 test('hub: an agent-zero run with the plugin shows used of max on RUN_FINISHED', async () => {
   const a0 = await fakeA0();
   a0.s.tokenStatus = a0Answers.counted;

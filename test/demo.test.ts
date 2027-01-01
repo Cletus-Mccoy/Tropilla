@@ -60,7 +60,6 @@ test('with no config at all there is one agent, the demo, and the token variable
   assert.deepEqual(none.agents, [{ id: 'demo', name: 'Demo agent', type: 'demo', options: {} }]);
   assert.equal(none.tokenEnv, undefined);
   assert.equal(loadConfig(undefined, { TROPILLA_TOKEN: 'x' }).tokenEnv, 'TROPILLA_TOKEN');
-  assert.equal(loadConfig(undefined, { REMUDA_TOKEN: 'x' }).tokenEnv, 'REMUDA_TOKEN', 'the previous name keeps working');
   assert.equal(loadConfig(undefined, { AGENT_HUB_TOKEN: 'x' }).tokenEnv, 'AGENT_HUB_TOKEN', 'the legacy name still works');
 });
 

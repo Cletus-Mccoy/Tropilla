@@ -106,32 +106,20 @@ export function parseJsonObject(text: string): Record<string, unknown> | undefin
   try { return JSON.parse(m[0]) as Record<string, unknown>; } catch { return undefined; }
 }
 
-/** The management LLM key's default variable, and the previous default that keeps working. */
+/** The management LLM key's default variable. */
 export const DEFAULT_KEY_ENV = 'TROPILLA_MANAGER_KEY';
-export const DEPRECATED_KEY_ENV = 'REMUDA_MANAGER_KEY';
+
+/** The variable a saved name stands for: a hub set up before 0.6.9 saved the default's old name, which means the default today. */
+export const currentKeyEnv = (name: string | undefined): string | undefined => (name === 'REMUDA_MANAGER_KEY' ? DEFAULT_KEY_ENV : name);
+
+/** The key for a configured variable name, TROPILLA_MANAGER_KEY when none is named. An empty variable counts as not set: compose files pass one for a variable that is missing. */
+export const managerKey = (name: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined => env[currentKeyEnv(name) || DEFAULT_KEY_ENV] || undefined;
 
 /**
- * The variable a configured name stands for. The previous default counts only while that variable is set: a hub that saved the old name
- * and then renamed the variable reads the new one, and shows (and next saves) the new name.
+ * The environment variables a setting made over the web may name as the Wrangler's key: the default and the one the operator wrote in
+ * config.json. Anything else would let a web request send any variable of the hub to a server of its choosing.
  */
-export const currentKeyEnv = (name: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined =>
-  (name === DEPRECATED_KEY_ENV && !env[DEPRECATED_KEY_ENV] ? DEFAULT_KEY_ENV : name);
-
-/**
- * The key for a configured variable name. TROPILLA_MANAGER_KEY is the default; when it is named (or nothing is named) and only the
- * deprecated REMUDA_MANAGER_KEY is set, that one is used, so a deployment that has not renamed its variable keeps working. The other way
- * round works too (`currentKeyEnv`). An empty variable counts as not set: compose files pass one for a variable that is missing.
- */
-export function managerKey(name: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const n = currentKeyEnv(name, env) || DEFAULT_KEY_ENV;
-  return env[n] || (n === DEFAULT_KEY_ENV ? env[DEPRECATED_KEY_ENV] : undefined) || undefined;
-}
-
-/**
- * The environment variables a setting made over the web may name as the Wrangler's key: the default (and its previous name) and the one
- * the operator wrote in config.json. Anything else would let a web request send any variable of the hub to a server of its choosing.
- */
-export const allowedKeyEnvs = (configured?: string): string[] => [DEFAULT_KEY_ENV, DEPRECATED_KEY_ENV, ...(configured ? [configured] : [])];
+export const allowedKeyEnvs = (configured?: string): string[] => [DEFAULT_KEY_ENV, ...(configured ? [configured] : [])];
 
 /** Do two base URLs lead to the same server (scheme, host and port)? */
 export function sameOrigin(a: string, b: string): boolean {

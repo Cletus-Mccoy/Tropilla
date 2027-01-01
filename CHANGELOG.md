@@ -2,6 +2,10 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- **Removed: the `REMUDA_*` environment variables** (card 18), deprecated with a start warning in 0.20.0. Rename them to `TROPILLA_*` before you update, and rename `REMUDA_MANAGER_KEY` in `config.json` too if it is named there. A hub whose access token is only in `REMUDA_TOKEN`, without a `tokenEnv` that names it, starts without one, or refuses to start on an address other than loopback. A saved Wrangler setting with the old name reads `TROPILLA_MANAGER_KEY`.
+
 ## 0.20.0
 
 - **A quiet Agent Zero is no longer cut off** (card 36). While Agent Zero says its task is running, a run stays open however long it shows nothing new; `maxSeconds` now only ends a run when Agent Zero does not answer or does not say. A task that really hangs shows Working until you press Stop.

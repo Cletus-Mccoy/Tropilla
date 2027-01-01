@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { DEPRECATED_ENV_PREFIX, ENV_PREFIX, LEGACY_ENV_PREFIX } from './product.ts';
+import { ENV_PREFIX, LEGACY_ENV_PREFIX } from './product.ts';
 import { readFileSync } from 'node:fs';
 import type { AgentConfig } from './connector.ts';
 
@@ -132,24 +132,13 @@ export type ManagerConfig = {
 
 const DEFAULTS = { host: '127.0.0.1', port: 8787, dataDir: './data', allowedHosts: [] as string[] };
 
-/** TROPILLA_<NAME>; the previous name's REMUDA_<NAME> still works (deprecated), and the oldest AGENT_HUB_<NAME> still works and wins when set, so existing deployments keep running. */
+/** TROPILLA_<NAME>; the oldest AGENT_HUB_<NAME> still works and wins when set, so existing deployments keep running. */
 const envVar = (env: NodeJS.ProcessEnv, name: string): string | undefined =>
-  env[`${LEGACY_ENV_PREFIX}_${name}`] ?? env[`${ENV_PREFIX}_${name}`] ?? env[`${DEPRECATED_ENV_PREFIX}_${name}`];
-
-/** The names `envVar` reads, plus the Wrangler's key (src/core/manager.ts). A test keeps this list in step with the calls below. */
-export const ALIASED_ENV_NAMES = ['ALLOWED_ORIGINS', 'CONFIG', 'CONNECTORS_DIR', 'DATA_DIR', 'HOST', 'MANAGER_KEY', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET_FILE', 'OIDC_ISSUER', 'OIDC_LABEL', 'OIDC_PROVIDER_SIGN_OUT', 'OIDC_PUBLIC_URL', 'OIDC_SIGNUP', 'PORT', 'PUBLIC_URL', 'TOKEN', 'TRUSTED_PROXIES'];
-
-/**
- * One line per REMUDA_* variable that is set and that the hub reads, printed at start: these names are removed in a later release.
- * Other REMUDA_* variables are left alone, because other projects use that name too. Names only, never a value.
- */
-export const deprecatedEnvWarnings = (env: NodeJS.ProcessEnv = process.env): string[] =>
-  ALIASED_ENV_NAMES.filter((n) => env[`${DEPRECATED_ENV_PREFIX}_${n}`]).map((n) =>
-    `${DEPRECATED_ENV_PREFIX}_${n} is deprecated and stops working in a later release: rename it to ${ENV_PREFIX}_${n}${n === 'TOKEN' || n === 'MANAGER_KEY' ? ' (also in config.json, if it is named there)' : ''}`);
+  env[`${LEGACY_ENV_PREFIX}_${name}`] ?? env[`${ENV_PREFIX}_${name}`];
 
 /**
  * The access token, resolved the one way login, Bearer and the Security tab all use: the variable named by `tokenEnv` when it is set, otherwise
- * the first set of AGENT_HUB_TOKEN (legacy, wins), TROPILLA_TOKEN and REMUDA_TOKEN (deprecated). A config that names a variable the
+ * the first set of AGENT_HUB_TOKEN (legacy, wins) and TROPILLA_TOKEN. A config that names a variable the
  * environment does not have therefore still finds the token an older deployment provides under its original name.
  */
 export function resolveToken(tokenEnv: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -168,8 +157,8 @@ export function loadConfig(path: string | undefined, env = process.env): HubConf
     // No config at all, or no agents key: the built-in demo agent, so a fresh install works with nothing to set up.
     agents: raw.agents ?? [{ id: 'demo', name: 'Demo agent', type: 'demo', options: {} }],
     agentsDeclared: raw.agents !== undefined,
-    // The token variable is named in the config; without one, TROPILLA_TOKEN (or the deprecated REMUDA_TOKEN) is used when it is set; the legacy AGENT_HUB_TOKEN wins, as for every other variable.
-    tokenEnv: raw.tokenEnv ?? [`${LEGACY_ENV_PREFIX}_TOKEN`, `${ENV_PREFIX}_TOKEN`, `${DEPRECATED_ENV_PREFIX}_TOKEN`].find((n) => env[n]),
+    // The token variable is named in the config; without one, TROPILLA_TOKEN is used when it is set; the legacy AGENT_HUB_TOKEN wins, as for every other variable.
+    tokenEnv: raw.tokenEnv ?? [`${LEGACY_ENV_PREFIX}_TOKEN`, `${ENV_PREFIX}_TOKEN`].find((n) => env[n]),
   };
   // TROPILLA_ALLOWED_ORIGINS: comma-separated origins or hosts, added to the config's allowedOrigins (Docker users have no config edit at hand).
   const extraOrigins = (envVar(env, 'ALLOWED_ORIGINS') ?? '').split(',').map((x) => x.trim()).filter(Boolean);

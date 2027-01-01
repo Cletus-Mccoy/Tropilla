@@ -21,6 +21,12 @@
   const type = (el, text) => { el.focus(); el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); };
   const key = (el, k, o = {}) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...o }));
   const text = (n) => (n ? n.textContent : '');
+  /** Hold the answers to a GET of this path (the first `max`) until `release()`, as a busy hub would; `held()` says how many were held. */
+  function holdAnswers(path, max = Infinity) {
+    const real = window.fetch; let free, n = 0; const freed = new Promise((r) => { free = r; });
+    window.fetch = async (url, init) => { const r = await real.call(window, url, init); if (String(url).split('?')[0] === path && (init?.method ?? 'GET') === 'GET' && n < max) { n++; await freed; } return r; };
+    return { held: () => n, release: () => { window.fetch = real; free(); } };
+  }
   const step = async (name, fn) => {
     try { await fn(); results.push({ name, ok: true }); } catch (e) { results.push({ name, ok: false, error: String(e && e.message || e) }); throw e; }
   };
@@ -146,7 +152,13 @@
     if (scenario === 'layout') { // a narrow viewport: only the composer-row layout
       await step('the New chat button is level with the composer, also when the textarea grows', async () => {
         await checkLayout('empty chat');
+        const list = holdAnswers('/api/threads');
         await newChat('hello');
+        await waitFor('the page to ask for the chat list', () => document.body.classList.contains('inchat') && list.held() > 0);
+        $('menu').click(); await waitFor('the drawer', () => document.body.classList.contains('nav'));
+        list.release(); await waitFor('the title from the chat list', () => threads().length > 0); await frames();
+        if (!document.body.classList.contains('nav')) throw new Error('the chat list that came in late closed the drawer');
+        $('scrim').click(); await waitFor('the drawer to close', () => !document.body.classList.contains('nav'));
         await waitFor('the answer', () => text($('msgs')).includes('built-in demo agent'));
         await waitFor('the run to finish', finished);
         await checkLayout('after a chat');
@@ -507,7 +519,9 @@
       $('tkDone').click(); if (visible($('tkShown')) || $('tkVal').textContent) throw new Error('the token stays after Done');
       $('tabGen').click(); $('tabSec').click(); await waitFor('the tab again', () => visible($('pSec')));
       if ($('pSec').innerText.includes(tok)) throw new Error('the token is visible again after leaving the tab');
-      await new Promise((r) => setTimeout(r, 500)); // the tab redraws its list from the hub: take the row after that
+      await waitFor('the tab to redraw its list', () => !row.isConnected && [...document.querySelectorAll('#tkList .tkitem')].some((r) => r.textContent.includes('e2e reader')));
+      const list = holdAnswers('/api/tokens', 1); // a list asked for before the revoke and answered after it must not bring the row back
+      $('tabGen').click(); $('tabSec').click(); await waitFor('the tab to ask for its list', () => list.held() > 0);
       const r2 = [...document.querySelectorAll('#tkList .tkitem')].find((r) => r.textContent.includes('e2e reader'));
       [...r2.querySelectorAll('button')].find((b) => b.textContent === 'Revoke').click();
       await waitFor('the confirm step', () => [...r2.querySelectorAll('button')].some((b) => /Yes, revoke/.test(b.textContent)));
@@ -515,7 +529,8 @@
       if (await call('GET') !== 200) throw new Error('Cancel revoked the token');
       [...r2.querySelectorAll('button')].find((b) => b.textContent === 'Revoke').click();
       [...r2.querySelectorAll('button')].find((b) => /Yes, revoke/.test(b.textContent)).click();
-      await waitFor('the row to vanish', () => ![...document.querySelectorAll('#tkList .tkitem')].some((r) => r.textContent.includes('e2e reader')));
+      await waitFor('the list after the revoke', () => /No API tokens yet/.test($('tkList').textContent)); list.release(); await frames();
+      if ([...document.querySelectorAll('#tkList .tkitem')].some((r) => r.textContent.includes('e2e reader'))) throw new Error('a list asked for before the revoke brought the row back');
       if (await call('GET') !== 401) throw new Error('a revoked token is still accepted');
       { // the audit log lists the create and the revoke, filters by group, and holds no token value
         $('tabGen').click(); $('tabSec').click(); await waitFor('the audit rows', () => visible($('auditList')) && /API token revoked/.test($('auditList').textContent));

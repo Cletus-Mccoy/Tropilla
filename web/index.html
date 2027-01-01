@@ -1694,8 +1694,12 @@ const expiry = (t) => (t.expiresAt == null ? 'never expires' : t.expired ? 'expi
 async function drawSecurity() {
   const s = await api('/api/session').then((r) => r.json()).catch(() => ({ required: true }));
   $('secOff').hidden = s.required; $('secOn').hidden = !s.required; drawAudit(true);
-  if (!s.required) return;
-  const r = await api('/api/tokens'); if (!r.ok) { $('tkList').textContent = 'Could not load the tokens'; return; }
+  if (s.required) await drawTokens();
+}
+let tokensAsked = 0;
+async function drawTokens() {
+  const asked = ++tokensAsked, r = await api('/api/tokens'); if (asked !== tokensAsked) return; // a newer request is on its way: this list may be older than a revoke
+  if (!r.ok) { $('tkList').textContent = 'Could not load the tokens'; return; }
   const { tokens } = await r.json();
   $('tkList').replaceChildren(...(tokens.length ? tokens.map(tokenRow) : [el('div', 'sub', 'No API tokens yet.')]));
 }
@@ -1727,7 +1731,7 @@ function tokenRow(t) {
   rev.onclick = () => { // a confirm step in place of the button
     const yes = el('button', 'primary mini', 'Yes, revoke'), no = el('button', 'ghost mini', 'Cancel'); act.replaceChildren(el('span', 'sub', 'Revoke it?'), yes, no); yes.focus();
     no.onclick = () => act.replaceChildren(rev);
-    yes.onclick = async () => { yes.disabled = true; const r = await api(`/api/tokens/${t.id}`, { method: 'DELETE' }); if (r.ok) { row.remove(); if (!$('tkList').children.length) drawSecurity(); } else { act.replaceChildren(el('span', 'err', 'Could not revoke'), rev); } };
+    yes.onclick = async () => { yes.disabled = true; const r = await api(`/api/tokens/${t.id}`, { method: 'DELETE' }); if (r.ok) { row.remove(); drawTokens(); } else { act.replaceChildren(el('span', 'err', 'Could not revoke'), rev); } };
   };
   act.append(rev); row.append(tx, act); return row;
 }
@@ -2417,7 +2421,7 @@ async function send() {
   if (fresh) {
     threadAgent = $('agent').value; clearLog(threadAgent); threadId = out.threadId; setView('chat'); follow(threadId, threadAgent); armSync(); loadChatOpts(); // the New chat button appears with the first message
     await refreshThreads(); const t = threadList.find((x) => x.id === threadId);
-    if (t) { $('title').textContent = t.title; $('sub').textContent = agentName(t.agentId); setView('chat'); syncMove(t); }
+    if (t) { $('title').textContent = t.title; $('sub').textContent = agentName(t.agentId); syncMove(t); } // no setView here: it would close a phone drawer opened while the list was on its way
   }
 }
 function autosize() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 200) + 'px'; }

@@ -2,6 +2,11 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- **Fixed: on a phone the menu could close by itself** (card 55) when it was opened right after the first message of a new chat, while the chat list was still loading.
+- **Fixed: a revoked API token could show in the list again** (card 55) when an older list arrived after the revoke. The token itself was revoked.
+
 ## 0.20.0
 
 - **A quiet Agent Zero is no longer cut off** (card 36). While Agent Zero says its task is running, a run stays open however long it shows nothing new; `maxSeconds` now only ends a run when Agent Zero does not answer or does not say. A task that really hangs shows Working until you press Stop.

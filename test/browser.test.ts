@@ -103,7 +103,7 @@ async function runBrowser(o: { width: number; height: number; hash?: string; min
 // quiet machine, the others two seconds; single steps give up sooner (waitFor in the driver).
 const long = limit(150_000), short = limit(60_000);
 const skip = !chrome && !required ? 'no Chrome or Chromium (set CHROME_BIN)' : false;
-test('browser: sign in, chat with the demo agent, switch, search, projects, scroll controls, stop, settings', { skip, timeout: long + limit(15_000) }, () => runBrowser({ limitMs: long, width: 1280, height: 900, minSteps: 12, delayMs: 8 }));
+test('browser: sign in, chat with the demo agent, switch, search, projects, scroll controls, stop, settings', { skip, timeout: long + limit(15_000) }, () => runBrowser({ limitMs: long, width: 1280, height: 900, minSteps: 12, delayMs: limit(8) /* slower on a slow machine: steps look at an answer that is still coming in */ }));
 test('browser: on a phone-sized window the New chat button is level with the composer and nothing overlaps', { skip, timeout: short + limit(15_000) }, () => runBrowser({ limitMs: short, width: 500, height: 800, hash: 'scenario=layout', minSteps: 2 }));
 test('browser: a chat whose run was left open by a restart is closed on opening and Send is enabled while the agent is idle', { skip, timeout: short + limit(15_000) }, () => runBrowser({ limitMs: short, width: 1100, height: 800, hash: 'scenario=stuck', minSteps: 4, stuck: true }));
 test('browser: a sub-agent tool call opens its transcript in a modal, which refreshes and closes (card 35)', { skip, timeout: short + limit(15_000) }, () => runBrowser({ limitMs: short, width: 1200, height: 850, hash: 'scenario=subagents', minSteps: 3, subagents: true }));

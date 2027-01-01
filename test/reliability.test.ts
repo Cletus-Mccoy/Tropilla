@@ -8,7 +8,7 @@ import type { AnyStoredEvent } from '../src/core/events.ts';
 import { makeManager, ManagerError, statusError, type Manager } from '../src/core/manager.ts';
 import { Jobs } from '../src/server/jobs.ts';
 import { Store } from '../src/server/store.ts';
-import { test, until } from './harness.ts';
+import { limit, test, until } from './harness.ts';
 
 type Step = { status: number; body?: string; headers?: Record<string, string>; delay?: number };
 async function endpoint(steps: Step[]) {
@@ -50,8 +50,8 @@ test('a wrong key or URL is not retried, and the message says what to check', as
 });
 
 test('a timeout is retried and reported as a timeout; an unreachable host as a network error', async () => {
-  const slow = await endpoint([{ status: 200, delay: 300 }, { status: 200 }]);
-  try { const r = await ask(mk(slow.baseUrl, { timeoutMs: 100 })); assert.equal(r.projectId, null); assert.equal(slow.calls(), 2); } finally { slow.close(); }
+  const slow = await endpoint([{ status: 200, delay: limit(600) }, { status: 200 }]);
+  try { const r = await ask(mk(slow.baseUrl, { timeoutMs: limit(200) })); assert.equal(r.projectId, null); assert.equal(slow.calls(), 2); } finally { slow.close(); }
   const never = await endpoint([{ status: 200, delay: 300 }]);
   try { await assert.rejects(ask(mk(never.baseUrl, { timeoutMs: 50, retries: 0 })), (err: ManagerError) => err.kind === 'timeout' && /within \d+ s/.test(err.message)); } finally { never.close(); }
   await assert.rejects(ask(mk('http://127.0.0.1:1/v1', { retries: 0 })), (err: ManagerError) => err.kind === 'network' && /could not be reached/.test(err.message));

@@ -5,6 +5,7 @@ All notable changes, newest first. The project is pre-1.0: minor versions may ch
 ## Unreleased
 
 - **Fixed: on a phone the menu could close by itself** (card 55) when it was opened right after the first message of a new chat, while the chat list was still loading.
+- **Fixed: on the home page the cards could replace the timeline** (card 55), or the other way round, when you switched view while the earlier one was still loading.
 - **Fixed: a revoked API token could show in the list again** (card 55) when an older list arrived after the revoke. The token itself was revoked.
 
 ## 0.20.0

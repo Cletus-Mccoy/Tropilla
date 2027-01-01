@@ -17,6 +17,8 @@
       await sleep(25);
     }
   }
+  /** Click the element `find` gives, once it is there: a list may still be on its way from the hub. */
+  const press = async (what, find) => (await waitFor(what, find)).click();
   const tick = () => sleep(25);
   const type = (el, text) => { el.focus(); el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); };
   const key = (el, k, o = {}) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...o }));
@@ -231,9 +233,9 @@
       await waitFor('the result inside the card', () => text($('msgs').querySelector('.tool')).includes('README'));
     });
     await step('switches between chats and replays each one', async () => {
-      threads().find((t) => text(t).includes('hello there')).click();
+      await press('the chat "hello there" in the sidebar', () => threads().find((t) => text(t).includes('hello there')));
       await waitFor('the first chat', () => text($('msgs')).includes('built-in demo agent') && !$('msgs').querySelector('table.md'));
-      threads().find((t) => text(t).includes('show me a table')).click();
+      await press('the chat "show me a table" in the sidebar', () => threads().find((t) => text(t).includes('show me a table')));
       await waitFor('the table chat', () => $('msgs').querySelector('table.md'));
     });
     await step('searches with Ctrl+K and opens a hit', async () => {
@@ -251,13 +253,13 @@
       await waitFor('the Projects modal', () => visible($('pm')));
       type($('pnew'), 'E2E project'); $('pform').requestSubmit();
       await waitFor('the new project', () => [...$('plist').querySelectorAll('.pnm')].some((n) => text(n) === 'E2E project'));
-      [...$('plist').querySelectorAll('.pbtn')].find((b) => text(b) === 'Rename').click();
+      await press('the Rename button', () => [...$('plist').querySelectorAll('.pbtn')].find((b) => text(b) === 'Rename'));
       const input = await waitFor('the rename field', () => $('plist').querySelector('input'));
       input.value = 'E2E renamed'; key(input, 'Enter');
       await waitFor('the renamed project', () => [...$('plist').querySelectorAll('.pnm')].some((n) => text(n) === 'E2E renamed'));
-      [...$('plist').querySelectorAll('.pbtn.danger')].find((b) => text(b) === 'Delete').click();
+      await press('the Delete button', () => [...$('plist').querySelectorAll('.pbtn.danger')].find((b) => text(b) === 'Delete'));
       await waitFor('the delete confirmation', () => $('plist').querySelector('.pwarn'));
-      [...$('plist').querySelectorAll('.pbtn.danger')].find((b) => text(b) === 'Delete project').click();
+      await press('the Delete project button', () => [...$('plist').querySelectorAll('.pbtn.danger')].find((b) => text(b) === 'Delete project'));
       await waitFor('the project to be gone', () => !$('plist').querySelector('.pnm') && !$('plist').querySelector('.pitem'));
       key(document, 'Escape');
       await waitFor('the modal to close', () => !visible($('pm')));
@@ -316,8 +318,7 @@
     await step('the Suggest title icon sits right after the chat title, even with a long title and the auto-title chip', async () => {
       const title = $('title'), sug = $('sugbtn'), chip = $('autottl'), was = title.textContent;
       sug.hidden = false; chip.hidden = false; title.textContent = 'A very long chat title that goes on and on and would push everything else off the header if it were allowed to ' + 'x'.repeat(80);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const t = rect(title), s = rect(sug), c = rect(chip), bar = rect($('bar'));
+      const t = rect(title), s = rect(sug), c = rect(chip), bar = rect($('bar')); // measured at once: a list that comes in may draw the header again
       if (Math.abs(s.left - t.right) > 12) throw new Error(`the icon is not next to the title (${Math.round(s.left - t.right)} px apart)`);
       if (s.right > innerWidth || s.left < 0 || s.width < 20) throw new Error('the icon is off screen or squeezed');
       if (c.left < s.right - 1 && c.width) throw new Error('the auto-title chip overlaps the icon');
@@ -418,9 +419,13 @@
       for (const h of document.querySelectorAll('#homecards .bcol h3')) if (getComputedStyle(h).textAlign !== 'center') throw new Error('a board column header is not centred');
       const ws = [...document.querySelectorAll('#homecards .bcol')].map((c) => Math.round(c.getBoundingClientRect().width)); if (Math.max(...ws) - Math.min(...ws) > 2) throw new Error('the board columns are uneven: ' + ws);
       document.querySelector('.homeseg [data-view=cards]').click(); await waitFor('the cards again', () => !document.querySelector('#homecards.board'));
+      const cards = holdAnswers('/api/overview', 1); document.querySelector('.homeseg [data-view=cards]').click(); await waitFor('the cards to ask for their state', () => cards.held() > 0);
       document.querySelector('.homeseg [data-view=timeline]').click(); await waitFor('the timeline', () => !!document.querySelector('#homecards.timeline select'));
+      cards.release(); await frames(); if (!document.querySelector('#homecards.timeline select')) throw new Error('an answer for the cards that came in late replaced the timeline');
       const tl = document.querySelector('#homecards').getBoundingClientRect(); if (tl.right > innerWidth + 1 || tl.left < -1) throw new Error('the timeline goes off screen');
+      const tlate = holdAnswers('/api/activity', 1); document.querySelector('.homeseg [data-view=timeline]').click(); await waitFor('the timeline to ask for its rows', () => tlate.held() > 0);
       document.querySelector('.homeseg [data-view=cards]').click(); await waitFor('the cards after the timeline', () => document.querySelectorAll('#homecards .hc').length > 0);
+      tlate.release(); await frames(); if (!document.querySelector('#homecards .hc')) throw new Error('a timeline answer that came in late replaced the cards');
     });
     await step('the floating New chat button exists only inside a chat: absent on the new-chat screen, there as soon as the first message is sent, and the composer never moves', async () => {
       $('home').click(); await waitFor('the new-chat screen', () => !!document.querySelector('#msgs .hero') && !location.hash);
@@ -600,7 +605,7 @@
       $('delno').click(); await waitFor('the bar to close', () => !visible($('delbar')));
       $('stop').click(); await waitFor('the run to end', () => !visible($('stop')));
       await refreshThreads();
-      threads().find((b) => b.dataset.id === id).parentElement.querySelector('.thdel').click(); // the sidebar row's delete
+      await press('the delete button of the row', () => threads().find((b) => b.dataset.id === id)?.parentElement.querySelector('.thdel'));
       await waitFor('the confirm step', () => visible($('delbar')) && /is not deleted/.test($('deltx').textContent) && visible($('delok')));
       $('delok').click();
       await waitFor('the chat to close', () => threadId === null && !visible($('delbar')));

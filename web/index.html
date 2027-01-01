@@ -1182,7 +1182,7 @@ function homeCard(o, compact) {
   return c;
 }
 function paintHome() {
-  const box = $('homecards'); if (!box) return;
+  const box = $('homecards'); if (!box || homeViewNow() === 'timeline') return;
   const board = homeViewNow() === 'board', cards = overview.map((o) => homeCard(o, board)).filter(Boolean);
   if (homeViewNow() !== 'board') { box.className = 'cards'; box.replaceChildren(...cards); markPicked(); return; }
   box.className = 'board';
@@ -1210,7 +1210,7 @@ async function loadTimeline(more) {
   tlRows = more ? tlRows.concat(rows) : rows; tlMore = rows.length === 50; paintTimeline();
 }
 function paintTimeline() {
-  const box = $('homecards'); if (!box) return; box.className = 'timeline';
+  const box = $('homecards'); if (!box || homeViewNow() !== 'timeline') return; box.className = 'timeline'; // the view may have changed while the rows were on their way
   const sel = el('select'); sel.setAttribute('aria-label', 'Agent'); sel.append(new Option('All agents', ''), ...agents.map((a) => new Option(a.name, a.id))); sel.value = tlAgent; sel.onchange = () => { tlAgent = sel.value; loadTimeline(false); };
   const wrap = el('label', 'sel tlsel'), ic = el('span', 'selicon'); ic.innerHTML = '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><circle cx="10" cy="7" r="3"/><path d="M4 16c.6-3 3-4.5 6-4.5s5.4 1.5 6 4.5"/></svg>'; wrap.append(ic, sel);
   const head = el('div', 'tlhead'); head.append(wrap);

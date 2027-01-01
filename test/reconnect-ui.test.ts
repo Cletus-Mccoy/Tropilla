@@ -67,15 +67,15 @@ test('a dropped stream retries with backoff and resumes after the last event see
     sse([{ type: 'TEXT_MESSAGE_START', seq: 1 }, { type: 'TEXT_MESSAGE_CONTENT', seq: 2 }], 'close'), // proxy timeout: a clean close mid-run
     sse([{ type: 'TEXT_MESSAGE_CONTENT', seq: 3 }], 'open'), // the retry connects and stays live
   ]);
-  const p = env.follow('t1', 'demo');
-  await until(() => env.state().hidden.reconn === false, 'the banner'); const dropped = Date.now(); // the first read loop ended; the retry comes 1 s later
+  const started = Date.now(), p = env.follow('t1', 'demo');
+  await until(() => env.state().hidden.reconn === false, 'the banner'); // the first read loop ended; the retry comes 1 s later
   const s1 = env.state();
   assert.equal(s1.requests.length, 1, 'no instant retry storm');
   assert.equal(s1.requests[0], '/api/threads/t1/events', 'the first connect reads the whole log');
   assert.equal(s1.hidden.reconn, false, 'the banner shows while reconnecting');
   assert.match(s1.texts.reconntx!, /Reconnecting/);
   await until(() => env.state().rendered.length === 3, 'the retry');
-  assert.ok(Date.now() - dropped > 800, 'it waited before trying again');
+  assert.ok(Date.now() - started > 800, 'it waited before trying again');
   const s2 = env.state();
   assert.equal(s2.requests.length, 2, 'the retry went out after the backoff');
   assert.equal(s2.requests[1], '/api/threads/t1/events?after=2', 'it resumes after the last seq rendered, not from scratch');

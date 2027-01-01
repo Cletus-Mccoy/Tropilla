@@ -28,6 +28,15 @@ export async function fakeGateway(o: GatewayOpts = {}) {
   const sessions = new Map<string, Row[]>(); const seen: { method: string; params: any }[] = []; const connects: any[] = []; const sockets = new Set<Socket>();
   let aborted: string[] = []; let hold = false; let release: ((mode?: 'events' | 'silent') => void) | undefined;
   let heldRun: { ek: string; runId: string } | undefined; let starting = 0; const frozen = new Set<Socket>(); const inflight = new Map<string, string>(); let latest: ((event: string, payload: object) => void) | undefined;
+  let earlier: string | undefined; let current = false; // `earlier`: a run started outside Tropilla; `current`: leave inFlightRun out, as 2026.12 does
+  const running = (key: string) => {
+    const own = inflight.get(key), run = earlier ?? own;
+    return {
+      ...(run ? { inFlightRun: { runId: run, text: '' } } : current ? {} : { inFlightRun: null }),
+      sessionInfo: current ? { hasActiveRun: !!run } : {},
+      ...(earlier && own ? { pendingInputs: { items: [{ id: 'i1', runId: own, state: 'queued', queued: true, acceptedAt: 1_800_000_010, message: {} }], total: 1 } } : {}),
+    };
+  };
   const server: Server = createServer();
   server.on('upgrade', (req, socket: Socket) => {
     sockets.add(socket); socket.on('close', () => sockets.delete(socket));
@@ -70,13 +79,15 @@ export async function fakeGateway(o: GatewayOpts = {}) {
           if (!need('operator.read')) return;
           const rows = sessions.get(key) ?? []; const size = o.pageSize ?? 1000;
           const end = f.params.cursor ? Number(f.params.cursor) : rows.length, start = Math.max(0, end - size);
-          return res({ kind: 'page', messages: rows.slice(start, end), ...(start > 0 ? { olderCursor: String(start) } : {}), sessionInfo: {}, inFlightRun: inflight.has(key) ? { runId: inflight.get(key), text: '' } : null });
+          return res({ kind: 'page', messages: rows.slice(start, end), ...(start > 0 ? { olderCursor: String(start) } : {}), ...running(key) });
         }
         case 'chat.abort': aborted.push(key); release?.(); return res({ runIds: [] });
         case 'chat.send': {
           if (!need('operator.write')) return;
           const rows = sessions.get(key) ?? []; sessions.set(key, rows);
-          const runId = `run-${seen.length}`; res({ runId, status: 'started' });
+          const runId = `run-${seen.length}`;
+          if (earlier) event('chat', { sessionKey: (o.canonicalPrefix ?? '') + key, runId: earlier, state: 'delta', deltaText: 'text of the earlier run' }); // it is still streaming
+          res({ runId, status: 'started' });
           rows.push({ role: 'user', content: f.params.message, timestamp: 1_800_000_010 });
           const ek = (o.canonicalPrefix ?? '') + key; const answer = `Gateway says: ${f.params.message}`;
           if (o.replay) {
@@ -115,6 +126,12 @@ export async function fakeGateway(o: GatewayOpts = {}) {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return {
     sessions, seen, connects, url: `ws://127.0.0.1:${(server.address() as { port: number }).port}`,
+    /** Another run is going in the chat, started outside Tropilla: a held message waits behind it. */
+    earlierRun: (id: string | undefined) => { earlier = id; },
+    /** Answer chat.history as a 2026.12 gateway does: no `inFlightRun` when nothing runs, and `sessionInfo.hasActiveRun`. */
+    likeCurrent: () => { current = true; },
+    /** An event of the session that names no run. */
+    noise: () => { if (heldRun) latest!('agent', { sessionKey: heldRun.ek, stream: 'lifecycle', data: { phase: 'start' } }); },
     holdNextRun: () => { hold = true; }, aborted: () => aborted,
     /** The held run shows a sign of life (a tool step) on the connection open now, as a long run that keeps working does. */
     pulse: () => { if (heldRun) latest!('agent', { sessionKey: heldRun.ek, runId: heldRun.runId, stream: 'tool', data: { phase: 'start', toolCallId: `p${Date.now()}`, name: 'exec', args: {} } }); },

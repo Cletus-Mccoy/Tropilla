@@ -121,6 +121,50 @@ test('the time limit counts silence, not length: a long run that keeps working i
   });
 });
 
+// Card 39: a run started outside Tropilla (a sub-agent's completion, another client) may still be going when a message is sent.
+test('a message behind an earlier run says so, shows nothing of that run, and the answer follows when it is its turn', async () => {
+  await session({}, {}, async ({ gw, start }) => {
+    gw.holdNextRun(); gw.earlierRun('other-1');
+    const r = start('rc8', 'after that one');
+    await until(() => said(r, /still busy with an earlier run/), 'the run to say that it waits');
+    gw.earlierRun(undefined); gw.finishHeld('events');
+    await r.done;
+    assert.equal(text(r.out), 'Gateway says: after that one');
+    assert.equal(r.out.filter((e: any) => e.type === 'ACTIVITY' && /earlier run/.test(e.activity)).length, 1, 'said once');
+  });
+});
+
+test('a run that is only slow to start does not claim to wait behind another', async () => {
+  await session({}, {}, async ({ gw, start }) => {
+    gw.holdNextRun();
+    const r = start('rc9', 'slow start');
+    await until(() => gw.seen.some((x) => x.method === 'chat.history'), 'the question whether it waits');
+    gw.finishHeld('events');
+    await r.done;
+    assert.ok(!said(r, /earlier run/));
+  });
+});
+
+test('the silence limit ends a wait in which only events without a run id come in', async () => {
+  const quiet = limit(1000);
+  await session({}, { maxSeconds: quiet / 1000 }, async ({ gw, start }) => {
+    gw.holdNextRun(); gw.earlierRun('other-1');
+    const r = start('rc10', 'never my turn');
+    const t = setInterval(() => gw.noise(), quiet / 20);
+    try { await assert.rejects(r.done, /openclaw run timed out: .* waiting behind an earlier run in this chat/); } finally { clearInterval(t); }
+  });
+});
+
+test('a gateway that leaves inFlightRun out when nothing runs: a run that ended while the connection was down is closed', async () => {
+  await session({}, {}, async ({ gw, start }) => {
+    gw.likeCurrent(); gw.holdNextRun();
+    const r = start('rc11', 'build it');
+    await working(gw, r); gw.dropConnections(); gw.finishHeld('silent');
+    await r.done;
+    assert.equal(text(r.out), 'Gateway says: build it');
+  });
+});
+
 test('a gateway that is down or restarting when a run starts is waited for, not failed at once (card 17)', async () => {
   await session({}, {}, async ({ gw, start }) => {
     gw.restart(3); // the next three handshakes are refused with "gateway starting; retry shortly"

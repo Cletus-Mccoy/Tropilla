@@ -300,6 +300,16 @@ export function spawnWatch(): { see(ev: HubEventBody): HubEventBody | undefined 
   };
 }
 
+/**
+ * Whether the message sent as `runId` waits behind an earlier run of its session, from a `chat.history` answer (fields from the gateway source,
+ * 2026.12): its entry in `pendingInputs` is marked `queued`, or another run of the session is in progress.
+ */
+export function waitsBehind(h: any, runId: string): boolean {
+  const list = (x: unknown): any[] => (Array.isArray(x) ? x : []);
+  if (list(h?.pendingInputs?.items).some((i) => i?.runId === runId && i.queued === true)) return true;
+  return [h?.inFlightRun?.runId, ...list(h?.sessionInfo?.activeRunIds)].some((id) => typeof id === 'string' && id !== runId);
+}
+
 export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
   const o = agent.options;
   const url = typeof o.url === 'string' ? o.url : '';
@@ -321,6 +331,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
   const maxMs = Number(o.maxSeconds ?? 900) * 1000;
   const graceMs = Number(o.finalGraceMs ?? 8000); // how long a run whose lifecycle ended may wait for the final chat event
   const beatMs = Number(o.heartbeatSeconds ?? 20) * 1000; // a run's connection silent this long is checked (0: never)
+  const askMs = Math.min(5000, beatMs || 5000); // a sent message without an event of its own run for this long: ask once whether it waits behind another run
   const beatTimeoutMs = Number(o.heartbeatTimeoutMs ?? 10_000);
   const reconnectMaxMs = Number(o.reconnectMaxMs ?? 10_000); // the longest wait between two reconnect attempts
   const keyOf = (threadId: string) => `${prefix}${threadId}`;
@@ -347,7 +358,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
       let heard = Date.now(); // the run's last sign of life: its time limit counts silence, not total length
       let canonical: string | undefined;
       const queue: { event: string; payload: any }[] = []; let wake: (() => void) | undefined; let runId: string | undefined;
-      let dropped = false, lastBeat = Date.now();
+      let dropped = false, lastBeat = Date.now(), waiting = false;
       const off = client.on((event, payload) => {
         if (!sameSession(payload, sessionKey, canonical)) return;
         if (payload?.runId && runId && payload.runId !== runId) return;
@@ -378,7 +389,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
 
       const checkTime = () => {
         if (input.signal.aborted) throw new Error('cancelled');
-        if (Date.now() - heard > maxMs) throw new Error(`openclaw run timed out: the agent sent nothing for ${Math.round(maxMs / 1000)} s`);
+        if (Date.now() - heard > maxMs) throw new Error(`openclaw run timed out: the agent sent nothing for ${Math.round(maxMs / 1000)} s${waiting ? '; the message was waiting behind an earlier run in this chat' : ''}`);
       };
       /** Reopen a lost connection (a flaky proxy in between): retried with backoff until the run's time limit or Stop. */
       async function reconnect(): Promise<void> {
@@ -398,7 +409,8 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
       async function* catchUp(): AsyncGenerator<HubEventBody, boolean> {
         let h: any;
         try { h = await client.request('chat.history', { sessionKey, ...agentId }, input.signal); } catch (e) { if (input.signal.aborted) throw new Error('cancelled'); return false; }
-        if (!h || typeof h !== 'object' || !('inFlightRun' in h)) return false; // the gateway does not say: keep waiting (the time limit still holds)
+        // Without a run in progress a 2026.12 gateway leaves `inFlightRun` out and says `sessionInfo.hasActiveRun: false`.
+        if (!h || typeof h !== 'object' || !('inFlightRun' in h || h.sessionInfo?.hasActiveRun === false)) return false; // the gateway does not say: keep waiting (the time limit still holds)
         const inflight = h.inFlightRun;
         if (inflight && (!runId || !inflight.runId || inflight.runId === runId)) return false; // still running
         const turns = rowsToTurns(h.messages, (row) => (row.__openclaw as { kind?: string } | undefined)?.kind === 'reset');
@@ -452,6 +464,7 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
           }
         }
         runId = sent?.runId;
+        let askAt = runId ? Date.now() + askMs : 0; // 0: our run has shown itself, or we asked
         for (;;) {
           checkTime();
           const next = queue.shift();
@@ -469,6 +482,12 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
               if (yield* catchUp()) { yield* sessionFill(); return; }
               continue;
             }
+            if (askAt && Date.now() >= askAt) {
+              askAt = 0;
+              try { waiting = waitsBehind(await client.request('chat.history', { sessionKey, limit: 1, ...agentId }, input.signal, 3000), runId!); } catch (e) { if (input.signal.aborted) throw new Error('cancelled'); }
+              if (waiting && !queue.length) yield { type: 'ACTIVITY', activity: 'OpenClaw is still busy with an earlier run in this chat; your message waits for it' };
+              continue;
+            }
             // Heartbeat: a socket that has been silent for a while is asked something cheap. No answer means it is dead without having
             // closed (a proxy dropped it): give it up, which reconnects above. The traffic also keeps an idle-timeout proxy from closing it.
             if (beatMs > 0 && Date.now() - Math.max(client.lastFrameAt, lastBeat) > beatMs) {
@@ -479,7 +498,11 @@ export const openclaw: ConnectorFactory = (agent: AgentConfig): Connector => {
             }
             await new Promise<void>((r) => { wake = r; setTimeout(r, 250); }); continue;
           }
-          const { event, payload: p } = next; heard = Date.now();
+          const { event, payload: p } = next;
+          // An earlier run in the same chat may still be sending: its events that came in before we knew our run's id are not ours, and an
+          // event without a run id says nothing about our run, so it does not hold off the silence limit (card 39).
+          if (runId && p?.runId && p.runId !== runId) continue;
+          if (!runId || p?.runId) { heard = Date.now(); askAt = 0; waiting = false; }
           if (event === 'agent') {
             if (p?.stream === 'lifecycle' && p.data?.phase === 'end') { endedAt = Date.now(); if (typeof p.data.terminalReply?.text === 'string') terminal = p.data.terminalReply.text; }
             const ctx = sessionContext(p), key = ctx ? JSON.stringify(ctx) : ''; // a changed snapshot only: it rides on many events

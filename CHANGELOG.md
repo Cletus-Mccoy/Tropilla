@@ -2,6 +2,12 @@
 
 All notable changes, newest first. The project is pre-1.0: minor versions may change behaviour, and the roadmap in [docs/ROADMAP.md](docs/ROADMAP.md) says what is planned.
 
+## Unreleased
+
+- **OpenClaw: a message that waits behind an earlier run says so** (card 39). When a run started outside Tropilla is still going in the chat, the status line says *OpenClaw is still busy with an earlier run in this chat*. Text of that earlier run can no longer end up in the new reply.
+- **Fixed: a waiting OpenClaw run could stay open far beyond `maxSeconds`** (card 39). Events that did not name the run counted as a sign of life. Now only its own events do.
+- **Fixed: an OpenClaw run that ended while the connection was down was not noticed with a 2026.12 gateway** (card 39). That version leaves `inFlightRun` out of `chat.history` when nothing runs; the run stayed on Working until the time limit.
+
 ## 0.20.0
 
 - **A quiet Agent Zero is no longer cut off** (card 36). While Agent Zero says its task is running, a run stays open however long it shows nothing new; `maxSeconds` now only ends a run when Agent Zero does not answer or does not say. A task that really hangs shows Working until you press Stop.
